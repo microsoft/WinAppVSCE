@@ -2784,3 +2784,33 @@ test('a first edit refused after the user moved on leaves no record, so the retr
     box.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     assert.strictEqual(h.posted.filter(m => m.type === 'assignResource').at(-1)?.firstEdit, true);
 });
+
+test('a refused second edit leaves the first edit, its key and its Restore original in place', async () => {
+    const h = await startResourceEdit('AccentBrush');
+    h.send({ type: 'editApplied', handle: AUTHORED_PROPS.handle, name: 'Background', undoable: true } as ExtensionToWebviewMessage);
+    const box = () => h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
+    box().value = 'NoSuchKey';
+    box().dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    h.send({ type: 'setPropertyFailed', handle: AUTHORED_PROPS.handle, name: 'Background' } as ExtensionToWebviewMessage);
+    const restore = h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Background"]') as HTMLButtonElement;
+    assert.ok(restore && !restore.disabled, 'the first edit can still be restored');
+    box().value = 'OtherBrush';
+    box().dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.deepStrictEqual(h.posted.filter(m => m.type === 'assignResource').map(m => [m.key, m.firstEdit]),
+        [['AccentBrush', true], ['NoSuchKey', false], ['OtherBrush', false]], 'only the first edit saves undo steps');
+});
+
+test('a second resource or binding edit waits until the first is answered', async () => {
+    const h = await startResourceEdit('NoSuchKey');
+    const box = h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
+    box.value = 'AccentBrush';
+    box.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.deepStrictEqual(h.posted.filter(m => m.type === 'assignResource').map(m => m.key), ['NoSuchKey']);
+    assert.strictEqual((h.doc.querySelector('#props-viewport button[aria-label="Apply resource key to Background"]') as HTMLButtonElement).disabled, true);
+    h.send({ type: 'setPropertyFailed', handle: AUTHORED_PROPS.handle, name: 'Background' } as ExtensionToWebviewMessage);
+    const retry = h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
+    retry.value = 'AccentBrush';
+    retry.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.deepStrictEqual(h.posted.filter(m => m.type === 'assignResource').map(m => [m.key, m.firstEdit]),
+        [['NoSuchKey', true], ['AccentBrush', true]], 'the retry after a refused first edit saves the undo steps');
+});

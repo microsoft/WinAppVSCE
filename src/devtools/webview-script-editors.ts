@@ -675,8 +675,15 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         return Array.from(keys).sort();
     }
 
-    /** Sends a resource or binding edit, remembering the original so Restore original can undo it. */
-    function applyEdit(handle, prop, type, fields) {
+    /**
+     * Sends a resource or binding edit, remembering the original so Restore original can undo it.
+     * One at a time per property: the host keeps undo steps only from the first edit, so a second
+     * edit sent before the first is answered could not tell which one that was.
+     */
+    function applyEdit(handle, prop, type, fields, previousAssigned) {
+        const key = editKey(handle, prop.name);
+        if (state.editsInFlight[key]) { return; }
+        state.editsInFlight[key] = { assigned: previousAssigned };
         const firstEdit = recordOriginal(handle, prop, true);
         if (firstEdit) { state.edited[editKey(handle, prop.name)].pending = true; }
         vscode.postMessage(Object.assign({ type: type, handle: handle, name: prop.name, firstEdit: firstEdit }, fields));
@@ -743,10 +750,11 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
 
         const apply = function () {
             const value = input.value.trim();
-            if (!value) { return; }
+            if (!value || state.editsInFlight[key]) { return; }
+            const previous = state.assigned[key];
             state.assigned[key] = { key: value, theme: theme };
             state.applied[prop.name] = 'resource';
-            applyEdit(payload.handle, prop, 'assignResource', { key: value, theme: theme });
+            applyEdit(payload.handle, prop, 'assignResource', { key: value, theme: theme }, previous);
         };
         input.addEventListener('keydown', function (event) {
             if (event.key === 'Enter') { event.preventDefault(); apply(); }
@@ -758,6 +766,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         button.className = 'pbtn primary';
         button.textContent = 'Apply key';
         button.setAttribute('aria-label', 'Apply resource key to ' + prop.name);
+        button.disabled = !!state.editsInFlight[key];
         button.addEventListener('click', apply);
         actions.appendChild(button);
         host.appendChild(actions);
@@ -852,14 +861,14 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
 
         const apply = function () {
             const value = path.value.trim();
-            if (!value) { return; }
+            if (!value || state.editsInFlight[verdictKey]) { return; }
             delete state.bindingSeed[prop.name];
             delete choice.mode;
             delete choice.path;
             delete state.pathVerdict[verdictKey];
             delete state.bindingProblem[verdictKey];
             state.applied[prop.name] = 'binding';
-            applyEdit(payload.handle, prop, 'installBinding', { path: value, mode: mode });
+            applyEdit(payload.handle, prop, 'installBinding', { path: value, mode: mode }, state.assigned[verdictKey]);
         };
         path.addEventListener('keydown', function (event) {
             if (event.key === 'Enter') { event.preventDefault(); apply(); }
@@ -872,6 +881,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         // A path that does not resolve is a warning, not a refusal: the window still lets it apply.
         button.textContent = unresolved ? 'Apply anyway' : 'Apply binding';
         button.setAttribute('aria-label', 'Apply binding to ' + prop.name);
+        button.disabled = !!state.editsInFlight[verdictKey];
         button.addEventListener('click', apply);
         actions.appendChild(button);
         host.appendChild(actions);

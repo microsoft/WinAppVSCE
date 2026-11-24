@@ -104,6 +104,17 @@ test('relaunching the same project replaces the previous run\'s disconnected pan
     assert.notEqual(panels.at(-1), stale);
 });
 
+test('showing an open panel reveals it in its own editor group', async t => {
+    const pid = 812000 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    await DevToolsPanel.show(pid, extensionUri, 1);
+    assert.equal(panels.at(-1), panel, 'no second panel');
+    assert.deepEqual(panel.reveals.at(-1), [undefined, false]);
+});
+
 test('tree selection updates the engine selection and highlight', async t => {
     const pid = 810000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });

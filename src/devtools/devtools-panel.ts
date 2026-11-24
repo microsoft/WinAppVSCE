@@ -241,7 +241,8 @@ export class DevToolsPanel {
     ): Promise<DevToolsPanel> {
         const existing = DevToolsPanel.open.get(processId);
         if (existing && !existing.disposed && !existing.ended) {
-            existing.panel.reveal(viewColumn, false);
+            // Reveal it where the user put it; a column here would move it into that editor group.
+            existing.panel.reveal(undefined, false);
             return existing;
         }
         existing?.dispose();

@@ -112,6 +112,8 @@ export async function checkAppFramework(
     let entries: string[];
     try { entries = await fsp.readdir(input); } catch { return UNKNOWN; }
     const solutions = await readDirectorySolutionPaths(input);
+    // Several solutions (such as App.sln beside App.slnx mid-migration) are the CLI's to choose between.
+    if (solutions.length > 1) { return UNKNOWN; }
     if (solutions.length === 1) {
         return checkMembers(path.basename(solutions[0]), await readSolutionProjectPaths(solutions[0]), project, evaluate);
     }

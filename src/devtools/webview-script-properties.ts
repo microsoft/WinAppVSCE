@@ -960,13 +960,19 @@ export const PROPERTIES_FRAGMENT = `
     }
 
     /** A rejected first write changed nothing, so it must not leave an EDITED marker. */
-    function forgetRejectedEdit(handle, name) {
+    function forgetRejectedEdit(handle, name, flight) {
         const payload = state.properties;
-        const record = state.edited[editKey(handle, name)];
-        // A resource or binding edit that failed on its first try left nothing to restore, even if the user moved on.
-        if (record && record.engine && record.pending) {
-            delete state.edited[editKey(handle, name)];
-            delete state.assigned[editKey(handle, name)];
+        const key = editKey(handle, name);
+        const record = state.edited[key];
+        if (record && record.engine) {
+            if (record.pending) {
+                // The first resource or binding edit failed, so there is nothing to restore, even if the user moved on.
+                delete state.edited[key];
+                delete state.assigned[key];
+            } else if (flight) {
+                // A later edit failed: the earlier one still stands with its undo, and so does the key it assigned.
+                if (flight.assigned) { state.assigned[key] = flight.assigned; } else { delete state.assigned[key]; }
+            }
             if (payload && payload.handle === handle) { renderProperties(); }
             return;
         }

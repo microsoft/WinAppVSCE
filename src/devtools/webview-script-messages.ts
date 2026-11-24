@@ -161,11 +161,16 @@ export const MESSAGES_FRAGMENT = `
                 renderProperties();
                 break;
 
-            case 'setPropertyFailed':
-                forgetRejectedEdit(message.handle, message.name);
+            case 'setPropertyFailed': {
+                const key = editKey(message.handle, message.name);
+                const flight = state.editsInFlight[key];
+                delete state.editsInFlight[key];
+                forgetRejectedEdit(message.handle, message.name, flight);
                 break;
+            }
 
             case 'editApplied': {
+                delete state.editsInFlight[editKey(message.handle, message.name)];
                 const record = state.edited[editKey(message.handle, message.name)];
                 if (record && record.engine) {
                     delete record.pending;

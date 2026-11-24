@@ -109,10 +109,18 @@ test('a solution is judged by the app the CLI will run', async t => {
     assert.strictEqual((await checkAppFramework(path.join(root, 'Mixed', 'App.sln'), 'WinUi.csproj', evaluate)).kind, 'winui');
 });
 
-test('an unreadable input, or C++ XAML pages from a shared items project, is left to the CLI', async t => {
+test('an unreadable input, C++ XAML from a shared items project, or several solutions is left to the CLI', async t => {
     assert.deepStrictEqual(await checkAppFramework(path.join(os.tmpdir(), 'winapp-missing-input'), undefined, evaluated({})),
         { kind: 'unknown' });
-    const root = tempTree({ 'Shared/App.vcxproj': '<Project><Import Project="..\\Pages\\Pages.vcxitems" Label="Shared" /></Project>' });
+    const winui = '<Project><PropertyGroup><OutputType>WinExe</OutputType><UseWinUI>true</UseWinUI></PropertyGroup></Project>';
+    const root = tempTree({
+        'Shared/App.vcxproj': '<Project><Import Project="..\\Pages\\Pages.vcxitems" Label="Shared" /></Project>',
+        // Visual Studio leaves both solution files during .slnx migration.
+        'Migrating/App.sln': 'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "App\\App.csproj", "{00000000-0000-0000-0000-000000000000}"\nEndProject',
+        'Migrating/App.slnx': '<Solution><Project Path="App/App.csproj" /></Solution>',
+        'Migrating/App/App.csproj': winui,
+    });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Shared', 'App.vcxproj'), undefined, evaluated({})), { kind: 'unknown' });
+    assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Migrating'), undefined, evaluated({})), { kind: 'unknown' });
 });
