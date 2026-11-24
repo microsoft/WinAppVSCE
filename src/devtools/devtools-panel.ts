@@ -863,20 +863,16 @@ export class DevToolsPanel {
         const key = JSON.stringify([message.handle, message.name]);
         try {
             await this.bindingInspections.get(key);
+            // A refusal, including a binding the app could not change, arrives as an error.
             const result = await client.send<EditResult>(method, { handle: message.handle, prop: message.name, ...params });
-            if (result?.state === 'unavailable') {
-                void vscode.window.showWarningMessage(`Could not change ${message.name}: ${result.reason ?? 'the app refused it'}`);
-                this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });
-            } else {
-                // Only the first edit's steps lead back to the original; later ones lead to an earlier edit.
-                const steps = Array.isArray(result?.undo) ? result.undo : [];
-                if (message.firstEdit) { this.editUndo.set(key, steps); }
-                const undoable = (this.editUndo.get(key) ?? []).length > 0;
-                this.post({
-                    type: 'editApplied', handle: message.handle, name: message.name, undoable,
-                    undoReason: undoable ? undefined : result?.undoReason,
-                });
-            }
+            // Only the first edit's steps lead back to the original; later ones lead to an earlier edit.
+            const steps = Array.isArray(result?.undo) ? result.undo : [];
+            if (message.firstEdit) { this.editUndo.set(key, steps); }
+            const undoable = (this.editUndo.get(key) ?? []).length > 0;
+            this.post({
+                type: 'editApplied', handle: message.handle, name: message.name, undoable,
+                undoReason: undoable ? undefined : result?.undoReason,
+            });
         } catch (err) {
             const detail = err instanceof DevToolsError ? err.message : String(err);
             this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });
@@ -897,11 +893,7 @@ export class DevToolsPanel {
     private async writeSource(client: DevToolsClient, handle: string, name: string, value: string): Promise<void> {
         try {
             const result = await client.send<EditResult>('Binding.writeSource', { handle, prop: name, value });
-            if (result?.state === 'unavailable') {
-                void vscode.window.showWarningMessage(`Could not write ${name} to its source: ${result.reason ?? 'the app refused it'}`);
-            } else {
-                this.post({ type: 'sourceWritten', handle, name, target: result?.sourceTarget, before: result?.sourceBefore });
-            }
+            this.post({ type: 'sourceWritten', handle, name, target: result?.sourceTarget, before: result?.sourceBefore });
         } catch (err) {
             const detail = err instanceof DevToolsError ? err.message : String(err);
             void vscode.window.showWarningMessage(`Could not write ${name} to its source: ${detail}`);

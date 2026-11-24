@@ -206,6 +206,28 @@ test('a source write reports the old value without undo, and a refused install i
         { type: 'bindingRefused', handle: 'h-title', name: 'Text', path: 'Account.Password', message: 'the path reads a secret' });
 });
 
+test('a source write the app refuses is reported and not shown as written', async t => {
+    const pid = 824000 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: {
+            'Binding.writeSource': () => { throw Object.assign(new Error("The source was not written: 'Text' is not bound to a runtime {Binding}."), { code: -32003 }); },
+        },
+    });
+    const warnings: string[] = [];
+    const original = stub.window.showWarningMessage;
+    (stub.window as Record<string, unknown>).showWarningMessage = async (text: string) => { warnings.push(text); return undefined; };
+    t.after(async () => { stub.window.showWarningMessage = original; DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'writeSource', handle: 'h-title', name: 'Text', value: 'Test' });
+    await until(() => warnings.length > 0);
+    assert.match(warnings[0], /not bound to a runtime \{Binding\}/);
+    assert.ok(!panel.messages.some(m => m.type === 'sourceWritten'));
+});
+
 test('a Reactor app is detected once, its tree labelled, and a refused state edit explained', async t => {
     const pid = 822000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {

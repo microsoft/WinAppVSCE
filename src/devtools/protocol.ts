@@ -360,8 +360,7 @@ export interface EditUndoStep {
 
 /** The shared result of Resource.assign, Binding.install and Binding.writeSource. */
 export interface EditResult {
-    state?: 'bound' | 'wroteSource' | 'unavailable';
-    reason?: string;
+    state?: 'bound' | 'wroteSource';
     undo?: EditUndoStep[];
     undoReason?: string;
     /** Binding.writeSource: the source property written, and its text before the write. */

@@ -3390,9 +3390,6 @@
         "kind",
         "before",
         "after",
-        "valueType",
-        "previousKind",
-        "captured",
         "undo"
       ],
       "properties": {
@@ -3548,12 +3545,8 @@
           "type": "string",
           "enum": [
             "bound",
-            "wroteSource",
-            "unavailable"
+            "wroteSource"
           ]
-        },
-        "reason": {
-          "type": "string"
         },
         "path": {
           "type": "string"
