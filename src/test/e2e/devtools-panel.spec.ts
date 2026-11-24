@@ -265,7 +265,7 @@ test('selecting an element populates the property grid @winui-app', async () => 
 
     // The header names the selected element and the grid fills with its
     // properties — an empty grid here means the properties request failed.
-    await expect(frame.locator('#props-header')).toContainText('FixtureHeading', { timeout: 30_000 });
+    await expect(frame.locator('#props-header .props-name')).toHaveText('#FixtureHeading', { timeout: 30_000 });
     await expect(frame.locator('#props-viewport')).not.toBeEmpty();
 });
 
@@ -278,7 +278,7 @@ test('the property grid shows a value set in the fixture XAML @winui-app', async
     const row = frame.locator('.tree-row', { hasText: 'FixtureHeading' }).first();
     await expect(row).toBeVisible({ timeout: 30_000 });
     await row.click();
-    await expect(frame.locator('#props-header')).toContainText('FixtureHeading', { timeout: 30_000 });
+    await expect(frame.locator('#props-header .props-name')).toHaveText('#FixtureHeading', { timeout: 30_000 });
 
     // DevToolsPage.xaml sets Text="DevTools Fixture" on this element. Reading it
     // back proves real property values cross the pipe, not just property names.
@@ -304,7 +304,7 @@ test('cancelling a staged literal and returning to Binding preserves the live bi
     const frame = await devToolsFrame();
     await frame.locator('#filter').fill('FixtureBoundLabel');
     await frame.locator('.tree-row', { hasText: 'FixtureBoundLabel' }).last().click();
-    await expect(frame.locator('#props-header')).toContainText('FixtureBoundLabel');
+    await expect(frame.locator('#props-header .props-name')).toHaveText('#FixtureBoundLabel');
     await frame.locator('#prop-filter').fill('Text');
     const row = frame.locator('.prow[data-prop="Text"]');
     await row.locator('.pvalue').click();
@@ -330,7 +330,7 @@ test('a live property change preserves all pending Margin fields @winui-app', as
     const frame = await devToolsFrame();
     await frame.locator('#filter').fill('FixtureHeading');
     await frame.locator('.tree-row', { hasText: 'FixtureHeading' }).last().click();
-    await expect(frame.locator('#props-header')).toContainText('FixtureHeading');
+    await expect(frame.locator('#props-header .props-name')).toHaveText('#FixtureHeading');
     await frame.locator('#prop-filter').fill('Margin');
     await frame.locator('.prow[data-prop="Margin"] .pvalue').click();
     const left = frame.getByRole('textbox', { name: 'Margin Left', exact: true });
@@ -374,7 +374,8 @@ function readLiveProperty(element: string, prop: string): string {
 async function openProperty(frame: Awaited<ReturnType<typeof devToolsFrame>>, element: string, prop: string) {
     await frame.locator('#filter').fill(element);
     await frame.locator('.tree-row', { hasText: element }).last().click();
-    await expect(frame.locator('#props-header')).toContainText(element);
+    // The element's own name, not the whole header: References can name it from the previous element.
+    await expect(frame.locator('#props-header .props-name')).toHaveText('#' + element);
     await frame.locator('#prop-filter').fill(prop);
     const row = frame.locator(`.prow[data-prop="${prop}"]`);
     // The previous element's card can still be showing until this element's properties arrive and close it.
