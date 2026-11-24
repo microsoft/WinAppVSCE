@@ -71,6 +71,9 @@ export const MESSAGES_FRAGMENT = `
                 break;
 
             case 'tree': {
+                // Switching Just my XAML swaps the whole tree; the window keeps the selection in view across it.
+                const modeChanged = state.treeAuthored !== undefined && state.treeAuthored !== message.tree.authored;
+                state.treeAuthored = message.tree.authored;
                 state.roots = message.tree.nodes || [];
                 el.treeNotice.textContent = message.tree.notice || '';
                 el.treeNotice.classList.toggle('hidden', !message.tree.notice || state.view !== 'tree');
@@ -85,6 +88,7 @@ export const MESSAGES_FRAGMENT = `
                     state.expanded.add(state.roots[0].handle);
                 }
                 rebuildRows();
+                if (modeChanged && state.selected) { revealHandle(state.selected); }
                 requestFullTreeIfFiltering();
                 for (const handle of state.expanded) {
                     const node = nodeForHandle(handle);

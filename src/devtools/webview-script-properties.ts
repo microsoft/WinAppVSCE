@@ -531,8 +531,9 @@ export const PROPERTIES_FRAGMENT = `
         return found || [];
     }
 
+    /** Ancestors read as their XAML types, as the window's breadcrumb does, Reactor app or not. */
     function crumbLabel(node) {
-        return nodeKind(node) + (nodeName(node) ? ' #' + nodeName(node) : '');
+        return shortTypeName(node.type) + (node.name ? ' #' + node.name : '');
     }
 
     /**
@@ -1067,6 +1068,12 @@ export const PROPERTIES_FRAGMENT = `
         const match = /Mode\\s*=\\s*([A-Za-z]+)/.exec(prop.authored || prop.binding || '');
         return match ? match[1] : '';
     }
+
+    /** The chip the window puts before an authored value in DERIVED FROM. */
+    const ORIGIN_CHIPS = {
+        themeResource: 'THEME', staticResource: 'RES', xBind: 'X:BIND', binding: 'BIND',
+        templateBinding: 'TMPL', customMarkup: 'MARKUP',
+    };
 
     const KIND_LABELS = {
         text: 'Text',

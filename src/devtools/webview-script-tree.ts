@@ -231,8 +231,8 @@ export const TREE_FRAGMENT = `    // ──────────────�
         const preview = state.previews[node.handle];
         let label = nodeKind(node);
         if (nodeName(node)) { label += '  #' + nodeName(node); }
-        if (node.reactor && node.reactor.key) { label += '  key=' + node.reactor.key; }
         if (preview && preview.text) { label += '  \\u201C' + preview.text + '\\u201D'; }
+        if (node.reactor && node.reactor.key) { label += '  key=' + node.reactor.key; }
         if (node.reactor && node.reactor.site) { label += '  ' + node.reactor.site; }
         return label;
     }
@@ -292,19 +292,20 @@ export const TREE_FRAGMENT = `    // ──────────────�
             div.appendChild(name);
         }
 
-        if (node.reactor && node.reactor.key) {
-            const key = document.createElement('span');
-            key.className = 'node-key';
-            key.textContent = 'key=' + node.reactor.key;
-            div.appendChild(key);
-        }
-
         const preview = state.previews[node.handle];
         if (preview && preview.text) {
             const caption = document.createElement('span');
             caption.className = 'node-preview';
             caption.textContent = '\\u201C' + preview.text + '\\u201D';
             div.appendChild(caption);
+        }
+
+        // The window shows a list item's key after its caption, beside the call site.
+        if (node.reactor && node.reactor.key) {
+            const key = document.createElement('span');
+            key.className = 'node-key';
+            key.textContent = 'key=' + node.reactor.key;
+            div.appendChild(key);
         }
 
         if (node.reactor && node.reactor.site) {

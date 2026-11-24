@@ -431,6 +431,7 @@ body { display: flex; flex-direction: column; }
 .pref { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
 .pref.pending { color: var(--vscode-descriptionForeground); }
 .pref.cycle { color: var(--vscode-editorWarning-foreground); }
+.pwit-who { margin-top: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .prop-source-code { margin-top: 2px; font-family: var(--vscode-editor-font-family); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .prop-reactor {
     padding: 0 0 8px 0;

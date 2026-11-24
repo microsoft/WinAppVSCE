@@ -91,7 +91,7 @@ test('tree rows read as the Reactor component or element that produced them', ()
     assert.deepStrictEqual(byHandle.get('268435787')?.reactor, {
         label: 'Button', name: 'incrementButton', key: undefined, site: 'App.cs:30', file: APP_CS, line: 30, column: undefined,
     });
-    assert.strictEqual(byHandle.get('201326923')?.reactor?.label, 'Stack (StackPanel)');
+    assert.strictEqual(byHandle.get('201326923')?.reactor?.label, 'Stack', 'the window shows the Reactor kind alone');
     assert.strictEqual(byHandle.get('318767435')?.reactor?.key, 't1');
     assert.strictEqual(byHandle.get('999')?.reactor, undefined, 'a control Reactor did not create stays a XAML row');
 });
@@ -128,6 +128,7 @@ test('a ThemeRef reads as a ThemeResource key so the resource editor starts ther
     assert.strictEqual(row.authoredKind, 'themeResource');
     assert.strictEqual(row.authoredKey, 'AccentTextFillColorPrimaryBrush');
     assert.strictEqual(row.reactor?.origin, 'THEME  \u00B7  ThemeRef AccentTextFillColorPrimaryBrush  \u00B7  App.cs:13');
+    assert.strictEqual(row.reactor?.warning, undefined, 'a ThemeRef follows its resource, so there is no re-render warning');
 });
 
 test('an authored row or an untagged element keeps the engine facts', () => {

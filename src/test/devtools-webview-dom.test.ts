@@ -2695,8 +2695,23 @@ test('a Reactor element shows its C# source, DERIVED FROM, and a component secti
 
     h.expandAllProps();
     const card = h.doc.querySelector('#props-viewport .pexpand')?.textContent ?? '';
-    assert.ok(card.includes('DERIVED FROM') && card.includes('.Width(120)'), card);
-    assert.ok(card.includes('Reactor reapplies its C# value'), card);
+    assert.ok(card.includes('DERIVED FROM') && card.includes('the app\u2019s source') && card.includes('.Width(120)'), card);
+    assert.ok(card.indexOf('Reactor reapplies its C# value') < card.indexOf('DERIVED FROM'), 'the warning sits under the editor, DERIVED FROM below');
+    assert.strictEqual(h.doc.querySelector('#props-header .props-type')?.textContent, 'Button');
+});
+
+test('DERIVED FROM names the authored source and the precedence chain, with the resource caveat', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
+    h.revealAllProps();
+    h.expandAllProps();
+    const card = (prop: string) => h.doc.querySelector(`#props-viewport .prow[data-prop="${prop}"] .pexpand`)?.textContent ?? '';
+    assert.ok(card('Background').includes('RES  \u00B7  StaticResource ProbeBrush'), card('Background'));
+    assert.ok(!card('Background').includes('PRECEDENCE'), 'one chain line is not a competition, so no chain is listed');
+    assert.ok(card('Text').includes('X:BIND  \u00B7  x:Bind Vm.Title, Mode=OneWay'), card('Text'));
+    assert.ok(card('Text').includes('the runtime\u2019s precedence chain - a compiled binding lands as a plain local value'), card('Text'));
 });
 
 test('Reactor state and handlers are read-only when the app does not allow edits', async () => {

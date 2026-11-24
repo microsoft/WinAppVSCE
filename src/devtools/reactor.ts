@@ -26,7 +26,8 @@ export interface ReactorNodeLabel {
 export interface ReactorPropertyFact {
     /** `C#  ·  .Width(120)  ·  App.cs:30` or `THEME  ·  ThemeRef Key  ·  App.cs:13`. */
     origin: string;
-    warning: string;
+    /** Only for a C# value; a ThemeRef follows its resource, so the window gives it no warning. */
+    warning?: string;
 }
 
 export interface ReactorHookView {
@@ -74,10 +75,8 @@ export function annotateReactorTree(nodes: VisualNode[], annotations: ReactorAnn
         if (reactor) {
             const file = reactor.file === undefined ? undefined : files[reactor.file];
             const componentName = reactor.component?.name ?? (reactor.element === 'Component' ? undefined : reactor.host?.root?.name);
-            const shortType = node.type.slice(node.type.lastIndexOf('.') + 1);
             node.reactor = {
-                label: componentName ? `<${componentName}>`
-                    : reactor.element === shortType ? reactor.element : `${reactor.element} (${shortType})`,
+                label: componentName ? `<${componentName}>` : reactor.element,
                 name: reactor.name,
                 key: reactor.key,
                 site: codeLeaf(file, reactor.line) || undefined,
@@ -111,7 +110,6 @@ export function reactorPropertyFacts(element: ReactorElementResult | undefined):
         if (!binding.property || !binding.resourceKey) { continue; }
         facts.set(binding.property, {
             origin: withSite(`THEME  \u00B7  ThemeRef ${binding.resourceKey}`),
-            warning: warning(binding.property),
             themeKey: binding.resourceKey,
         });
     }

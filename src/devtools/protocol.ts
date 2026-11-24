@@ -145,7 +145,7 @@ export interface PropertyRow {
     chain?: PropertyChainEntry[];
     children?: PropertyRow[];
     /** Added by the panel: where the element's C# sets this value (Reactor apps). */
-    reactor?: { origin: string; warning: string };
+    reactor?: { origin: string; warning?: string };
 }
 
 export interface PropertyGetResult {

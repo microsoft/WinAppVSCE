@@ -150,14 +150,6 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const card = document.createElement('div');
         card.className = 'pexpand';
 
-        // A value the element's Reactor C# sets says where it came from, as the window's DERIVED FROM does.
-        if (prop.reactor) {
-            card.appendChild(caption('DERIVED FROM'));
-            const origin = document.createElement('div');
-            origin.className = 'pwit-text preact-origin';
-            origin.textContent = prop.reactor.origin;
-            card.appendChild(origin);
-        }
         // A brush row edits as a whole colour; its sub-properties cannot be written over the RPC.
         const editable = payload.canEdit
             && state.caps.canEdit
@@ -194,7 +186,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 staged && staged.value !== undefined ? Object.assign({}, prop, { value: staged.value }) : prop,
                 payload));
             if (staged) { card.appendChild(buildStaged(prop, staged)); }
-            if (prop.reactor) { card.appendChild(note(prop.reactor.warning)); }
+            if (prop.reactor && prop.reactor.warning) { card.appendChild(note(prop.reactor.warning)); }
 
             if (isEdited(payload.handle, prop.name)) {
                 const record = state.edited[editKey(payload.handle, prop.name)];
@@ -219,18 +211,60 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             card.appendChild(buildValueActions(prop, payload));
         }
 
-        if (prop.chain && prop.chain.length > 1) { card.appendChild(buildChain(prop, payload)); }
+        const derived = buildDerived(prop, payload);
+        if (derived) { card.appendChild(derived); }
         if (prop.binding || bindingReplaced(prop)) { card.appendChild(buildDiagnosis(prop, payload)); }
         return card;
     }
 
-    /** Every source competing for the value, with the winner marked, as the native window lists it. */
-    function buildChain(prop, payload) {
+    /** The window's DERIVED FROM line: a Reactor element's C#, else what the XAML authored. */
+    function authoredOrigin(prop) {
+        if (prop.reactor) { return prop.reactor.origin; }
+        const authored = prop.authored || '';
+        const inner = /^\\{.*\\}$/.test(authored.trim()) ? authored.trim().slice(1, -1).trim() : '';
+        if (prop.authoredKind && prop.authoredKind !== 'literal' && authored) {
+            return (ORIGIN_CHIPS[prop.authoredKind] || 'BIND') + '  \\u00B7  ' + (inner || prop.authoredKey || authored);
+        }
+        if (prop.authoredKind === 'literal') { return 'LITERAL  \\u00B7  ' + authored; }
+        if (prop.binding) {
+            const live = /^\\{.*\\}$/.test(prop.binding.trim()) ? prop.binding.trim().slice(1, -1).trim() : prop.binding;
+            return 'BIND  \\u00B7  ' + live + '   (read from the live element)';
+        }
+        if (prop.valueSource === 'Binding') { return 'Binding expression unavailable.'; }
+        return '';
+    }
+
+    /**
+     * DERIVED FROM, as the native window lays it out: the app's source, then every source competing
+     * for the value with the winner marked. Absent when there is neither.
+     */
+    function buildDerived(prop, payload) {
+        const origin = authoredOrigin(prop);
+        const chain = prop.chain && prop.chain.length > 1 ? prop.chain : null;
+        if (!origin && !chain) { return null; }
         const host = document.createElement('div');
         host.className = 'pchain';
-        host.appendChild(caption('PRECEDENCE', true));
+        host.appendChild(caption('DERIVED FROM', true));
+        const who = function (text) {
+            const line = document.createElement('div');
+            line.className = 'pwit-who';
+            line.textContent = text;
+            host.appendChild(line);
+        };
+        if (origin) {
+            who('the app\\u2019s source');
+            const line = document.createElement('div');
+            line.className = 'pwit-text';
+            line.textContent = origin;
+            host.appendChild(line);
+        }
+        if (!chain) { return host; }
+        const kind = currentKind(prop);
+        who(kind === 'resource' ? 'the runtime\\u2019s precedence chain - a resolved resource keeps no key'
+            : kind === 'xbind' ? 'the runtime\\u2019s precedence chain - a compiled binding lands as a plain local value'
+                : 'the runtime\\u2019s precedence chain');
         const edited = isEdited(payload.handle, prop.name);
-        for (const entry of prop.chain) {
+        for (const entry of chain) {
             const line = document.createElement('div');
             line.className = 'pwit-text' + (entry.winner ? ' winner' : '');
             // A bare handle number means nothing to a reader; name the type instead.

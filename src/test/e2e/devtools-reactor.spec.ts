@@ -87,6 +87,8 @@ async function select(frame: Frame, filter: string, rowText = filter) {
     const row = frame.locator('.tree-row', { hasText: rowText }).last();
     await expect(row).toBeVisible({ timeout: 30_000 });
     await row.click();
+    // The previous element's section stays up until this one's properties arrive; acting on it edits the wrong element.
+    await expect(frame.locator('#props-header .props-badge')).toContainText(rowText, { timeout: 30_000 });
 }
 
 function componentSection(frame: Frame) {
