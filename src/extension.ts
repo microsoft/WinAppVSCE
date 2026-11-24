@@ -1491,7 +1491,8 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 			// An explicit DevTools request for an app that isn't WinUI 3 still starts the app.
 			let devToolsArgs = devToolsSpawnArgs(config);
 			if (requestsDevTools(config)) {
-				const framework = await checkAppFramework(runOptions.input, runOptions.project);
+				// A relative input means what the CLI will see from cwd, not from VS Code's own folder.
+				const framework = await checkAppFramework(path.resolve(cwd, runOptions.input), runOptions.project);
 				if (framework.kind === 'other') {
 					devToolsArgs = ['--devtools', 'off'];
 					warnDevToolsUnsupported(framework.description);

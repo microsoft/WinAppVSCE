@@ -499,6 +499,8 @@ export interface ReactorHookInfo {
 export interface ReactorComponentResult {
     state: 'ok' | 'none' | 'absent' | 'unavailable';
     reason?: string;
+    /** With state `none`: the window shows Reactor's error screen instead of its root, and `reason` says why. */
+    errorScreen?: boolean;
     exact?: boolean;
     component?: { name: string; kind?: string; isRoot?: boolean };
     declared?: ReactorCodeLocation;

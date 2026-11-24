@@ -271,16 +271,6 @@ export class DevToolsPanel {
         return DevToolsPanel.sourceRoots.get(processId);
     }
 
-    /** Brings a connected panel to the front; false when none is open. */
-    static revealLive(): boolean {
-        for (const instance of DevToolsPanel.open.values()) {
-            if (!instance.disposed && !instance.ended) {
-                instance.panel.reveal(undefined, false);
-                return true;
-            }
-        }
-        return false;
-    }
 
     /** Closes the panel for a process, if one is open. */
     static closeFor(processId: number): void {

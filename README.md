@@ -54,6 +54,9 @@ packaging, and language-service commands.
 | **WinApp: Get WinApp Path** | Show paths to installed SDK components. |
 | **WinApp: Show XAML Language Server Status** | Show whether the WinUI XAML language server is running, the editor is in syntax-only mode, or IntelliSense is disabled in Settings. |
 | **WinApp: Restart Language Server** | Restart the WinUI XAML language server (e.g. after changing server settings). |
+| **WinApp: Attach DevTools to Running App** | Open [WinUI DevTools](#winui-devtools) for a WinUI 3 app that is already running. |
+| **WinApp: Show DevTools Panel** | Reopen the DevTools panel for an app that still has DevTools attached. |
+| **WinApp: Open DevTools Comments** | Read and manage saved DevTools comments without running the app. |
 
 #### Workspace & Multi-Project Support
 
@@ -224,11 +227,11 @@ DevTools has two halves, and you can use either on its own:
 | **Layout adorners** | Draw margin, padding and alignment over the selected element, in the app and as a box model in the panel. |
 | **Just my XAML** | Hide framework-internal elements so the tree matches the markup you wrote. On by default. If an app has no XAML source information (DevTools attached after it started), the panel says so and shows the full tree. |
 | **Property grid** | Read and edit properties live. **Computed** shows every property's resolved value; **Set** shows only what was authored, grouped by where it came from. Colors open a themed picker with common presets, enums become dropdowns, and a bound property shows its path, mode and why it is or isn't resolving. |
-| **Resources and bindings** | Assign a resource key (suggested from the keys that fit the property), install a binding (its path is checked against the DataContext as you type), switch an `x:Bind` to a `{Binding}`, or write a test value through a TwoWay binding to its source. **Restore original** undoes each one. |
+| **Resources and bindings** | Assign a resource key (suggested from the keys that fit the property), install a binding (its path is checked against the DataContext as you type), switch an `x:Bind` to a `{Binding}`, or write a test value through a TwoWay binding to its source. **Restore original** undoes a resource or binding change when the app can save what it replaced. A test value has no undo; the panel shows the old value so you can write it back. |
 | **Go to source** | The properties header names the file and line that declared the selected element. Click it to open that XAML in an adjacent editor group. |
 | **References** | Lists the element's links to and from other elements, such as `AutomationProperties.LabeledBy` and XY focus targets. |
 | **Reactor apps** | For a [Microsoft.UI.Reactor](https://github.com/microsoft/microsoft-ui-reactor) app, tree rows show components, C# names and call sites, and **Just my XAML** becomes **Just my code**. The header links to the C# that created the element, and a component section shows its props and hooks. You can edit state hooks live and run event handlers. |
-| **Comments** | Leave a note on an element. The engine anchors each one to the element's declaration site and tracks it as open, resolved or stale, so a note survives the element moving, and tells you when it can no longer find what you meant. |
+| **Comments** | Leave a note on an element. Each note follows the element's declaration in your source and is marked open, resolved or stale, so it survives the element moving and tells you when it can no longer find what you meant. |
 
 **Launching without a debugger.** DevTools does not need one. Set `"noDebug": true` and you get the overlay and the panel with no debugger extension involved:
 
@@ -243,12 +246,11 @@ DevTools has two halves, and you can use either on its own:
 
 **Notes and limits:**
 
-- **Attach to an existing app:** run **WinApp: Attach DevTools to Running App** from the Command Palette. Choose a running WinUI app; the extension uses the workspace project that built the running exe (or a matching project name), asks when ambiguous, and keeps the project folder an app already reports. This attaches DevTools, not a language debugger.
-- **Reopen a closed panel:** run **WinApp: Show DevTools Panel**. It brings back the panel for an app that still has DevTools attached.
+- **Attach to an existing app:** run **WinApp: Attach DevTools to Running App** and choose the app. If more than one workspace project could have built it, you're asked which. This attaches DevTools, not a language debugger.
+- **Reopen a closed panel:** run **WinApp: Show DevTools Panel** and choose the app.
 - **Comments without a running app:** run **WinApp: Open DevTools Comments**. Saved comments can be read, resolved, deleted, and opened in source without launching the app. Live DevTools panels also stay open after debugging stops, with live controls disabled and saved comments available. Comment creation still requires a live element selection.
 - **One inspector:** the extension registers as the app's inspector, so the toolbar's inspect button, its comments list, **Open in DevTools**, and picks in the app all open the VS Code panel instead of a separate inspector window.
-- Picking reveals the VS Code panel and clears its text filter. An element outside the loaded/authored tree is shown as an additional root so template parts and deeply nested elements remain inspectable.
-- The panel opens only after the CLI reports that DevTools attached.
+- Picking reveals the VS Code panel and clears its text filter. A picked element that isn't in the tree, such as part of a control template, appears as an extra root.
 - **Packaged apps need App execution aliases enabled** in Windows Settings for DevTools to attach.
 - Editing a property changes the running app only. It does not write back to your XAML; rebuild to keep a change.
 - Writing a test value through a binding, and restoring an app's original binding, need a .NET app.

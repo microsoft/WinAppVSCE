@@ -3,6 +3,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { BUILD_OUTPUT_EXCLUDE_GLOB } from '../project-detection';
 import { getWinappOutputChannel, selectFolder } from '../winapp-host';
+import { resolveWindowsPowerShellPath } from '../winapp-cli-utils';
 import { DevToolsCli, parseApps } from './devtools-cli';
 import { DevToolsPanel } from './devtools-panel';
 import { registerTrustedCommand } from '../workspace-trust';
@@ -11,7 +12,7 @@ import { existingSourceRoot, matchSourceRoot } from './source-resolver';
 /** The running exe's path, which tells apart two projects that build the same exe name. */
 function processImagePath(processId: number): Promise<string | undefined> {
     return new Promise(resolve => {
-        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        execFile(resolveWindowsPowerShellPath(process.env.SystemRoot), ['-NoProfile', '-NonInteractive', '-Command',
             `(Get-Process -Id ${Math.trunc(processId)} -ErrorAction Stop).Path`],
         { windowsHide: true, timeout: 10_000 }, (error, stdout) => {
             const text = stdout?.trim();
@@ -36,6 +37,11 @@ async function chooseSourceRoot(processName?: string, exePath?: string): Promise
     return picked.root ?? selectFolder('Select the app project folder');
 }
 
+/** Slow CLI work shows a notification so the command does not look like it did nothing. */
+function withProgress<T>(title: string, task: () => Promise<T>): Thenable<T> {
+    return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `WinUI DevTools: ${title}` }, task);
+}
+
 export function registerDevToolsCommands(context: vscode.ExtensionContext): void {
     let devToolsCli: DevToolsCli | undefined;
     const cli = () => devToolsCli ??= new DevToolsCli(context.extensionPath, message => getWinappOutputChannel().appendLine(message));
@@ -52,7 +58,8 @@ export function registerDevToolsCommands(context: vscode.ExtensionContext): void
 
     register('winapp.attachDevTools', async () => {
         const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? context.extensionPath;
-        const apps = parseApps(await cli().run(['devtools', 'list', '--include-available'], cwd));
+        const apps = parseApps(await withProgress('Finding running apps\u2026',
+            () => cli().run(['devtools', 'list', '--include-available'], cwd)));
         if (!apps.length) {
             void vscode.window.showInformationMessage('No running WinUI apps were found.');
             return;
@@ -63,23 +70,26 @@ export function registerDevToolsCommands(context: vscode.ExtensionContext): void
             app,
         })), { placeHolder: 'Attach WinUI DevTools to a running app' });
         if (!picked) { return; }
-        let sourceRoot = await chooseSourceRoot(picked.app.processName, await processImagePath(picked.app.processId));
-        if (!sourceRoot) { return; }
+        const chosenRoot = await chooseSourceRoot(picked.app.processName, await processImagePath(picked.app.processId));
+        if (!chosenRoot) { return; }
         const attachArgs = ['devtools', 'attach', '--pid', String(picked.app.processId)];
-        try {
-            await cli().run([...attachArgs, '--source-root', sourceRoot, '--overlay'], sourceRoot);
-        } catch (error) {
-            // An app launched from another folder keeps that folder; attach to it rather than fail.
-            const existing = existingSourceRoot(error instanceof Error ? error.message : String(error));
-            if (!existing) { throw error; }
-            sourceRoot = existing;
-            await cli().run([...attachArgs, '--overlay'], sourceRoot);
-        }
+        const sourceRoot = await withProgress(`Attaching to ${picked.label}\u2026`, async () => {
+            try {
+                await cli().run([...attachArgs, '--source-root', chosenRoot, '--overlay'], chosenRoot);
+                return chosenRoot;
+            } catch (error) {
+                // An app launched from another folder keeps that folder; attach to it rather than fail.
+                const existing = existingSourceRoot(error instanceof Error ? error.message : String(error));
+                if (!existing) { throw error; }
+                await cli().run([...attachArgs, '--overlay'], existing);
+                return existing;
+            }
+        });
         await DevToolsPanel.show(picked.app.processId, context.extensionUri, vscode.ViewColumn.Active, sourceRoot);
     });
 
     register('winapp.showDevTools', async () => {
-        if (DevToolsPanel.revealLive()) { return; }
+        // Always offer the attached apps: one app's open panel must not hide another's closed one.
         const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? context.extensionPath;
         const apps = parseApps(await cli().run(['devtools', 'list'], cwd)).filter(app => app.attached);
         if (!apps.length) {

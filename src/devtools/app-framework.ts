@@ -1,6 +1,7 @@
 import * as fsp from 'fs/promises';
 import * as path from 'path';
 import { execFile } from 'child_process';
+import { createDotnetChildEnvironment, resolveDotnetCommand } from '../xaml/dotnetRuntime';
 import {
     classifyOfferableProjects, readDirectoryProjectPaths, readDirectorySolutionPaths, readSolutionProjectPaths,
 } from '../run-target';
@@ -30,9 +31,12 @@ async function readText(file: string): Promise<string | undefined> {
 
 /** The same MSBuild evaluation the CLI uses, so imports and Directory.Build.props count. */
 export const evaluateWithMsBuild: PropertyEvaluator = projectFile => new Promise(resolve => {
-    execFile('dotnet', ['msbuild', projectFile, '-nologo',
+    // The same absolute dotnet the XAML language service uses, never one found relative to the project.
+    const dotnet = resolveDotnetCommand();
+    if (!dotnet) { resolve(undefined); return; }
+    execFile(dotnet, ['msbuild', projectFile, '-nologo',
         '-getProperty:UseWinUI', '-getProperty:UseWPF', '-getProperty:UseWindowsForms'],
-    { windowsHide: true, timeout: 60_000 }, (error, stdout) => {
+    { windowsHide: true, timeout: 60_000, env: createDotnetChildEnvironment(dotnet) }, (error, stdout) => {
         try { resolve(error ? undefined : JSON.parse(stdout).Properties); } catch { resolve(undefined); }
     });
 });
@@ -45,8 +49,10 @@ export async function checkProjectFramework(projectFile: string, evaluate: Prope
 
     if (extension === '.cs') { return { kind: 'other', description: `'${name}' is a .NET file-based app` }; }
     if (extension === '.vcxproj') {
-        return /Include="[^"]+\.xaml"/i.test(content)
-            ? { kind: 'winui' } : { kind: 'other', description: `'${name}' has no XAML pages` };
+        if (/Include="[^"]+\.xaml"/i.test(content)) { return { kind: 'winui' }; }
+        // XAML pages can come from a shared items project; the CLI can tell, so let it decide.
+        if (/\.vcxitems"/i.test(content)) { return UNKNOWN; }
+        return { kind: 'other', description: `'${name}' has no XAML pages` };
     }
     if (isTrueText(content, 'UseWinUI')) { return { kind: 'winui' }; }
 

@@ -109,7 +109,10 @@ test('a solution is judged by the app the CLI will run', async t => {
     assert.strictEqual((await checkAppFramework(path.join(root, 'Mixed', 'App.sln'), 'WinUi.csproj', evaluate)).kind, 'winui');
 });
 
-test('only an unreadable input is left to the CLI', async () => {
+test('an unreadable input, or C++ XAML pages from a shared items project, is left to the CLI', async t => {
     assert.deepStrictEqual(await checkAppFramework(path.join(os.tmpdir(), 'winapp-missing-input'), undefined, evaluated({})),
         { kind: 'unknown' });
+    const root = tempTree({ 'Shared/App.vcxproj': '<Project><Import Project="..\\Pages\\Pages.vcxitems" Label="Shared" /></Project>' });
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Shared', 'App.vcxproj'), undefined, evaluated({})), { kind: 'unknown' });
 });

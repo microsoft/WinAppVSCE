@@ -84,6 +84,12 @@ export const PROPERTIES_FRAGMENT = `
      * Rebuilds the grid. A half-typed value survives a rebuild of the same
      * element, and is saved to its own element when the selection moves on.
      */
+    /** Editable boxes in the pane, including the Reactor state boxes in the header. */
+    function draftBoxes() {
+        return Array.from(el.propsHeader.querySelectorAll('[data-draft]'))
+            .concat(Array.from(el.propsViewport.querySelectorAll('[data-draft]')));
+    }
+
     function renderProperties() {
         // Rebuilding would destroy an open menu under the pointer; redraw once it closes.
         if (((openDrop && el.propsViewport.contains(openDrop.root)) || document.querySelector('.wcp-pop'))
@@ -94,12 +100,12 @@ export const PROPERTIES_FRAGMENT = `
         propsRenderPending = false;
         const active = document.activeElement;
         const draft = active && active.dataset && active.dataset.draft
-            && el.propsViewport.contains(active) && renderedHandle
+            && (el.propsViewport.contains(active) || el.propsHeader.contains(active)) && renderedHandle
             ? {
                 handle: renderedHandle,
                 prop: active.dataset.draft,
                 value: active.value,
-                values: Array.from(el.propsViewport.querySelectorAll('[data-draft]'))
+                values: draftBoxes()
                     .filter(function (box) {
                         return (box.dataset.draftGroup || box.dataset.draft)
                             === (active.dataset.draftGroup || active.dataset.draft);
@@ -126,14 +132,14 @@ export const PROPERTIES_FRAGMENT = `
             if (!draft.committed && draft.save) { draft.save(draft.value); }
             return;
         }
-        const boxes = el.propsViewport.querySelectorAll('[data-draft]');
+        const boxes = draftBoxes();
         if (!draft.committed) {
-            for (const box of Array.from(boxes)) {
+            for (const box of boxes) {
                 const saved = draft.values.find(function (value) { return value.key === box.dataset.draft; });
                 if (saved) { box.value = saved.value; }
             }
         }
-        for (const box of Array.from(boxes)) {
+        for (const box of boxes) {
             if (box.dataset.draft !== draft.prop) { continue; }
             // A committed value is the app's to report back, not ours to keep.
             // Carry the flag so the stale box is not later restored as a draft.
@@ -489,7 +495,9 @@ export const PROPERTIES_FRAGMENT = `
         const host = document.createElement('div');
         host.className = 'props-identity';
 
-        const node = nodeForHandle(state.selected);
+        // Name the element the rows below belong to; until a new selection's reply lands, that is still the old one.
+        const shown = shownHandle();
+        const node = nodeForHandle(shown);
         if (!node) { return host; }
 
         const badge = document.createElement('div');
@@ -511,9 +519,14 @@ export const PROPERTIES_FRAGMENT = `
         }
         host.appendChild(badge);
 
-        const path = ancestorPath(state.selected);
+        const path = ancestorPath(shown);
         if (path.length) { host.appendChild(buildBreadcrumb(path)); }
         return host;
+    }
+
+    /** The element the property rows describe, and so the one their editors change. */
+    function shownHandle() {
+        return (state.properties && state.properties.handle) || state.selected;
     }
 
     /** Ancestors of a handle, outermost first, excluding the element itself. */
@@ -544,7 +557,7 @@ export const PROPERTIES_FRAGMENT = `
         const host = document.createElement('div');
         host.className = 'props-crumbs';
 
-        const expanded = state.crumbFor === state.selected && state.crumbOpen;
+        const expanded = state.crumbFor === shownHandle() && state.crumbOpen;
         const visible = (expanded || path.length <= 4)
             ? path.map(crumbLabel)
             : [crumbLabel(path[0]), '\\u2026',
@@ -564,7 +577,7 @@ export const PROPERTIES_FRAGMENT = `
                 ? 'Show less'
                 : 'Show all ' + path.length + ' ancestors';
             toggle.addEventListener('click', function () {
-                state.crumbFor = state.selected;
+                state.crumbFor = shownHandle();
                 state.crumbOpen = !expanded;
                 renderProperties();
             });
@@ -688,6 +701,8 @@ export const PROPERTIES_FRAGMENT = `
             input.title = 'Enter applies the value live; the C# is unchanged.';
             input.setAttribute('aria-label', 'State ' + hook.label);
             input.dataset.draft = 'reactor-hook/' + hook.index;
+            // A new keystroke after Enter is a new draft, so a redraw must keep it.
+            input.addEventListener('input', function () { delete input.dataset.committed; });
             input.addEventListener('keydown', function (event) {
                 if (event.key !== 'Enter') { return; }
                 event.preventDefault();
@@ -947,15 +962,15 @@ export const PROPERTIES_FRAGMENT = `
     /** A rejected first write changed nothing, so it must not leave an EDITED marker. */
     function forgetRejectedEdit(handle, name) {
         const payload = state.properties;
-        if (!payload || payload.handle !== handle) { return; }
         const record = state.edited[editKey(handle, name)];
-        // A resource or binding edit that failed on its first try left nothing to restore.
+        // A resource or binding edit that failed on its first try left nothing to restore, even if the user moved on.
         if (record && record.engine && record.pending) {
             delete state.edited[editKey(handle, name)];
             delete state.assigned[editKey(handle, name)];
-            renderProperties();
+            if (payload && payload.handle === handle) { renderProperties(); }
             return;
         }
+        if (!payload || payload.handle !== handle) { return; }
         const prop = (payload.props || []).find(p => p.name === name);
         if (prop && prop.valueSource === 'DevTools') { return; }
         delete state.edited[editKey(handle, name)];

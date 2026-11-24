@@ -1407,7 +1407,7 @@ test('a named element shows its name beside the type', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     h.send({ type: 'selectHandle', handle: '134218229' } as ExtensionToWebviewMessage);
-    h.send({ type: 'properties', properties: LIVE_PROPS } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, handle: '134218229' } } as ExtensionToWebviewMessage);
 
     const badge = h.doc.querySelector('#props-header .props-badge') as HTMLElement;
     assert.strictEqual(badge.querySelector('.props-type')?.textContent, 'TitleBar');
@@ -2714,6 +2714,20 @@ test('DERIVED FROM names the authored source and the precedence chain, with the 
     assert.ok(card('Text').includes('the runtime\u2019s precedence chain - a compiled binding lands as a plain local value'), card('Text'));
 });
 
+test('a second value typed into a Reactor state box survives a redraw', async () => {
+    const h = loadPanel();
+    h.send({ type: 'tree', tree: REACTOR_TREE } as unknown as ExtensionToWebviewMessage);
+    await h.sendAndFlush({ type: 'selectHandle', handle: '268435787' } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: REACTOR_PROPS } as unknown as ExtensionToWebviewMessage);
+    const box = () => h.doc.querySelector('#props-header [aria-label="Reactor component"] input') as HTMLInputElement;
+    box().focus();
+    box().value = '5';
+    box().dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    box().value = '12';
+    box().dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
+    h.send({ type: 'properties', properties: REACTOR_PROPS } as unknown as ExtensionToWebviewMessage);
+    assert.strictEqual(box().value, '12');
+});
 test('Reactor state and handlers are read-only when the app does not allow edits', async () => {
     const h = loadPanel();
     h.send({ type: 'tree', tree: REACTOR_TREE } as unknown as ExtensionToWebviewMessage);
@@ -2722,4 +2736,51 @@ test('Reactor state and handlers are read-only when the app does not allow edits
     const section = h.doc.querySelector('#props-header [aria-label="Reactor component"]');
     assert.strictEqual(section?.querySelectorAll('input, button').length, 0);
     assert.ok((section?.textContent ?? '').includes('[0] count state int = 0'));
+});
+
+/** Assigns a resource key to AUTHORED_PROPS' Background and returns the harness; the engine has not answered yet. */
+function startResourceEdit(key: string) {
+    const h = loadPanel();
+    return (async () => {
+        await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+        h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+        h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
+        h.expandAllProps();
+        const box = h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
+        box.value = key;
+        box.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        return h;
+    })();
+}
+
+test('the header names the element whose rows are shown until the new selection loads', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: LIVE_PROPS } as ExtensionToWebviewMessage);
+    // Select another row; its properties have not arrived, so the rows and their edits still belong to MainPage.
+    (h.doc.querySelector('[data-handle="134218229"]') as HTMLElement).dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true }));
+    await h.flush();
+    h.send({ type: 'properties', properties: LIVE_PROPS } as ExtensionToWebviewMessage);
+    assert.strictEqual(h.doc.querySelector('#props-header .props-type')?.textContent, 'MainPage');
+});
+
+test('Restore original waits for the engine to answer with its undo steps', async () => {
+    const h = await startResourceEdit('AccentBrush');
+    const restore = () => h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Background"]') as HTMLButtonElement | null;
+    assert.strictEqual(restore()?.disabled, true, 'nothing can be restored before the edit lands');
+    h.send({ type: 'editApplied', handle: AUTHORED_PROPS.handle, name: 'Background', undoable: true } as ExtensionToWebviewMessage);
+    assert.strictEqual(restore()?.disabled, false);
+});
+
+test('a first edit refused after the user moved on leaves no record, so the retry is a first edit again', async () => {
+    const h = await startResourceEdit('NoSuchKey');
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, handle: '134218229' } } as unknown as ExtensionToWebviewMessage);
+    h.send({ type: 'setPropertyFailed', handle: AUTHORED_PROPS.handle, name: 'Background' } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    assert.ok(!(h.doc.querySelector('#props-viewport .prow[data-prop="Background"] .pexpand')?.textContent ?? '').includes('EDITED'));
+    const box = h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
+    box.value = 'AccentBrush';
+    box.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.strictEqual(h.posted.filter(m => m.type === 'assignResource').at(-1)?.firstEdit, true);
 });

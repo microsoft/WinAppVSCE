@@ -32,6 +32,7 @@ const registered = new Map<string, () => Promise<void>>();
 let projects: ReturnType<typeof uri>[] = [];
 const stub = {
     ViewColumn: { Active: -1, Beside: -2 },
+    ProgressLocation: { Notification: 15 },
     Uri: { file: uri, joinPath: (base: { fsPath: string }, ...parts: string[]) => uri(path.join(base.fsPath, ...parts)) },
     Range: class { constructor(readonly startLine: number, readonly startColumn: number, readonly endLine: number, readonly endColumn: number) {} },
     workspace: {
@@ -50,6 +51,7 @@ const stub = {
         showWarningMessage: async () => undefined,
         showErrorMessage: async () => undefined,
         showQuickPick: async (items: unknown[]) => items[0],
+        withProgress: (_options: unknown, task: () => Promise<unknown>) => task(),
     },
 };
 

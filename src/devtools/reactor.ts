@@ -151,7 +151,13 @@ export function reactorComponentView(
 ): ReactorComponentView {
     const view: ReactorComponentView = { themes: [], props: [], hooks: [], contexts: [], handlers: [] };
     if (!component) { view.problem = 'The app did not describe this component.'; return view; }
-    if (component.state === 'none') { view.problem = 'No Reactor component renders this element.'; return view; }
+    if (component.state === 'none') {
+        // The engine says why when Reactor shows its error screen instead of the app.
+        view.problem = component.errorScreen && component.reason
+            ? `Reactor is showing its error screen: ${component.reason}`
+            : 'No Reactor component renders this element.';
+        return view;
+    }
     if (component.state === 'absent') { view.problem = 'This app does not use Microsoft.UI.Reactor.'; return view; }
     if (component.state !== 'ok') {
         view.problem = `Component state is unavailable: ${component.reason || 'the managed DevTools agent did not answer'}.`;

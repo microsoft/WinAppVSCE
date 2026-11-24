@@ -161,6 +161,9 @@ test('a redacted hook is not editable and a string hook edits without its quotes
 test('the component section explains why it has nothing to show', () => {
     assert.match(reactorComponentView(undefined, undefined).problem ?? '', /did not describe/);
     assert.match(reactorComponentView({ state: 'none' } as ReactorComponentResult, undefined).problem ?? '', /No Reactor component/);
+    assert.strictEqual(
+        reactorComponentView({ state: 'none', errorScreen: true, reason: 'Counter.Render threw' } as ReactorComponentResult, undefined).problem,
+        'Reactor is showing its error screen: Counter.Render threw');
     assert.match(reactorComponentView({ state: 'absent' } as ReactorComponentResult, undefined).problem ?? '', /does not use/);
     assert.strictEqual(
         reactorComponentView({ state: 'unavailable', reason: 'the agent is busy' } as unknown as ReactorComponentResult, undefined).problem,
