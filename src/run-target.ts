@@ -131,16 +131,18 @@ export function isProjectMode(kind: RunTargetKind): boolean {
 }
 
 /** Lightweight solution parse; empty results defer errors to the CLI. */
-export function parseSolutionProjectPaths(content: string, solutionPath: string): string[] {
+export function parseSolutionProjectPaths(
+	content: string,
+	solutionPath: string,
+	extensions: readonly string[] = PROJECT_FILE_EXTENSIONS,
+): string[] {
 	const isXml = path.extname(solutionPath).toLowerCase() === '.slnx';
 	const paths = isXml ? parseSlnxProjectPaths(content) : parseSlnProjectPaths(content);
 
 	// Solution folders appear alongside real projects in both formats; keep only
 	// entries that name a buildable project file. File-based apps are never
 	// solution members, so the project-file list is the right filter here.
-	return paths.filter(p =>
-		(PROJECT_FILE_EXTENSIONS as readonly string[]).includes(path.extname(p).toLowerCase())
-	);
+	return paths.filter(p => extensions.includes(path.extname(p).toLowerCase()));
 }
 
 function parseSlnProjectPaths(content: string): string[] {
@@ -189,7 +191,10 @@ function parseSlnxProjectPaths(content: string): string[] {
  * `winapp run App.sln` builds whatever MSBuild resolves regardless of what this
  * returns, so filtering members prevented no execution — it only hid choices.
  */
-export async function readSolutionProjectPaths(solutionPath: string): Promise<string[]> {
+export async function readSolutionProjectPaths(
+	solutionPath: string,
+	extensions: readonly string[] = PROJECT_FILE_EXTENSIONS,
+): Promise<string[]> {
 	let content: string;
 	try {
 		content = await fsp.readFile(solutionPath, 'utf-8');
@@ -198,7 +203,7 @@ export async function readSolutionProjectPaths(solutionPath: string): Promise<st
 	}
 
 	const solutionDir = path.dirname(solutionPath);
-	return parseSolutionProjectPaths(content, solutionPath)
+	return parseSolutionProjectPaths(content, solutionPath, extensions)
 		.filter(relative => !isRootedSolutionMember(relative))
 		.map(relative => path.resolve(solutionDir, relative.replace(/\\/g, path.sep)));
 }

@@ -892,7 +892,8 @@ export const PROPERTIES_FRAGMENT = `
     function restoreOriginal(handle, prop) {
         const key = editKey(handle, prop.name);
         const record = state.edited[key];
-        if (!record) { return; }
+        // An undo run while an edit is still on its way could land before it and leave that edit in place.
+        if (!record || (record.engine && state.editsInFlight[key])) { return; }
         delete state.edited[key];
         delete state.assigned[key];
         delete state.applied[prop.name];

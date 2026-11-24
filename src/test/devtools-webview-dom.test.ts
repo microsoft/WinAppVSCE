@@ -2814,3 +2814,15 @@ test('a second resource or binding edit waits until the first is answered', asyn
     assert.deepStrictEqual(h.posted.filter(m => m.type === 'assignResource').map(m => [m.key, m.firstEdit]),
         [['NoSuchKey', true], ['AccentBrush', true]], 'the retry after a refused first edit saves the undo steps');
 });
+
+test('Restore original waits while a later edit for the property is still on its way', async () => {
+    const h = await startResourceEdit('AccentBrush');
+    h.send({ type: 'editApplied', handle: AUTHORED_PROPS.handle, name: 'Background', undoable: true } as ExtensionToWebviewMessage);
+    const box = h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
+    box.value = 'OtherBrush';
+    box.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const restore = () => h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Background"]') as HTMLButtonElement;
+    assert.strictEqual(restore().disabled, true);
+    h.send({ type: 'editApplied', handle: AUTHORED_PROPS.handle, name: 'Background', undoable: true } as ExtensionToWebviewMessage);
+    assert.strictEqual(restore().disabled, false);
+});

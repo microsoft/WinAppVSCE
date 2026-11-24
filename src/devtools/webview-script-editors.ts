@@ -293,8 +293,9 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             restore.className = 'pbtn';
             restore.textContent = 'Restore original';
             restore.setAttribute('aria-label', 'Restore original value of ' + prop.name);
-            // An engine edit can be restored only once the app has answered with its undo steps.
-            restore.disabled = !!(record && record.engine && (record.pending || record.undoable === false));
+            // An engine edit can be restored only once the app has answered every edit sent for this property.
+            restore.disabled = !!(record && record.engine
+                && (record.pending || record.undoable === false || state.editsInFlight[editKey(payload.handle, prop.name)]));
             restore.addEventListener('click', function () { restoreOriginal(payload.handle, prop); });
             actions.appendChild(restore);
         }

@@ -3,7 +3,8 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { createDotnetChildEnvironment, resolveDotnetCommand } from '../xaml/dotnetRuntime';
 import {
-    classifyOfferableProjects, readDirectoryProjectPaths, readDirectorySolutionPaths, readSolutionProjectPaths,
+    classifyOfferableProjects, NATIVE_PROJECT_FILE_EXTENSIONS, PROJECT_FILE_EXTENSIONS, readDirectoryProjectPaths,
+    readDirectorySolutionPaths, readSolutionProjectPaths,
 } from '../run-target';
 
 /**
@@ -90,11 +91,17 @@ async function projectsToCheck(members: string[], project: string | undefined): 
 async function checkMembers(container: string, members: string[], project: string | undefined,
     evaluate: PropertyEvaluator): Promise<AppFrameworkCheck> {
     const candidates = await projectsToCheck(members, project);
-    if (candidates.length === 0) { return { kind: 'other', description: `'${container}' has no runnable project` }; }
+    // Nothing this check can read is the CLI's to judge, not proof the app isn't WinUI 3.
+    if (candidates.length === 0) { return UNKNOWN; }
     const checks = await Promise.all(candidates.map(candidate => checkProjectFramework(candidate, evaluate)));
     // With several possible apps, any WinUI 3 one may be the app the CLI runs.
     if (checks.some(check => check.kind !== 'other')) { return checks.find(check => check.kind === 'winui') ?? UNKNOWN; }
     return candidates.length === 1 ? checks[0] : { kind: 'other', description: `'${container}' has no WinUI 3 app` };
+}
+
+/** Every app project in a solution, C++ included; the run picker reads only .NET members. */
+function solutionMembers(solution: string): Promise<string[]> {
+    return readSolutionProjectPaths(solution, [...PROJECT_FILE_EXTENSIONS, ...NATIVE_PROJECT_FILE_EXTENSIONS]);
 }
 
 export async function checkAppFramework(
@@ -106,7 +113,7 @@ export async function checkAppFramework(
     const extension = path.extname(input).toLowerCase();
     if (PROJECT_EXTENSIONS.includes(extension)) { return checkProjectFramework(input, evaluate); }
     if (extension === '.sln' || extension === '.slnx') {
-        return checkMembers(path.basename(input), await readSolutionProjectPaths(input), project, evaluate);
+        return checkMembers(path.basename(input), await solutionMembers(input), project, evaluate);
     }
 
     let entries: string[];
@@ -115,7 +122,7 @@ export async function checkAppFramework(
     // Several solutions (such as App.sln beside App.slnx mid-migration) are the CLI's to choose between.
     if (solutions.length > 1) { return UNKNOWN; }
     if (solutions.length === 1) {
-        return checkMembers(path.basename(solutions[0]), await readSolutionProjectPaths(solutions[0]), project, evaluate);
+        return checkMembers(path.basename(solutions[0]), await solutionMembers(solutions[0]), project, evaluate);
     }
     const projects = [
         ...await readDirectoryProjectPaths(input),

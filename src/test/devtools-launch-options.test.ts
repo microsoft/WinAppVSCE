@@ -120,6 +120,16 @@ test('an unreadable input, C++ XAML from a shared items project, or several solu
         'Migrating/App.slnx': '<Solution><Project Path="App/App.csproj" /></Solution>',
         'Migrating/App/App.csproj': winui,
     });
+    const cpp = tempTree({
+        // The C++ WinUI template: a solution around a .vcxproj with XAML pages.
+        'Cpp/App.sln': 'Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "App", "App\\App.vcxproj", "{00000000-0000-0000-0000-000000000000}"\nEndProject',
+        'Cpp/App/App.vcxproj': '<Project><ItemGroup><Page Include="MainWindow.xaml" /></ItemGroup></Project>',
+        'Empty/App.sln': 'Microsoft Visual Studio Solution File, Format Version 12.00',
+    });
+    t.after(() => fs.rmSync(cpp, { recursive: true, force: true }));
+    assert.deepStrictEqual(await checkAppFramework(path.join(cpp, 'Cpp', 'App.sln'), undefined, evaluated({})), { kind: 'winui' });
+    assert.deepStrictEqual(await checkAppFramework(path.join(cpp, 'Cpp'), undefined, evaluated({})), { kind: 'winui' });
+    assert.deepStrictEqual(await checkAppFramework(path.join(cpp, 'Empty', 'App.sln'), undefined, evaluated({})), { kind: 'unknown' });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Shared', 'App.vcxproj'), undefined, evaluated({})), { kind: 'unknown' });
     assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Migrating'), undefined, evaluated({})), { kind: 'unknown' });
