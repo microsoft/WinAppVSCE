@@ -351,6 +351,8 @@ body { display: flex; flex-direction: column; }
 /* The element's own text, which is usually how a human recognizes the row. */
 .node-preview { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 8px; font-style: italic; color: var(--vscode-descriptionForeground); }
 .node-file { flex: 0 0 auto; margin-left: 8px; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+/* A Reactor list item's key, as the native tree shows it. */
+.node-key { flex: 0 0 auto; margin-left: 6px; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
 
 .tree-empty, .props-empty {
     padding: 12px 10px;
@@ -421,6 +423,27 @@ body { display: flex; flex-direction: column; }
     border-bottom: 1px solid var(--vscode-panel-border);
 }
 .prop-source-action { margin-left: 8px; font-size: 11px; }
+.prop-references {
+    padding: 0 0 8px 0;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+}
+.pref { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+.pref.pending { color: var(--vscode-descriptionForeground); }
+.pref.cycle { color: var(--vscode-editorWarning-foreground); }
+.prop-source-code { margin-top: 2px; font-family: var(--vscode-editor-font-family); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.prop-reactor {
+    padding: 0 0 8px 0;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+}
+.preact-line { font-size: 12px; overflow-wrap: anywhere; user-select: text; }
+.preact-heading { margin-top: 6px; font-weight: 600; }
+.preact-dim { color: var(--vscode-descriptionForeground); }
+.preact-caution { margin-top: 4px; color: var(--vscode-editorWarning-foreground); }
+.preact-edit { display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 2px 0; }
+.preact-edit > span { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.preact-edit > .pfield { flex: 1 1 80px; min-width: 60px; }
 .prow-line { cursor: pointer; }
 
 /* Group heading. A label, not a control: categories no longer collapse, so it
@@ -625,6 +648,8 @@ select.pfield { font-family: var(--vscode-font-family); }
 }
 .pbind-key { color: var(--vscode-descriptionForeground); }
 .pbind-bad { color: var(--vscode-errorForeground); }
+.ppath-verdict { margin-top: 3px; }
+.ppath-verdict.bad { color: var(--vscode-editorWarning-foreground); }
 .pwalk {
     margin-top: 4px;
     padding: 3px 0 3px 7px;

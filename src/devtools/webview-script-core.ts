@@ -118,6 +118,20 @@ export const CORE_FRAGMENT = `
         bindings: Object.create(null),
         /** Resource-key suggestions, keyed by property name. */
         resources: Object.create(null),
+        /** Keys assigned this session, keyed by handle|name; the engine still reports the authored key. */
+        assigned: Object.create(null),
+        /** The path a binding editor starts with, keyed by property name (set by Switch to {Binding}). */
+        bindingSeed: Object.create(null),
+        /** Key type and binding mode picked in an open editor, kept across re-renders; keyed by handle|name. */
+        editorChoice: Object.create(null),
+        /** Resource.list answers, keyed by handle|name. */
+        resourceKeys: Object.create(null),
+        /** The last Binding.walk verdict for a typed path, keyed by handle|name. */
+        pathVerdict: Object.create(null),
+        /** Pending path check, so typing restarts the wait instead of queuing checks. */
+        pathTimer: null,
+        /** Why the last Reactor state edit or handler run did not take, for the element it was on. */
+        reactorProblem: null,
         comments: [],
         /** Why the saved comment store cannot be read or written, when it cannot. */
         commentStoreError: '',

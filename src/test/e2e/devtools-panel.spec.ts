@@ -96,8 +96,10 @@ test.beforeAll(async () => {
         return;
     }
 
-    const inputFolder = ensureFixtureAppBuilt();
-    const workspace = createDevToolsWorkspace(inputFolder);
+    // Builds once up front so a broken fixture fails here with the compiler error.
+    ensureFixtureAppBuilt();
+    // Project mode, as F5 on a project runs, so the engine knows each value's authored kind.
+    const workspace = createDevToolsWorkspace(path.join(FIXTURE_APP_DIR, 'SmokeFixture.csproj'));
 
     // The workspace holds only a launch.json — there is no manifest to open.
     ctx = await launchVSCode(workspace, { openManifest: false });
@@ -362,6 +364,122 @@ test('VS Code registers as the exclusive external inspector @winui-app', async (
     expect(readNativeWindowOpen()).toBe(false);
 });
 
+/** Reads a live property through the CLI, a second client, so the panel never vouches for itself. */
+function readLiveProperty(element: string, prop: string): string {
+    const read = spawnSync(devToolsCliPath(), ['devtools', 'get-property', element, prop, '-a', 'SmokeFixture', '--json'],
+        { encoding: 'utf8' });
+    return read.stdout ?? '';
+}
+
+async function openProperty(frame: Awaited<ReturnType<typeof devToolsFrame>>, element: string, prop: string) {
+    await frame.locator('#filter').fill(element);
+    await frame.locator('.tree-row', { hasText: element }).last().click();
+    await expect(frame.locator('#props-header')).toContainText(element);
+    await frame.locator('#prop-filter').fill(prop);
+    const row = frame.locator(`.prow[data-prop="${prop}"]`);
+    // The card stays open across selections, so clicking an open one would close it.
+    if (await row.locator('.pexpand').count() === 0) { await row.locator('.pvalue').click(); }
+    return row;
+}
+
+async function chooseKind(row: ReturnType<Awaited<ReturnType<typeof devToolsFrame>>['locator']>, prop: string, label: string) {
+    await row.getByRole('combobox', { name: `Kind of value for ${prop}` }).click();
+    await row.getByRole('option', { name: label, exact: true }).click();
+}
+
+test('assigning a resource key changes the app, and Restore original puts it back @winui-app', async () => {
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureResourceLabel', 'Foreground');
+    await chooseKind(row, 'Foreground', 'A resource key');
+    const key = row.getByRole('combobox', { name: 'Foreground resource key' });
+    await key.fill('FixtureAltBrush');
+    await key.press('Enter');
+    await expect.poll(() => readLiveProperty('FixtureResourceLabel', 'Foreground'), { timeout: 30_000 }).toContain('#FF107C10');
+
+    await row.getByRole('button', { name: 'Restore original value of Foreground' }).click();
+    await expect.poll(() => readLiveProperty('FixtureResourceLabel', 'Foreground'), { timeout: 30_000 }).toContain('#FF0078D4');
+});
+
+test('an unknown resource key is refused and leaves the value alone @winui-app', async () => {
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureResourceLabel', 'Foreground');
+    await chooseKind(row, 'Foreground', 'A resource key');
+    const key = row.getByRole('combobox', { name: 'Foreground resource key' });
+    await key.fill('NoSuchFixtureKey');
+    await key.press('Enter');
+    await expect(ctx!.page.locator('.notification-toast', { hasText: 'NoSuchFixtureKey' })).toBeVisible({ timeout: 30_000 });
+    expect(readLiveProperty('FixtureResourceLabel', 'Foreground')).toContain('#FF0078D4');
+    await expect(row.getByRole('button', { name: 'Restore original value of Foreground' })).toHaveCount(0);
+});
+
+test('installing a binding over a literal, then restoring it @winui-app', async () => {
+    const frame = await devToolsFrame();
+    const original = JSON.parse(readLiveProperty('FixtureHeading', 'Text')).properties[0].value as string;
+    const row = await openProperty(frame, 'FixtureHeading', 'Text');
+    await chooseKind(row, 'Text', 'A binding');
+    await row.getByRole('textbox', { name: 'Text binding path' }).fill('Editable');
+    await row.getByRole('button', { name: 'Apply binding to Text' }).click();
+    await expect.poll(() => readLiveProperty('FixtureHeading', 'Text'), { timeout: 30_000 }).toContain('Editable value');
+
+    await row.getByRole('button', { name: 'Restore original value of Text' }).click();
+    await expect.poll(() => readLiveProperty('FixtureHeading', 'Text'), { timeout: 30_000 }).toContain(original);
+});
+
+test('a TwoWay binding writes a test value to its source, then restores it @winui-app', async () => {
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureTwoWayBox', 'Text');
+    await row.getByRole('textbox', { name: 'Text test value' }).fill('Panel wrote this');
+    await row.getByRole('button', { name: 'Write Text to its source' }).click();
+    // A second binding on the same source property shows the write went through the source.
+    await expect.poll(() => readLiveProperty('FixtureEditableEcho', 'Text'), { timeout: 30_000 }).toContain('Panel wrote this');
+
+    await row.getByRole('button', { name: 'Restore original value of Text' }).click();
+    await expect.poll(() => readLiveProperty('FixtureEditableEcho', 'Text'), { timeout: 30_000 }).toContain('Editable value');
+});
+
+test('switching an x:Bind to a {Binding}, then restoring the x:Bind @winui-app', async () => {
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureXBindLabel', 'Text');
+    await row.getByRole('button', { name: 'Switch Text to a Binding' }).click();
+    const path = row.getByRole('textbox', { name: 'Text binding path' });
+    await expect(path).toHaveValue('Title');
+    await path.fill('Editable');
+    await row.getByRole('button', { name: 'Apply binding to Text' }).click();
+    await expect.poll(() => readLiveProperty('FixtureXBindLabel', 'Text'), { timeout: 30_000 }).toContain('Editable value');
+
+    await row.getByRole('button', { name: 'Restore original value of Text' }).click();
+    await expect.poll(() => readLiveProperty('FixtureXBindLabel', 'Text'), { timeout: 30_000 }).toContain('Bound fixture');
+});
+
+test('the resource key box suggests keys that fit the property @winui-app', async () => {
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureResourceLabel', 'Foreground');
+    await chooseKind(row, 'Foreground', 'A resource key');
+    const options = row.locator('datalist option');
+    await expect.poll(async () => (await options.evaluateAll(list => list.map(o => (o as HTMLOptionElement).value))), { timeout: 30_000 })
+        .toEqual(expect.arrayContaining(['FixtureAccentBrush', 'FixtureAltBrush']));
+});
+
+test('a binding path is checked as you type, and an unresolved one warns before Apply @winui-app', async () => {
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureHeading', 'Text');
+    await chooseKind(row, 'Text', 'A binding');
+    const pathBox = row.getByRole('textbox', { name: 'Text binding path' });
+    await pathBox.fill('NoSuchProp');
+    await expect(row.locator('.ppath-verdict')).toContainText('no NoSuchProp on', { timeout: 30_000 });
+    await expect(row.getByRole('button', { name: 'Apply binding to Text' })).toHaveText('Apply anyway');
+    await pathBox.fill('Editable');
+    await expect(row.locator('.ppath-verdict')).toContainText('Resolves.', { timeout: 30_000 });
+    await expect(row.getByRole('button', { name: 'Apply binding to Text' })).toHaveText('Apply binding');
+});
+test('References lists an accessibility label link both ways @winui-app', async () => {
+    const frame = await devToolsFrame();
+    await openProperty(frame, 'FixtureTwoWayBox', 'Text');
+    const refs = frame.locator('#props-header [aria-label="References"]');
+    await expect(refs).toContainText('LabeledBy \u2192 TextBlock #FixtureHeading', { timeout: 30_000 });
+    await openProperty(frame, 'FixtureHeading', 'Text');
+    await expect(refs).toContainText('TextBox #FixtureTwoWayBox \u2192 this (LabeledBy)', { timeout: 30_000 });
+});
 test('the fixture app source is committed without build output @winui-app', async () => {
     // Guards the fixture's own contract: the app is built on demand, so a
     // committed bin/ would bloat the repo and go stale silently.

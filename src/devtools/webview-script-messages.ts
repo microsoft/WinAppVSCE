@@ -74,6 +74,10 @@ export const MESSAGES_FRAGMENT = `
                 state.roots = message.tree.nodes || [];
                 el.treeNotice.textContent = message.tree.notice || '';
                 el.treeNotice.classList.toggle('hidden', !message.tree.notice || state.view !== 'tree');
+                // A Reactor app's own elements are C#, so the toggle names what it keeps the way the CLI does.
+                const jmxLabel = message.tree.reactor ? 'Just my code' : 'Just my XAML';
+                el.jmx.title = jmxLabel;
+                el.jmx.setAttribute('aria-label', jmxLabel);
                 resetPreviews();
                 // First load has nothing expanded; open the first root so the
                 // panel is not an empty box.
@@ -122,6 +126,9 @@ export const MESSAGES_FRAGMENT = `
                     state.applied = Object.create(null);
                     state.bindings = Object.create(null);
                     state.resources = Object.create(null);
+                    state.pathVerdict = Object.create(null);
+                    state.reactorProblem = null;
+                    if (state.pathTimer) { clearTimeout(state.pathTimer); state.pathTimer = null; }
                     state.restoreConfirm = null;
                 }
                 state.properties = {
@@ -129,6 +136,8 @@ export const MESSAGES_FRAGMENT = `
                     props: message.properties.props,
                     source: message.properties.source,
                     canEdit: message.properties.canEdit,
+                    references: message.properties.references,
+                    reactor: message.properties.reactor,
                 };
                 dropSettledEdits(message.properties.handle, message.properties.props);
                 if (sameElement) {
@@ -149,6 +158,37 @@ export const MESSAGES_FRAGMENT = `
             case 'setPropertyFailed':
                 forgetRejectedEdit(message.handle, message.name);
                 break;
+
+            case 'editApplied': {
+                const record = state.edited[editKey(message.handle, message.name)];
+                if (record && record.engine) {
+                    delete record.pending;
+                    record.undoable = message.undoable;
+                    record.undoReason = message.undoReason;
+                }
+                renderProperties();
+                break;
+            }
+
+            case 'resourceKeys':
+                state.resourceKeys[editKey(message.handle, message.name)] = { keys: message.keys, partial: message.partial };
+                renderProperties();
+                break;
+
+            case 'reactorEditResult':
+                state.reactorProblem = message.problem ? { handle: message.handle, text: message.problem } : null;
+                renderProperties();
+                break;
+
+            case 'bindingPathVerdict': {
+                const key = editKey(message.handle, message.name);
+                const pending = state.pathVerdict[key];
+                // Only the answer for the path still in the box counts; an older one would mislabel it.
+                if (!pending || pending.path !== message.path) { break; }
+                state.pathVerdict[key] = { path: message.path, resolves: message.resolves, verdict: message.verdict };
+                renderProperties();
+                break;
+            }
 
             case 'selectHandle':
                 state.filter = '';

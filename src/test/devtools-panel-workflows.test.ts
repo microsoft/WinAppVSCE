@@ -160,10 +160,48 @@ test('expanding a truncated node fetches its children and surfaces subtree failu
     panel.receive({ type: 'expandNode', handle: 'root' });
     await until(() => panel.messages.some(m => m.type === 'tree' && m.tree.nodes[0].children?.length === 1));
     assert.deepEqual(engine.received.find(m => m.method === 'VisualTree.enumerate' && m.params.rootHandle)?.params,
-        { rootHandle: 'root', authored: true, depth: 12 });
+        { rootHandle: 'root', authored: true, depth: 12, annotate: false });
     fail = true;
     panel.receive({ type: 'expandNode', handle: 'root' });
     await until(() => panel.messages.some(m => m.type === 'status' && m.status.message === 'Element went stale'));
+});
+
+test('a Reactor app is detected once, its tree labelled, and a refused state edit explained', async t => {
+    const pid = 822000 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: {
+            'VisualTree.enumerate': () => ({
+                nodes: [{ handle: 'h-title', type: 'Microsoft.UI.Xaml.Controls.Button', name: '', childCount: 0, children: [] }],
+                reactor: { present: true, files: ['C:\\app\\App.cs'], nodes: [{ handle: 'h-title', element: 'Button', name: 'incrementButton', file: 0, line: 30 }] },
+            }),
+            'Reactor.element': () => ({ state: 'ok', tagged: true, element: 'Button', file: 'C:\\app\\App.cs', line: 30, owner: 'Counter',
+                modifiers: [{ modifier: 'Width', property: 'Width', value: '120' }], handlers: [] }),
+            'Reactor.component': () => ({ state: 'ok', exact: false, component: { name: 'Counter', kind: 'class' },
+                hooks: [{ index: 0, kind: 'state', name: 'count', type: 'int', value: '0', editable: true }] }),
+            'Reactor.setState': () => ({ state: 'refused', code: 'bad-value', reason: "'abc' is not a valid int" }),
+        },
+    });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'tree' && m.tree.reactor === true));
+    const tree = panel.messages.find(m => m.type === 'tree' && m.tree.reactor);
+    assert.equal(tree?.type === 'tree' && tree.tree.nodes[0].reactor?.site, 'App.cs:30');
+
+    panel.receive({ type: 'selectNode', handle: 'h-title' });
+    await until(() => panel.messages.some(m => m.type === 'properties' && !!m.properties.reactor));
+    const props = panel.messages.find(m => m.type === 'properties' && !!m.properties.reactor);
+    assert.ok(props?.type === 'properties');
+    assert.equal(props.properties.reactor?.component.hooks[0].label, '[0] count state int');
+
+    panel.receive({ type: 'setReactorState', handle: 'h-title', hook: 0, value: 'abc' });
+    await until(() => panel.messages.some(m => m.type === 'reactorEditResult'));
+    assert.deepEqual(panel.messages.find(m => m.type === 'reactorEditResult'),
+        { type: 'reactorEditResult', handle: 'h-title', problem: "'abc' is not a valid int" });
+    assert.deepEqual(engine.received.find(m => m.method === 'Reactor.setState')?.params, { handle: 'h-title', hook: 0, value: 'abc' });
+    assert.equal(engine.received.filter(m => m.method === 'Reactor.enable').length, 1, 'Reactor.enable is sent once per connection');
 });
 
 test('a filter request loads the whole tree, and later refreshes keep every level', async t => {

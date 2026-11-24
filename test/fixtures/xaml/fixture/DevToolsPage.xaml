@@ -4,12 +4,21 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
+    <Page.Resources>
+        <SolidColorBrush x:Key="FixtureAccentBrush" Color="#FF0078D4" />
+        <SolidColorBrush x:Key="FixtureAltBrush" Color="#FF107C10" />
+    </Page.Resources>
+
     <!-- Read by the DevTools E2E specs: renaming an element or changing a value fails them. -->
     <Grid x:Name="FixtureRoot">
         <StackPanel x:Name="FixturePanel" Margin="24" Spacing="12">
             <TextBlock x:Name="FixtureHeading" Text="DevTools Fixture" FontSize="24" />
             <TextBlock x:Name="FixtureBoundLabel" Text="{Binding Title, Mode=OneWay}" />
             <Button x:Name="FixtureButton" Content="Fixture Button" />
+            <TextBlock x:Name="FixtureResourceLabel" Text="Resource" Foreground="{StaticResource FixtureAccentBrush}" />
+            <TextBox x:Name="FixtureTwoWayBox" Text="{Binding Editable, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding ElementName=FixtureHeading}" />
+            <TextBlock x:Name="FixtureEditableEcho" Text="{Binding Editable, Mode=OneWay}" />
+            <TextBlock x:Name="FixtureXBindLabel" Text="{x:Bind Title, Mode=OneWay}" />
         </StackPanel>
     </Grid>
 </Page>

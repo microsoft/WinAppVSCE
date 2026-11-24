@@ -174,9 +174,9 @@ export function ensureFixtureAppBuilt(): string {
  *
  * The workspace is intentionally *not* the fixture directory: writing a
  * .vscode/launch.json into a committed fixture would dirty the repo on every
- * run. `inputFolder` is absolute, so the workspace itself can be empty.
+ * run. `input` is absolute, so the workspace itself can be empty.
  */
-export function createDevToolsWorkspace(inputFolder: string, options: { headless?: boolean } = {}): string {
+export function createDevToolsWorkspace(input: string, options: { headless?: boolean; args?: string } = {}): string {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devtools-e2e-'));
     const vscodeDir = path.join(tmpDir, '.vscode');
     fs.mkdirSync(vscodeDir, { recursive: true });
@@ -190,12 +190,12 @@ export function createDevToolsWorkspace(inputFolder: string, options: { headless
                     type: 'winapp',
                     request: 'launch',
                     name: 'DevTools E2E',
-                    inputFolder,
+                    input,
                     // Skips the debugger-extension requirement entirely, so this
                     // spec does not depend on C# Dev Kit being installed.
                     noDebug: true,
                     devTools: options.headless ? 'headless' : 'on',
-                    args: '--devtools-page',
+                    args: options.args ?? '--devtools-page',
                     unregisterOnExit: true,
                 },
             ],

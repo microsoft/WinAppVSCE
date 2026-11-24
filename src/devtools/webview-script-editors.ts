@@ -150,6 +150,14 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const card = document.createElement('div');
         card.className = 'pexpand';
 
+        // A value the element's Reactor C# sets says where it came from, as the window's DERIVED FROM does.
+        if (prop.reactor) {
+            card.appendChild(caption('DERIVED FROM'));
+            const origin = document.createElement('div');
+            origin.className = 'pwit-text preact-origin';
+            origin.textContent = prop.reactor.origin;
+            card.appendChild(origin);
+        }
         // A brush row edits as a whole colour; its sub-properties cannot be written over the RPC.
         const editable = payload.canEdit
             && state.caps.canEdit
@@ -186,6 +194,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 staged && staged.value !== undefined ? Object.assign({}, prop, { value: staged.value }) : prop,
                 payload));
             if (staged) { card.appendChild(buildStaged(prop, staged)); }
+            if (prop.reactor) { card.appendChild(note(prop.reactor.warning)); }
 
             if (isEdited(payload.handle, prop.name)) {
                 const record = state.edited[editKey(payload.handle, prop.name)];
@@ -196,6 +205,10 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                     ? 'was ' + record.value
                     : 'was ' + record.value + ' (not set on this element)';
                 card.appendChild(was);
+                if (record.engine && record.undoable === false) {
+                    card.appendChild(note('Restore original is not available: '
+                        + (record.undoReason || 'the app could not save what this edit replaced') + '.'));
+                }
             }
 
             if (prop.valueSource === 'DevTools' && isResourceAuthored(prop)) {
@@ -240,11 +253,13 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         actions.className = 'prow-actions';
 
         if (isEdited(payload.handle, prop.name)) {
+            const record = state.edited[editKey(payload.handle, prop.name)];
             const restore = document.createElement('button');
             restore.type = 'button';
             restore.className = 'pbtn';
             restore.textContent = 'Restore original';
             restore.setAttribute('aria-label', 'Restore original value of ' + prop.name);
+            restore.disabled = !!(record && record.engine && record.undoable === false);
             restore.addEventListener('click', function () { restoreOriginal(payload.handle, prop); });
             actions.appendChild(restore);
         }
@@ -615,64 +630,248 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         return host;
     }
 
+    /** Keys seen on this element, shown until Resource.list answers. */
+    function resourceKeySuggestions(prop) {
+        const keys = new Set();
+        for (const row of (state.properties && state.properties.props) || []) {
+            if (isResourceAuthored(row) && row.authoredKey) { keys.add(row.authoredKey); }
+        }
+        for (const key of Object.keys(state.assigned)) { keys.add(state.assigned[key].key); }
+        return Array.from(keys).sort();
+    }
+
+    /** Sends a resource or binding edit, remembering the original so Restore original can undo it. */
+    function applyEdit(handle, prop, type, fields) {
+        const firstEdit = recordOriginal(handle, prop, true);
+        if (firstEdit) { state.edited[editKey(handle, prop.name)].pending = true; }
+        vscode.postMessage(Object.assign({ type: type, handle: handle, name: prop.name, firstEdit: firstEdit }, fields));
+        renderProperties();
+    }
+
     function resourceEditor(prop, payload) {
         const host = document.createElement('div');
+        const key = editKey(payload.handle, prop.name);
+        const assigned = state.assigned[key];
+        const choice = state.editorChoice[key] || (state.editorChoice[key] = {});
+        if (choice.theme === undefined) { choice.theme = assigned ? assigned.theme : prop.authoredKind === 'themeResource'; }
+        let theme = choice.theme;
 
+        host.appendChild(caption('KEY TYPE'));
+        host.appendChild(dropdown(
+            [{ value: 'static', label: 'StaticResource' }, { value: 'theme', label: 'ThemeResource' }],
+            theme ? 'theme' : 'static',
+            prop.name + ' resource kind',
+            function (picked) { theme = choice.theme = picked === 'theme'; renderProperties(); },
+        ));
+
+        host.appendChild(caption(theme ? 'THEME RESOURCE KEY' : 'STATIC RESOURCE KEY', true));
         const input = document.createElement('input');
         input.type = 'text';
         input.className = 'pfield';
-        input.readOnly = true;
-        input.value = prop.authoredKey || '';
+        input.value = assigned ? assigned.key : (isResourceAuthored(prop) ? prop.authoredKey || '' : '');
+        input.placeholder = 'type a key';
         input.setAttribute('aria-label', prop.name + ' resource key');
+        input.dataset.draft = prop.name + '/key';
+        const listId = 'reskeys-' + prop.name.replace(/[^A-Za-z0-9_-]/g, '_');
+        input.setAttribute('list', listId);
+        // The engine's own list, in the window's order; keys seen on this element stand in until it answers.
+        const listed = state.resourceKeys[key];
+        if (!listed) {
+            state.resourceKeys[key] = { pending: true, keys: [] };
+            vscode.postMessage({ type: 'listResourceKeys', handle: payload.handle, name: prop.name });
+        }
+        const suggestions = listed && listed.keys && listed.keys.length ? listed.keys : resourceKeySuggestions(prop);
+        const list = document.createElement('datalist');
+        list.id = listId;
+        for (const suggestion of suggestions) {
+            const option = document.createElement('option');
+            option.value = suggestion;
+            list.appendChild(option);
+        }
         host.appendChild(input);
+        host.appendChild(list);
+        if (listed && listed.partial) {
+            host.appendChild(note('Some resource dictionaries could not be read, so this list may be missing keys. You can still type any key.'));
+        }
 
         const resolved = document.createElement('div');
         resolved.className = 'pnote';
         const found = state.resources[prop.name];
         // Resource.resolve returns the concrete value, not a key, and a bare object handle for brushes.
-        if (found && found.resolved && isResourceAuthored(prop)) {
+        if (!assigned && found && found.resolved && isResourceAuthored(prop)) {
             const value = /^\\d{10,}$/.test(found.resolved) ? prop.value : found.resolved;
             resolved.textContent = 'currently ' + (prop.authoredKey || found.key) + ' = ' + value;
+        } else if (assigned) {
+            resolved.textContent = 'currently ' + assigned.key + ' = ' + prop.value;
         }
         host.appendChild(resolved);
 
-        host.appendChild(note('Live resource assignment is not supported. Pick another kind to set a value, or change the key in XAML.'));
+        const apply = function () {
+            const value = input.value.trim();
+            if (!value) { return; }
+            state.assigned[key] = { key: value, theme: theme };
+            state.applied[prop.name] = 'resource';
+            applyEdit(payload.handle, prop, 'assignResource', { key: value, theme: theme });
+        };
+        input.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') { event.preventDefault(); apply(); }
+        });
+        const actions = document.createElement('div');
+        actions.className = 'prow-actions';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'pbtn primary';
+        button.textContent = 'Apply key';
+        button.setAttribute('aria-label', 'Apply resource key to ' + prop.name);
+        button.addEventListener('click', apply);
+        actions.appendChild(button);
+        host.appendChild(actions);
+
+        host.appendChild(note('Applied to the running app only. Your .xaml is not changed.'));
         return host;
     }
 
-    /**
-     * Shows the live binding read-only. The RPC has no way to install a
-     * binding, so writing markup would only set the literal text.
-     */
+    const BINDING_MODES = ['OneWay', 'OneTime', 'TwoWay'];
+    /** How long the window waits after typing stops before checking a path. */
+    const PATH_CHECK_DELAY_MS = 400;
+
+    /** The live mode, falling back to what the markup says; Default means OneWay for {Binding}. */
+    function bindingModeOf(prop) {
+        const live = state.bindings[prop.name];
+        const mode = (live && live.mode && live.mode !== 'Default' ? live.mode : '')
+            || /Mode\\s*=\\s*([A-Za-z]+)/.exec(prop.binding || '')?.[1]
+            || authoredMode(prop);
+        return BINDING_MODES.includes(mode) ? mode : 'OneWay';
+    }
+
+    /** PATH and MODE install a new {Binding}; on TwoWay a test value can be written to the source. */
     function bindingEditor(prop, payload) {
         const host = document.createElement('div');
+        const seed = state.bindingSeed[prop.name];
+        const live = !seed && (prop.binding || prop.valueSource === 'Binding');
+
+        const choice = state.editorChoice[editKey(payload.handle, prop.name)] || (state.editorChoice[editKey(payload.handle, prop.name)] = {});
 
         host.appendChild(caption('PATH'));
         const path = document.createElement('input');
         path.type = 'text';
         path.className = 'pfield';
-        path.readOnly = true;
-        path.value = authoredPath(prop);
+        path.placeholder = 'a path on the DataContext';
+        // What was typed survives a re-render, so its verdict can be matched to it.
+        path.value = choice.path !== undefined ? choice.path : seed !== undefined ? seed
+            : (/\\{Binding\\s+(?:Path\\s*=\\s*)?([^,}\\s]+)/.exec(prop.binding || '')?.[1] || authoredPath(prop));
         path.setAttribute('aria-label', prop.name + ' binding path');
+        path.dataset.draft = prop.name + '/path';
         host.appendChild(path);
 
-        host.appendChild(caption('MODE', true));
-        const mode = document.createElement('div');
-        mode.className = 'pwit-text';
-        mode.setAttribute('aria-label', prop.name + ' binding mode');
-        // Markup often omits Mode; the live binding then reports the effective one, so both views agree.
-        const live = state.bindings[prop.name];
-        mode.textContent = authoredMode(prop) || (live && live.mode && live.mode !== 'Default' ? live.mode : '') || 'Default';
-        host.appendChild(mode);
+        // The window checks the path once typing stops, then shows its verdict under the box.
+        const verdictKey = editKey(payload.handle, prop.name);
+        const checkPath = function (text) {
+            if (!text) { delete state.pathVerdict[verdictKey]; return; }
+            state.pathVerdict[verdictKey] = { path: text, checking: true };
+            vscode.postMessage({ type: 'checkBindingPath', handle: payload.handle, name: prop.name, path: text });
+        };
+        path.addEventListener('input', function () {
+            choice.path = path.value;
+            if (state.pathTimer) { clearTimeout(state.pathTimer); }
+            const text = path.value.trim();
+            state.pathTimer = setTimeout(function () {
+                state.pathTimer = null;
+                checkPath(text);
+                renderProperties();
+            }, PATH_CHECK_DELAY_MS);
+        });
+        const current = path.value.trim();
+        // An x:Bind path starts at the page, so it is checked right away instead of on the first keystroke.
+        if (seed !== undefined && current && !state.pathVerdict[verdictKey]) { checkPath(current); }
+        const verdict = state.pathVerdict[verdictKey];
+        const unresolved = !!verdict && verdict.path === current && verdict.resolves === false;
+        if (verdict && verdict.path === current) {
+            const line = document.createElement('div');
+            line.className = 'pnote ppath-verdict' + (unresolved ? ' bad' : '');
+            line.setAttribute('role', 'status');
+            line.textContent = verdict.checking ? 'Checking\\u2026' : verdict.verdict;
+            if (unresolved && seed !== undefined) {
+                line.textContent += ' This path was copied from x:Bind, which starts at the page. {Binding} starts at the'
+                    + ' DataContext, so you may need to remove the first part (for example, ViewModel.).';
+            }
+            host.appendChild(line);
+        }
 
-        host.appendChild(note('Live binding changes are not supported. Change the binding in XAML and restart the app.'));
+        host.appendChild(caption('MODE', true));
+        let mode = choice.mode || bindingModeOf(prop);
+        host.appendChild(dropdown(
+            BINDING_MODES.map(function (m) { return { value: m, label: m }; }),
+            mode,
+            prop.name + ' binding mode',
+            function (picked) { mode = choice.mode = picked; },
+        ));
+
+        const apply = function () {
+            const value = path.value.trim();
+            if (!value) { return; }
+            delete state.bindingSeed[prop.name];
+            delete choice.mode;
+            delete choice.path;
+            delete state.pathVerdict[verdictKey];
+            state.applied[prop.name] = 'binding';
+            applyEdit(payload.handle, prop, 'installBinding', { path: value, mode: mode });
+        };
+        path.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') { event.preventDefault(); apply(); }
+        });
+        const actions = document.createElement('div');
+        actions.className = 'prow-actions';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'pbtn primary';
+        // A path that does not resolve is a warning, not a refusal: the window still lets it apply.
+        button.textContent = unresolved ? 'Apply anyway' : 'Apply binding';
+        button.setAttribute('aria-label', 'Apply binding to ' + prop.name);
+        button.addEventListener('click', apply);
+        actions.appendChild(button);
+        host.appendChild(actions);
+
+        if (seed !== undefined && !unresolved) {
+            host.appendChild(note('An x:Bind path starts at the page; a {Binding} path starts at the DataContext.'));
+        }
+
+        // Writing through exists only because the live binding is TwoWay, so it is gated on that mode.
+        if (live) {
+            const twoWay = bindingModeOf(prop) === 'TwoWay';
+            host.appendChild(caption('WRITE A TEST VALUE', true));
+            const testValue = document.createElement('input');
+            testValue.type = 'text';
+            testValue.className = 'pfield';
+            testValue.value = prop.value;
+            testValue.disabled = !twoWay;
+            testValue.setAttribute('aria-label', prop.name + ' test value');
+            testValue.dataset.draft = prop.name + '/test';
+            host.appendChild(testValue);
+            const writeActions = document.createElement('div');
+            writeActions.className = 'prow-actions';
+            const write = document.createElement('button');
+            write.type = 'button';
+            write.className = 'pbtn';
+            write.textContent = twoWay ? 'Write to source' : 'OneWay';
+            write.disabled = !twoWay;
+            write.setAttribute('aria-label', twoWay
+                ? 'Write ' + prop.name + ' to its source'
+                : 'Write ' + prop.name + ' to its source - OneWay, the source cannot be written');
+            write.addEventListener('click', function () {
+                applyEdit(payload.handle, prop, 'writeSource', { value: testValue.value });
+            });
+            writeActions.appendChild(write);
+            host.appendChild(writeActions);
+        }
+
+        host.appendChild(note(live && bindingModeOf(prop) === 'TwoWay'
+            ? 'A test value goes through the binding to its source; the binding stays installed. Applied to the running app only.'
+            : 'Apply replaces the binding with a new {Binding} using only this path and mode. Your .xaml is not changed.'));
         return host;
     }
 
-    /**
-     * x:Bind is compiled, so it cannot be rewritten at runtime. The RPC cannot
-     * install a runtime {Binding} either, so the expression is read-only.
-     */
+    /** x:Bind is compiled, so the expression itself is fixed; switching installs a runtime {Binding} instead. */
     function xbindEditor(prop, payload) {
         const host = document.createElement('div');
 
@@ -681,10 +880,24 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         expr.textContent = prop.binding || prop.authored || prop.value;
         host.appendChild(expr);
 
-        host.appendChild(note('x:Bind is compiled into the app, so DevTools cannot change it here. Pick Text to try a literal value.'));
+        host.appendChild(note('x:Bind is compiled into the app, so its expression cannot change. Switch to a {Binding} to try another path or mode.'));
+
+        const actions = document.createElement('div');
+        actions.className = 'prow-actions';
+        const exit = document.createElement('button');
+        exit.type = 'button';
+        exit.className = 'pbtn';
+        exit.textContent = 'Switch to {Binding}...';
+        exit.setAttribute('aria-label', 'Switch ' + prop.name + ' to a Binding');
+        exit.addEventListener('click', function () {
+            state.bindingSeed[prop.name] = authoredPath(prop);
+            state.applied[prop.name] = 'binding';
+            renderProperties();
+        });
+        actions.appendChild(exit);
+        host.appendChild(actions);
         return host;
     }
-
     /** Enum-like properties render as a dropdown; booleans are treated as one. */
     function enumOptionsFor(prop) {
         if (prop.enumValues && prop.enumValues.length) { return prop.enumValues; }
@@ -707,6 +920,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             // go back to; the engine does not keep this for us.
             recordOriginal(handle, prop);
         }
+        delete state.assigned[key];
         if (staged) {
             state.applied[prop.name] = staged.kind;
             delete state.staged[prop.name];

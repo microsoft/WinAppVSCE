@@ -25,8 +25,18 @@ import {
     VisualNode,
     SourceResult,
     VisualTreeEnumerateResult,
+    EditResult,
+    EditUndoStep,
+    UNDO_METHODS,
+    ReferencesResult,
+    ResourceListResult,
+    BindingPathCheck,
+    ReactorComponentResult,
+    ReactorElementResult,
+    ReactorWriteResult,
 } from './protocol';
 import { copySourcePath, openSourceLocation, revealSourceLocation } from './source-navigation';
+import { annotateReactorTree, mergeReactorFacts, reactorAnnotationsOf, reactorComponentView, reactorEditProblem } from './reactor';
 import { diagnoseBinding, resolveResource, restoreBinding } from './binding-handlers';
 import { highlightTarget } from './overlay';
 import { DevToolsCli } from './devtools-cli';
@@ -43,6 +53,8 @@ const DEFAULT_TREE_DEPTH = 12;
 
 /** Coalescing window for `VisualTree.changed`, which can fire per-element. */
 const TREE_REFRESH_DEBOUNCE_MS = 300;
+/** A burst of Reactor renders reloads the Component section once. */
+const REACTOR_REFRESH_DEBOUNCE_MS = 250;
 
 /**
  * How often to re-read the comment list while the Comments tab is visible.
@@ -158,8 +170,13 @@ export class DevToolsPanel {
     private readonly expanding = new Set<string>();
     private refreshingComments = false;
     private readonly bindingInspections = new Map<string, Promise<ExtensionToWebviewMessage>>();
+    /** The engine's undo steps back to each edited property's original value, keyed like bindingInspections. */
+    private readonly editUndo = new Map<string, EditUndoStep[]>();
     /** True while the authored tree is empty and the raw tree is shown in its place. */
     private rawFallback = false;
+    /** Whether the app uses Microsoft.UI.Reactor; unknown until the first tree read. */
+    private reactorPresent: boolean | undefined;
+    private reactorRefreshTimer: NodeJS.Timeout | undefined;
     private keepToolbarHidden = false;
     private connectedAt = 0;
     private surfacePoll: NodeJS.Timeout | undefined;
@@ -342,6 +359,7 @@ export class DevToolsPanel {
             return;
         }
         this.connecting = true;
+        this.reactorPresent = undefined;
         this.post({ type: 'status', status: { state: 'connecting', processId: this.processId } });
 
         try {
@@ -478,6 +496,16 @@ export class DevToolsPanel {
             }
         });
 
+        // A state change, render or unmount can change what the Component section shows.
+        client.on('Reactor.changed', () => {
+            if (!this.selectedHandle) { return; }
+            if (this.reactorRefreshTimer) { clearTimeout(this.reactorRefreshTimer); }
+            this.reactorRefreshTimer = setTimeout(() => {
+                this.reactorRefreshTimer = undefined;
+                if (this.selectedHandle) { void this.loadProperties(this.selectedHandle); }
+            }, REACTOR_REFRESH_DEBOUNCE_MS);
+        });
+
         client.on('Focus.changed', (payload) => {
             if (!this.focusTracking) { return; }
             const focus = payload as { handle?: string; type?: string; name?: string };
@@ -505,13 +533,15 @@ export class DevToolsPanel {
             if (!client) { return; }
             const revision = this.treeRevision;
             const result = await client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
-                rootHandle: handle, authored: false, depth: DEFAULT_TREE_DEPTH,
+                rootHandle: handle, authored: false, depth: DEFAULT_TREE_DEPTH, annotate: this.reactorPresent === true,
             });
             if (revision !== this.treeRevision || this.selectedHandle !== handle) { return; }
             // A picked template part may be outside the authored tree. Keep it
             // as an explicit additional root instead of silently hiding it.
             if (!findTreeNode(this.lastTree, handle)) {
-                this.lastTree.push(subtreeRoot(result, handle));
+                const root = subtreeRoot(result, handle);
+                annotateReactorTree([root], reactorAnnotationsOf(result));
+                this.lastTree.push(root);
             }
             this.postTree();
         }
@@ -527,6 +557,7 @@ export class DevToolsPanel {
                 nodes: this.lastTree,
                 authored: this.authoredOnly,
                 notice: this.rawFallback ? RAW_TREE_NOTICE : undefined,
+                reactor: this.reactorPresent === true,
             },
         });
     }
@@ -541,9 +572,11 @@ export class DevToolsPanel {
         try {
             const result = await client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
                 rootHandle: handle, authored: this.authoredOnly && !this.rawFallback, depth: DEFAULT_TREE_DEPTH,
+                annotate: this.reactorPresent === true,
             });
             if (revision !== this.treeRevision) { return; }
             const replacement = subtreeRoot(result, handle);
+            annotateReactorTree([replacement], reactorAnnotationsOf(result));
             if ((replacement.childCount ?? 0) > 0 && !(replacement.children?.length)) {
                 throw new Error('The engine returned no children for this expandable element.');
             }
@@ -790,16 +823,25 @@ export class DevToolsPanel {
                 authored,
                 // A filter can only find what was loaded, so filtering loads every level.
                 depth: this.fullTree ? -1 : DEFAULT_TREE_DEPTH,
+                // Until the first answer says otherwise, ask whether this is a Reactor app.
+                annotate: this.reactorPresent !== false,
             });
-            let nodes = normalizeEnumerateResult(await enumerate(this.authoredOnly));
+            let result = await enumerate(this.authoredOnly);
+            let nodes = normalizeEnumerateResult(result);
             let rawFallback = false;
             if (this.authoredOnly && nodes.length === 0) {
                 // No source information (attached late) leaves nothing "authored"; an empty tree explains nothing.
-                const raw = normalizeEnumerateResult(await enumerate(false));
-                rawFallback = raw.length > 0;
-                if (rawFallback) { nodes = raw; }
+                const raw = await enumerate(false);
+                rawFallback = normalizeEnumerateResult(raw).length > 0;
+                if (rawFallback) { result = raw; nodes = normalizeEnumerateResult(raw); }
             }
             if (revision !== this.treeRevision) { return; }
+            const annotations = reactorAnnotationsOf(result);
+            if (this.reactorPresent === undefined) {
+                this.reactorPresent = annotations?.present === true;
+                if (this.reactorPresent) { await client.trySend('Reactor.enable', {}); }
+            }
+            annotateReactorTree(nodes, annotations);
             this.rawFallback = rawFallback;
             this.lastTree = nodes;
             this.postTree();
@@ -820,6 +862,55 @@ export class DevToolsPanel {
         await this.loadProperties(handle);
     }
 
+    /** Resource.assign, Binding.install and Binding.writeSource share one shape: an edit with undo steps. */
+    private async runEdit(
+        client: DevToolsClient,
+        message: { handle: string; name: string; firstEdit: boolean },
+        method: string,
+        params: Record<string, unknown>,
+    ): Promise<void> {
+        const key = JSON.stringify([message.handle, message.name]);
+        try {
+            await this.bindingInspections.get(key);
+            const result = await client.send<EditResult>(method, { handle: message.handle, prop: message.name, ...params });
+            if (result?.state === 'unavailable') {
+                void vscode.window.showWarningMessage(`Could not change ${message.name}: ${result.reason ?? 'the app refused it'}`);
+                this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });
+            } else {
+                // Only the first edit's steps lead back to the original; later ones lead to an earlier edit.
+                const steps = Array.isArray(result?.undo) ? result.undo : [];
+                if (message.firstEdit) { this.editUndo.set(key, steps); }
+                const undoable = (this.editUndo.get(key) ?? []).length > 0;
+                this.post({
+                    type: 'editApplied', handle: message.handle, name: message.name, undoable,
+                    undoReason: undoable ? undefined : result?.undoReason,
+                });
+            }
+        } catch (err) {
+            const detail = err instanceof DevToolsError ? err.message : String(err);
+            void vscode.window.showWarningMessage(`Could not change ${message.name}: ${detail}`);
+            this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });
+        }
+        await this.reloadIfSelected(message.handle);
+    }
+
+    /** Runs the saved undo steps in order; they only ever name the engine's own edit methods. */
+    private async undoEdit(client: DevToolsClient, handle: string, name: string): Promise<void> {
+        const key = JSON.stringify([handle, name]);
+        const steps = this.editUndo.get(key) ?? [];
+        this.editUndo.delete(key);
+        try {
+            for (const step of steps) {
+                if (!UNDO_METHODS.has(step.method)) { throw new Error(`unexpected undo step ${step.method}`); }
+                await client.send(step.method, step.params);
+            }
+        } catch (err) {
+            const detail = err instanceof DevToolsError || err instanceof Error ? err.message : String(err);
+            void vscode.window.showWarningMessage(`Could not restore ${name}: ${detail}`);
+        }
+        await this.reloadIfSelected(handle);
+    }
+
     private async loadProperties(handle: string, onlyIfChanged = false): Promise<void> {
         const client = this.client;
         if (!client || this.disposed) { return; }
@@ -832,12 +923,25 @@ export class DevToolsPanel {
             this.lastPropsKey = key;
             const source = await this.resolveSource(handle);
             if (this.selectedHandle !== handle || !this.connected) { return; }
+            const references = await client.trySend<ReferencesResult>('Property.references', { handle });
+            if (this.selectedHandle !== handle || !this.connected) { return; }
+            // The window reads the element's C# and its component from the managed agent; so does the panel.
+            const [element, component] = this.reactorPresent ? await Promise.all([
+                client.trySend<ReactorElementResult>('Reactor.element', { handle }),
+                client.trySend<ReactorComponentResult>('Reactor.component', { handle }),
+            ]) : [undefined, undefined];
+            if (this.selectedHandle !== handle || !this.connected) { return; }
 
             const payload: PropertiesPayload = {
                 handle,
-                props: result?.props ?? [],
+                props: mergeReactorFacts(result?.props ?? [], element),
                 source,
                 canEdit: client.canMutate && client.supports('HotReload.setProperty'),
+                references,
+                reactor: this.reactorPresent ? {
+                    component: reactorComponentView(component, element),
+                    canEdit: client.canMutate,
+                } : undefined,
             };
             this.post({ type: 'properties', properties: payload });
         } catch (err) {
@@ -867,7 +971,8 @@ export class DevToolsPanel {
 
         const line = result.authoredFileName ? result.authoredLineNumber : result.lineNumber;
         const column = result.authoredFileName ? result.authoredColumnNumber : result.columnNumber;
-        return { file, line, column };
+        // A Reactor element's source is the C# call site that created it, with the statement there.
+        return result.kind === 'csharp' ? { file, line, column, csharp: true, statement: result.csharp } : { file, line, column };
     }
 
     // -----------------------------------------------------------------------
@@ -1125,6 +1230,60 @@ export class DevToolsPanel {
                 });
                 await this.reloadIfSelected(message.handle);
                 return;
+
+            case 'assignResource':
+                if (!client) { return; }
+                await this.runEdit(client, message, 'Resource.assign', { key: message.key, theme: message.theme });
+                return;
+
+            case 'installBinding':
+                if (!client) { return; }
+                await this.runEdit(client, message, 'Binding.install', { path: message.path, mode: message.mode });
+                return;
+
+            case 'writeSource':
+                if (!client) { return; }
+                await this.runEdit(client, message, 'Binding.writeSource', { value: message.value });
+                return;
+
+            case 'undoEdit':
+                if (!client) { return; }
+                await this.undoEdit(client, message.handle, message.name);
+                return;
+
+            case 'setReactorState':
+            case 'runReactorHandler': {
+                if (!client) { return; }
+                const answer = message.type === 'setReactorState'
+                    ? await client.trySend<ReactorWriteResult>('Reactor.setState', { handle: message.handle, hook: message.hook, value: message.value })
+                    : await client.trySend<ReactorWriteResult>('Reactor.invokeHandler', { handle: message.handle, event: message.event });
+                this.post({ type: 'reactorEditResult', handle: message.handle, problem: reactorEditProblem(answer) });
+                await this.reloadIfSelected(message.handle);
+                return;
+            }
+
+            case 'listResourceKeys': {
+                if (!client) { return; }
+                const listed = await client.trySend<ResourceListResult>('Resource.list', { handle: message.handle, prop: message.name });
+                this.post({
+                    type: 'resourceKeys', handle: message.handle, name: message.name,
+                    keys: Array.isArray(listed?.keys) ? listed.keys : [], partial: !!listed?.partial,
+                });
+                return;
+            }
+
+            case 'checkBindingPath': {
+                if (!client) { return; }
+                const check = await client.trySend<BindingPathCheck>('Binding.walk', {
+                    handle: message.handle, prop: message.name, path: message.path,
+                });
+                this.post({
+                    type: 'bindingPathVerdict', handle: message.handle, name: message.name, path: message.path,
+                    resolves: check?.resolves,
+                    verdict: check?.verdict || check?.reason || 'This path could not be checked.',
+                });
+                return;
+            }
         }
     }
 
@@ -1142,6 +1301,10 @@ export class DevToolsPanel {
         if (this.refreshTimer) {
             clearTimeout(this.refreshTimer);
             this.refreshTimer = undefined;
+        }
+        if (this.reactorRefreshTimer) {
+            clearTimeout(this.reactorRefreshTimer);
+            this.reactorRefreshTimer = undefined;
         }
 
         this.stopCommentPoll();

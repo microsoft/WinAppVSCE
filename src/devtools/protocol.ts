@@ -61,11 +61,15 @@ export interface VisualNode {
     uniqueName?: boolean;
     childCount?: number;
     children?: VisualNode[];
+    /** Added by the panel for a control a Reactor element produced: what its row shows instead of the type. */
+    reactor?: { label: string; name?: string; key?: string; site?: string; file?: string; line?: number; column?: number };
 }
 
 export interface VisualTreeEnumerateParams {
     /** Restrict to app-authored elements, hiding control-template internals. */
     authored?: boolean;
+    /** Add Reactor annotations (components, C# names, keys, call sites). */
+    annotate?: boolean;
     depth?: number | string;
     root?: string;
     rootHandle?: string;
@@ -90,6 +94,7 @@ export type VisualTreeEnumerateResult =
         censusNodes?: number;
         authoredNodes?: number;
         classifier?: string;
+        reactor?: ReactorAnnotations;
     };
 
 /** Collapses either shape of `VisualTree.enumerate` into a plain node array. */
@@ -139,6 +144,8 @@ export interface PropertyRow {
     redacted?: boolean;
     chain?: PropertyChainEntry[];
     children?: PropertyRow[];
+    /** Added by the panel: where the element's C# sets this value (Reactor apps). */
+    reactor?: { origin: string; warning: string };
 }
 
 export interface PropertyGetResult {
@@ -189,6 +196,10 @@ export interface SourceResult {
     coordinateProvenance?: string;
     sourceEvidence?: string;
     xaml?: string;
+    /** `csharp` for a Reactor element, whose source is the C# call site that created it. */
+    kind?: 'xaml' | 'csharp';
+    /** The C# statement at that call site. */
+    csharp?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +279,7 @@ export interface DevToolsEventMap {
     'Property.changed': PropertyChangedEvent;
     'Overlay.stateChanged': Record<string, unknown>;
     'Inspector.openRequested': InspectorOpenRequestedEvent;
+    'Reactor.changed': ReactorChangedEvent;
 }
 
 export type DevToolsEventName = keyof DevToolsEventMap;
@@ -289,6 +301,7 @@ export const USED_METHODS = [
     'VisualTree.getPreviews',
     'VisualTree.enable',
     'Property.get',
+    'Property.references',
     'Property.enable',
     'Source.get',
     'Overlay.highlight',
@@ -310,7 +323,16 @@ export const USED_METHODS = [
     'Binding.capture',
     'Binding.walk',
     'Binding.restore',
+    'Binding.install',
+    'Binding.writeSource',
     'Resource.resolve',
+    'Resource.assign',
+    'Resource.list',
+    'Reactor.enable',
+    'Reactor.element',
+    'Reactor.component',
+    'Reactor.setState',
+    'Reactor.invokeHandler',
     'Layout.get',
     'Overlay.layout',
     'Surface.list',
@@ -327,4 +349,175 @@ export const USED_EVENTS: DevToolsEventName[] = [
     'Property.changed',
     'Overlay.stateChanged',
     'Inspector.openRequested',
+    'Reactor.changed',
 ];
+
+/** One call that puts back what a resource or binding edit replaced; run them in order. */
+export interface EditUndoStep {
+    method: string;
+    params: Record<string, unknown>;
+}
+
+/** The shared result of Resource.assign, Binding.install and Binding.writeSource. */
+export interface EditResult {
+    state?: 'bound' | 'wroteSource' | 'unavailable';
+    reason?: string;
+    undo?: EditUndoStep[];
+    undoReason?: string;
+}
+
+/** The only methods an engine undo step may name. */
+export const UNDO_METHODS = new Set([
+    'HotReload.setProperty', 'HotReload.clearProperty', 'Resource.assign',
+    'Binding.install', 'Binding.restore', 'Binding.writeSource',
+]);
+/** One accessibility or XY focus link from `Property.references`. */
+export interface ReferenceEdge {
+    kind: string;
+    /** out: this element names the other one; in: the other element names this one. */
+    direction: 'out' | 'in';
+    handle?: string;
+    element: string;
+    cycle: boolean;
+    /** The target exists but is not in the live tree (an unselected tab, a closed popup). */
+    pending?: boolean;
+}
+
+export interface ReferencesResult {
+    handle: string;
+    edges: ReferenceEdge[];
+    incomingTruncated?: boolean;
+}
+
+/** `Resource.list`: the keys the in-app key box suggests, in its order. */
+export interface ResourceListResult {
+    prop: string;
+    valueType: string;
+    keys: string[];
+    /** Some dictionaries could not be read, so keys may be missing. */
+    partial: boolean;
+}
+
+/** `Binding.walk` with a proposed `path`: whether it resolves against the DataContext, in the window's words. */
+export interface BindingPathCheck {
+    state?: string;
+    resolves?: boolean;
+    verdict?: string;
+    reason?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Microsoft.UI.Reactor
+// ---------------------------------------------------------------------------
+
+/** One Reactor element in `VisualTree.enumerate` annotations, keyed to the WinUI control it produced. */
+export interface ReactorNode {
+    handle: string;
+    parent?: string;
+    /** Element kind (`Button`, `Stack`) or `Component` for a component's host control. */
+    element: string;
+    key?: string;
+    /** Index into {@link ReactorAnnotations.files}. */
+    file?: number;
+    line?: number;
+    column?: number;
+    /** The C# variable the element was assigned to, shown like an x:Name. */
+    name?: string;
+    component?: { kind?: string; name: string; type?: string };
+    /** Set on a window's root element: the component Reactor mounted there. */
+    host?: { kind?: string; root?: { kind?: string; name: string; type?: string } };
+}
+
+export interface ReactorAnnotations {
+    present: boolean;
+    agent: 'ok' | 'absent' | 'unavailable';
+    version?: string;
+    reason?: string;
+    nodes?: ReactorNode[];
+    files?: string[];
+}
+
+/** A WinUI property the element's C# sets, as a record property or a modifier. */
+export interface ReactorOwnedValue {
+    name?: string;
+    modifier?: string;
+    property: string;
+    value?: string;
+    redacted?: boolean;
+}
+
+export interface ReactorHandlerInfo {
+    event: string;
+    method: string;
+    signature?: string;
+    invokable: boolean;
+    needsValue?: boolean;
+    file?: string;
+    line?: number;
+}
+
+export interface ReactorElementResult {
+    state: 'ok' | 'absent' | 'unavailable';
+    reason?: string;
+    tagged?: boolean;
+    element?: string;
+    file?: string;
+    fileOnDisk?: string;
+    line?: number;
+    column?: number;
+    component?: { name: string };
+    owner?: string;
+    props?: ReactorOwnedValue[];
+    modifiers?: ReactorOwnedValue[];
+    themeBindings?: { property: string; resourceKey: string }[];
+    handlers?: ReactorHandlerInfo[];
+}
+
+export interface ReactorCodeLocation {
+    file?: string;
+    fileOnDisk?: string;
+    line?: number;
+    column?: number;
+    method?: string;
+    stale?: boolean;
+}
+
+export interface ReactorHookInfo {
+    index: number;
+    kind: string;
+    name?: string;
+    type?: string;
+    value?: string;
+    redacted?: boolean;
+    context?: string;
+    editable?: boolean;
+}
+
+export interface ReactorComponentResult {
+    state: 'ok' | 'none' | 'absent' | 'unavailable';
+    reason?: string;
+    exact?: boolean;
+    component?: { name: string; kind?: string; isRoot?: boolean };
+    declared?: ReactorCodeLocation;
+    definition?: ReactorCodeLocation;
+    props?: { type?: string; values?: { name: string; value: string }[] };
+    hooks?: ReactorHookInfo[];
+    contexts?: { name: string; value: string }[];
+}
+
+/** The answer of Reactor.setState and Reactor.invokeHandler. */
+export interface ReactorWriteResult {
+    state: 'ok' | 'refused' | 'threw' | 'absent' | 'unavailable';
+    code?: string;
+    reason?: string;
+    indeterminate?: boolean;
+    exception?: string;
+    message?: string;
+}
+
+/** A Reactor state change, render, unmount or error; the panel only needs to know something changed. */
+export interface ReactorChangedEvent {
+    kind: string;
+    component?: string;
+    origin?: string | null;
+}

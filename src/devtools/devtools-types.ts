@@ -7,7 +7,8 @@
  * arbitrary mutations.
  */
 
-import { PropertyRow, VisualNode } from './protocol';
+import { PropertyRow, ReferencesResult, VisualNode } from './protocol';
+import type { ReactorComponentView } from './reactor';
 
 /** A visual tree node flattened for transfer, with children already resolved. */
 export interface TreePayload {
@@ -17,12 +18,17 @@ export interface TreePayload {
     truncated?: boolean;
     /** Why the tree differs from what the toggles ask for, e.g. a raw-tree fallback. */
     notice?: string;
+    /** The app uses Microsoft.UI.Reactor, so rows carry C# components and call sites. */
+    reactor?: boolean;
 }
 
 export interface SourceLocation {
     file: string;
     line?: number;
     column?: number;
+    /** A Reactor element's C# call site, with the statement there. */
+    csharp?: boolean;
+    statement?: string;
 }
 
 export interface PropertiesPayload {
@@ -32,6 +38,10 @@ export interface PropertiesPayload {
     source?: SourceLocation;
     /** False when the engine refuses mutations, so editors render read-only. */
     canEdit: boolean;
+    /** Accessibility and XY focus links to or from the element, as the window's References section lists them. */
+    references?: ReferencesResult;
+    /** The Reactor component section, in a Reactor app. */
+    reactor?: { component: ReactorComponentView; canEdit: boolean };
 }
 
 export interface StatusPayload {
@@ -121,6 +131,11 @@ export type ExtensionToWebviewMessage =
     | { type: 'properties'; properties: PropertiesPayload }
     | { type: 'propertiesError'; handle: string; message: string }
     | { type: 'setPropertyFailed'; handle: string; name: string }
+    /** A resource or binding edit landed; `undoable` says whether Restore original can put it back. */
+    | { type: 'editApplied'; handle: string; name: string; undoable: boolean; undoReason?: string }
+    | { type: 'resourceKeys'; handle: string; name: string; keys: string[]; partial: boolean }
+    | { type: 'bindingPathVerdict'; handle: string; name: string; path: string; resolves?: boolean; verdict: string }
+    | { type: 'reactorEditResult'; handle: string; problem?: string }
     | { type: 'selectHandle'; handle: string }
     | { type: 'showInspect' }
     | { type: 'showComments' }
@@ -167,4 +182,12 @@ export type WebviewToExtensionMessage =
     | { type: 'revealSource'; file: string }
     | { type: 'copySourcePath'; file: string }
     | { type: 'setProperty'; handle: string; name: string; value: string; writeType?: string }
-    | { type: 'clearProperty'; handle: string; name: string };
+    | { type: 'clearProperty'; handle: string; name: string }
+    | { type: 'assignResource'; handle: string; name: string; key: string; theme: boolean; firstEdit: boolean }
+    | { type: 'installBinding'; handle: string; name: string; path: string; mode: string; firstEdit: boolean }
+    | { type: 'writeSource'; handle: string; name: string; value: string; firstEdit: boolean }
+    | { type: 'undoEdit'; handle: string; name: string }
+    | { type: 'listResourceKeys'; handle: string; name: string }
+    | { type: 'checkBindingPath'; handle: string; name: string; path: string }
+    | { type: 'setReactorState'; handle: string; hook: number; value: string }
+    | { type: 'runReactorHandler'; handle: string; event: string };

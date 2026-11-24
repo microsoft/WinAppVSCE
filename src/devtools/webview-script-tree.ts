@@ -10,8 +10,10 @@
 export const TREE_FRAGMENT = `    // ───────────────────────── tree model ─────────────────────────
 
     function nodeMatches(node, needle) {
-        const type = (node.type || '').toLowerCase();
-        const name = (node.name || '').toLowerCase();
+        const reactor = node.reactor;
+        // A Reactor row is found by what it shows: its component or element kind, C# name, key and call site.
+        const type = ((node.type || '') + (reactor ? ' ' + reactor.label + ' ' + (reactor.site || '') + ' key=' + (reactor.key || '') : '')).toLowerCase();
+        const name = nodeName(node).toLowerCase();
         // The placeholder promises "#name", so honour it as a name-only search
         // rather than letting the hash fall through and match nothing.
         if (needle.charAt(0) === '#') {
@@ -227,10 +229,22 @@ export const TREE_FRAGMENT = `    // ──────────────�
      */
     function rowLabel(node) {
         const preview = state.previews[node.handle];
-        let label = shortTypeName(node.type);
-        if (node.name) { label += '  #' + node.name; }
+        let label = nodeKind(node);
+        if (nodeName(node)) { label += '  #' + nodeName(node); }
+        if (node.reactor && node.reactor.key) { label += '  key=' + node.reactor.key; }
         if (preview && preview.text) { label += '  \\u201C' + preview.text + '\\u201D'; }
+        if (node.reactor && node.reactor.site) { label += '  ' + node.reactor.site; }
         return label;
+    }
+
+    /** A Reactor row reads as its component or element kind, a XAML row as its type. */
+    function nodeKind(node) {
+        return node.reactor ? node.reactor.label : shortTypeName(node.type);
+    }
+
+    /** x:Name, or the C# variable a Reactor element was assigned to. */
+    function nodeName(node) {
+        return node.name || (node.reactor && node.reactor.name) || '';
     }
 
     function buildRow(row, index, total) {
@@ -267,15 +281,22 @@ export const TREE_FRAGMENT = `    // ──────────────�
         div.appendChild(twisty);
 
         const type = document.createElement('span');
-        type.className = 'node-type';
-        type.textContent = shortTypeName(node.type);
+        type.className = 'node-type' + (node.reactor ? ' reactor' : '');
+        type.textContent = nodeKind(node);
         div.appendChild(type);
 
-        if (node.name) {
+        if (nodeName(node)) {
             const name = document.createElement('span');
             name.className = 'node-name';
-            name.textContent = node.name;
+            name.textContent = nodeName(node);
             div.appendChild(name);
+        }
+
+        if (node.reactor && node.reactor.key) {
+            const key = document.createElement('span');
+            key.className = 'node-key';
+            key.textContent = 'key=' + node.reactor.key;
+            div.appendChild(key);
         }
 
         const preview = state.previews[node.handle];
@@ -286,7 +307,12 @@ export const TREE_FRAGMENT = `    // ──────────────�
             div.appendChild(caption);
         }
 
-        if (node.file) {
+        if (node.reactor && node.reactor.site) {
+            const site = document.createElement('span');
+            site.className = 'node-file';
+            site.textContent = node.reactor.site;
+            div.appendChild(site);
+        } else if (node.file) {
             const file = document.createElement('span');
             file.className = 'node-file';
             // The engine only reports a line with the caption, so a row shows

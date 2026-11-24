@@ -1649,7 +1649,7 @@ test('once an x:Bind restore lands, the panel stops showing the replaced edit', 
     assert.ok(!shown.includes('Restore original'));
 });
 
-test('only a resource-authored value offers the resource kind, labelled with its key', async () => {
+test('every editable value offers the resource kind; an authored one is labelled with its key', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     const props = (p: object) => ({
@@ -1661,7 +1661,7 @@ test('only a resource-authored value offers the resource kind, labelled with its
     h.send(props({ name: 'Padding', value: '16,16,16,16', valueType: 'Thickness', editKind: 'thickness', writeType: 'Thickness', valueSource: 'Local' }));
     h.posted.length = 0;
     h.expandAllProps();
-    assert.ok(!options('Kind of value for Padding').includes('resource'), 'the RPC cannot assign a resource');
+    assert.ok(options('Kind of value for Padding').includes('resource'));
     assert.ok(!h.posted.some(m => m.type === 'resolveResource'), 'a literal is never resolved as a resource');
 
     h.send(props({ name: 'Foreground', value: '#FF0078D4', valueType: 'Brush', editKind: 'text', writeType: 'Brush', valueSource: 'Local', authoredKind: 'staticResource', authoredKey: 'BrandBrush' }));
@@ -1810,24 +1810,46 @@ test('a binding replaced by a live edit offers Restore binding without re-diagno
     assert.strictEqual(sent?.name, 'Text');
 });
 
-test('a resource-backed property shows its authored key read-only', async () => {
+test('a resource key is assigned live and Restore original runs the engine undo', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
     h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
     h.expandAllProps();
-
     assert.strictEqual(h.dropValue('Kind of value for Background'), 'resource');
 
     const key = h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
-    assert.ok(key, 'expected the resource key field');
     assert.strictEqual(key.value, 'ProbeBrush', 'the authored key should be prefilled, not blank');
-    assert.ok(key.readOnly, 'the RPC cannot assign resources, so the key is not editable');
+    h.pickDrop('Background resource kind', 'theme');
+    key.value = 'AccentBrush';
     key.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(h.posted.find(m => m.type === 'assignResource'))), {
+        type: 'assignResource', handle: AUTHORED_PROPS.handle, name: 'Background', key: 'AccentBrush', theme: true, firstEdit: true,
+    });
     assert.ok(!h.posted.some(m => m.type === 'setProperty'), 'no markup string is written');
+
+    h.send({ type: 'editApplied', handle: AUTHORED_PROPS.handle, name: 'Background', undoable: true } as ExtensionToWebviewMessage);
+    const restore = [...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Restore original') as HTMLButtonElement;
+    restore.click();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(h.posted.find(m => m.type === 'undoEdit'))), { type: 'undoEdit', handle: AUTHORED_PROPS.handle, name: 'Background' });
 });
 
-test('a bound property shows its path and mode read-only and never writes markup', async () => {
+test('an edit the engine cannot undo explains why and disables Restore original', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const key = h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
+    key.value = 'AccentBrush';
+    key.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    h.send({ type: 'editApplied', handle: AUTHORED_PROPS.handle, name: 'Background', undoable: false, undoReason: 'the brush opacity cannot be restored' } as ExtensionToWebviewMessage);
+    const restore = [...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Restore original') as HTMLButtonElement;
+    assert.ok(restore.disabled);
+    assert.ok((h.doc.getElementById('props-viewport')?.textContent ?? '').includes('the brush opacity cannot be restored'));
+});
+
+test('a binding path and mode install a new {Binding}; OneWay cannot write its source', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
@@ -1838,16 +1860,58 @@ test('a bound property shows its path and mode read-only and never writes markup
     h.send({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [text] } } as unknown as ExtensionToWebviewMessage);
     h.expandAllProps();
     h.posted.length = 0;
-
     assert.strictEqual(h.dropValue('Kind of value for Text'), 'binding');
+    assert.strictEqual(h.dropValue('Text binding mode'), 'OneWay', 'mode is parsed out of the authored markup');
+
+    const write = [...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'OneWay') as HTMLButtonElement;
+    assert.ok(write?.disabled, 'a OneWay binding has no source to write');
 
     const path = h.doc.querySelector('#props-viewport input[aria-label="Text binding path"]') as HTMLInputElement;
     assert.strictEqual(path.value, 'Vm.Title', 'path comes from authoredKey');
-    assert.ok(path.readOnly, 'the RPC cannot install a binding');
-    const mode = h.doc.querySelector('#props-viewport [aria-label="Text binding mode"]');
-    assert.strictEqual(mode?.textContent, 'OneWay', 'mode is parsed out of the authored markup');
-    assert.ok(![...h.doc.querySelectorAll('#props-viewport button')].some(b => /Apply binding|Switch to/.test(b.textContent ?? '')));
-    assert.ok(!h.posted.some(m => m.type === 'setProperty'));
+    path.value = 'Vm.Subtitle';
+    h.pickDrop('Text binding mode', 'TwoWay');
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Apply binding') as HTMLButtonElement).click();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(h.posted.find(m => m.type === 'installBinding'))), {
+        type: 'installBinding', handle: AUTHORED_PROPS.handle, name: 'Text', path: 'Vm.Subtitle', mode: 'TwoWay', firstEdit: true,
+    });
+    assert.ok(!h.posted.some(m => m.type === 'setProperty'), 'no markup string is written');
+});
+
+test('a TwoWay binding writes a test value to its source', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    const text = {
+        name: 'Text', value: 'Hello', valueType: 'System.String', editKind: 'text', writeType: 'String', valueSource: 'Binding',
+        binding: '{Binding Editable, Mode=TwoWay}', authored: '{Binding Editable, Mode=TwoWay}', authoredKind: 'binding',
+    };
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [text] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const value = h.doc.querySelector('#props-viewport input[aria-label="Text test value"]') as HTMLInputElement;
+    assert.strictEqual(value.value, 'Hello');
+    value.focus();
+    value.value = 'Test';
+    // The poll re-renders the card while the user types; the draft must survive it.
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [text] } } as unknown as ExtensionToWebviewMessage);
+    assert.strictEqual((h.doc.querySelector('#props-viewport input[aria-label="Text test value"]') as HTMLInputElement).value, 'Test');
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Write to source') as HTMLButtonElement).click();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(h.posted.find(m => m.type === 'writeSource'))), {
+        type: 'writeSource', handle: LIVE_PROPS.handle, name: 'Text', value: 'Test', firstEdit: true,
+    });
+});
+
+test('Switch to {Binding} on an x:Bind seeds the binding editor with its path', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [AUTHORED_PROPS.props[0]] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    assert.strictEqual(h.dropValue('Kind of value for Text'), 'xbind');
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Switch to {Binding}...') as HTMLButtonElement).click();
+    assert.strictEqual(h.dropValue('Kind of value for Text'), 'binding');
+    const path = h.doc.querySelector('#props-viewport input[aria-label="Text binding path"]') as HTMLInputElement;
+    assert.strictEqual(path.value, 'Vm.Title');
+    assert.ok((h.doc.getElementById('props-viewport')?.textContent ?? '').includes('starts at the DataContext'));
 });
 
 test('a live binding without authoredKey takes its path from the markup', async () => {
@@ -1863,14 +1927,98 @@ test('a live binding without authoredKey takes its path from the markup', async 
     assert.strictEqual(path.value, 'Title');
 });
 
-test('an unbound property does not offer the binding kind', async () => {
+test('the resource key box suggests the engine key list once, in its order, and notes a partial list', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
+    h.posted.length = 0;
+    h.expandAllProps();
+    const asked = h.posted.filter(m => m.type === 'listResourceKeys');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(asked)), [{ type: 'listResourceKeys', handle: AUTHORED_PROPS.handle, name: 'Background' }]);
+    const options = () => [...h.doc.querySelectorAll('#props-viewport datalist option')].map(o => (o as HTMLOptionElement).value);
+    assert.deepStrictEqual(options(), ['ProbeBrush'], 'keys seen on the element stand in until the engine answers');
+
+    h.send({ type: 'resourceKeys', handle: AUTHORED_PROPS.handle, name: 'Background', keys: ['PanelDangerBrush', 'AppBrandBrush'], partial: true } as ExtensionToWebviewMessage);
+    assert.deepStrictEqual(options(), ['PanelDangerBrush', 'AppBrandBrush']);
+    assert.ok((h.doc.getElementById('props-viewport')?.textContent ?? '').includes('may be missing keys'));
+    assert.strictEqual(h.posted.filter(m => m.type === 'listResourceKeys').length, 1, 'a re-render does not ask again');
+});
+
+test('a typed binding path is checked once typing stops, and an unresolved one warns without blocking Apply', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    const text = { ...AUTHORED_PROPS.props[0], valueSource: 'Binding', authored: '{Binding Vm.Title, Mode=OneWay}', authoredKind: 'binding' };
+    h.send({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [text] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    h.posted.length = 0;
+    const box = () => h.doc.querySelector('#props-viewport input[aria-label="Text binding path"]') as HTMLInputElement;
+    box().focus();
+    for (const typed of ['N', 'No', 'NoSuchProp']) {
+        box().value = typed;
+        box().dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
+    }
+    assert.ok(!h.posted.some(m => m.type === 'checkBindingPath'), 'nothing is checked while typing');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const checks = h.posted.filter(m => m.type === 'checkBindingPath');
+    assert.deepStrictEqual(checks.map(m => m.path), ['NoSuchProp'], 'only the settled path is checked');
+
+    h.send({ type: 'bindingPathVerdict', handle: AUTHORED_PROPS.handle, name: 'Text', path: 'No', resolves: true, verdict: 'stale' } as ExtensionToWebviewMessage);
+    assert.ok(!(h.doc.getElementById('props-viewport')?.textContent ?? '').includes('stale'), 'an answer for an older path is ignored');
+    h.send({ type: 'bindingPathVerdict', handle: AUTHORED_PROPS.handle, name: 'Text', path: 'NoSuchProp', resolves: false, verdict: 'No NoSuchProp on Vm.' } as ExtensionToWebviewMessage);
+    const status = h.doc.querySelector('#props-viewport .ppath-verdict');
+    assert.strictEqual(status?.textContent, 'No NoSuchProp on Vm.');
+    assert.ok(status?.classList.contains('bad'));
+    const apply = [...h.doc.querySelectorAll('#props-viewport button')].find(b => b.getAttribute('aria-label') === 'Apply binding to Text') as HTMLButtonElement;
+    assert.strictEqual(apply.textContent, 'Apply anyway');
+    apply.click();
+    assert.strictEqual(h.posted.find(m => m.type === 'installBinding')?.path, 'NoSuchProp');
+});
+
+test('a path copied from x:Bind is checked at once and, if it fails, says x:Bind starts at the page', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [AUTHORED_PROPS.props[0]] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    h.posted.length = 0;
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Switch to {Binding}...') as HTMLButtonElement).click();
+    assert.deepStrictEqual(h.posted.filter(m => m.type === 'checkBindingPath').map(m => m.path), ['Vm.Title']);
+    h.send({ type: 'bindingPathVerdict', handle: AUTHORED_PROPS.handle, name: 'Text', path: 'Vm.Title', resolves: false, verdict: 'No Vm on Page.' } as ExtensionToWebviewMessage);
+    assert.ok((h.doc.querySelector('#props-viewport .ppath-verdict')?.textContent ?? '').includes('copied from x:Bind, which starts at the page'));
+});
+
+test('the References section lists links to and from the element, and is absent when there are none', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    const section = () => h.doc.querySelector('#props-header [aria-label="References"]');
+
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, references: { handle: LIVE_PROPS.handle, edges: [] } } } as unknown as ExtensionToWebviewMessage);
+    assert.strictEqual(section(), null);
+
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, references: { handle: LIVE_PROPS.handle, incomingTruncated: true, edges: [
+        { kind: 'LabeledBy', direction: 'out', handle: '7', element: 'TextBlock #NameLabel', cycle: false },
+        { kind: 'XYFocusDown', direction: 'in', handle: '8', element: 'Button #Save', cycle: true },
+        { kind: 'XYFocusRight', direction: 'out', element: 'Button', cycle: false, pending: true },
+    ] } } } as unknown as ExtensionToWebviewMessage);
+    const lines = [...(section()?.querySelectorAll('[role="listitem"]') ?? [])].map(line => line.textContent);
+    assert.deepStrictEqual(lines, [
+        'LabeledBy \u2192 TextBlock #NameLabel',
+        'Button #Save \u2192 this (XYFocusDown)  \u21BA cycle',
+        'XYFocusRight \u2192 Button (not shown)',
+    ]);
+    assert.ok((section()?.textContent ?? '').includes('Only part of the tree was searched'));
+});
+
+test('an unbound property offers the binding and resource kinds', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     h.send({ type: 'properties', properties: LIVE_PROPS } as ExtensionToWebviewMessage);
     h.expandAllProps();
     const options = [...(h.drop('Kind of value for Opacity')?.querySelectorAll('[data-value]') ?? [])]
         .map(o => (o as HTMLElement).dataset.value);
-    assert.ok(!options.includes('binding') && !options.includes('resource'), options.join(','));
+    assert.ok(options.includes('binding') && options.includes('resource'), options.join(','));
 });
 
 /**
@@ -2425,4 +2573,112 @@ test('a live edit made outside the panel is still marked as changed', async t =>
     const value = h.doc.querySelector('#props-viewport [data-prop="Width"] .pvalue') as HTMLElement;
     assert.match(value.getAttribute('aria-label') ?? '', /, changed$/);
     assert.ok(!h.doc.querySelector('#props-viewport [data-prop="Width"] .pdot')?.classList.contains('hidden'));
+});
+
+/** A Reactor app's tree and selection, shaped as the host posts them after annotating a live ReactorFixture answer. */
+const REACTOR_TREE = {
+    authored: true,
+    reactor: true,
+    nodes: [{ handle: '117440843', type: 'Microsoft.UI.Xaml.Controls.StackPanel', name: '', childCount: 2,
+        reactor: { label: '<App>', site: 'App.cs:14' }, children: [
+            { handle: '150995275', type: 'Microsoft.UI.Xaml.Controls.Border', name: '', childCount: 1,
+                reactor: { label: '<Counter>', site: 'App.cs:16' }, children: [
+                    { handle: '268435787', type: 'Microsoft.UI.Xaml.Controls.Button', name: '', childCount: 0, children: [],
+                        reactor: { label: 'Button', name: 'incrementButton', site: 'App.cs:30' } },
+                ] },
+            { handle: '318767435', type: 'Microsoft.UI.Xaml.Controls.TextBlock', name: '', childCount: 0, children: [],
+                reactor: { label: 'TextBlock', key: 't1', site: 'App.cs:51' } },
+        ] }],
+};
+
+const REACTOR_PROPS = {
+    handle: '268435787',
+    canEdit: true,
+    source: { file: 'C:\\repo\\App.cs', line: 30, column: 31, csharp: true,
+        statement: 'var incrementButton = Button("+1", () => setCount(count + 1)).Width(120);' },
+    props: [{
+        name: 'Width', value: '120', valueType: 'Windows.Foundation.Double', valueSource: 'Local', editKind: 'number', writeType: 'Double',
+        reactor: { origin: 'C#  \u00B7  .Width(120)  \u00B7  App.cs:30',
+            warning: 'Width is set in C# (App.cs:30); Reactor reapplies its C# value when <Counter> re-renders with a changed value.' },
+    }],
+    reactor: { canEdit: true, component: {
+        where: 'Rendered by <Counter> \u00B7 class component \u00B7 defined App.cs:27 (Counter.Render) \u00B7 declared App.cs:16',
+        themes: [], propsHeading: 'Props (CounterProps)', props: ['Label = "Clicks"'], contexts: [],
+        hooks: [
+            { index: 0, label: '[0] count state int', value: '0', editText: '0', editable: true },
+            { index: 1, label: '[1] password state string', value: '<redacted>', editable: false },
+        ],
+        handlers: [{ event: 'OnClick', line: 'OnClick \u2192 lambda in Counter.Render  App.cs:30', invokable: true }],
+    } },
+};
+
+test('Reactor rows show the component, C# name, key and call site, and the filter finds them', async () => {
+    const h = loadPanel();
+    h.send({ type: 'tree', tree: REACTOR_TREE } as unknown as ExtensionToWebviewMessage);
+    h.send({ type: 'selectHandle', handle: '268435787' } as ExtensionToWebviewMessage);
+    await h.flush();
+    const rows = h.rowTexts();
+    assert.ok(rows.some(row => row.includes('<Counter>') && row.includes('App.cs:16')), rows.join(' | '));
+    assert.ok(rows.some(row => row.includes('Button') && row.includes('incrementButton') && row.includes('App.cs:30')), rows.join(' | '));
+    assert.ok(rows.some(row => row.includes('key=t1')), rows.join(' | '));
+    assert.strictEqual(h.doc.getElementById('btn-jmx')?.title, 'Just my code');
+
+    const filter = h.doc.getElementById('filter') as HTMLInputElement;
+    filter.value = 'incrementButton';
+    filter.dispatchEvent(new h.dom.window.Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    await h.flush();
+    assert.ok(h.rowTexts().some(row => row.includes('incrementButton')));
+    assert.ok(!h.rowTexts().some(row => row.includes('key=t1')), 'rows that do not match are filtered out');
+
+    h.send({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    assert.strictEqual(h.doc.getElementById('btn-jmx')?.title, 'Just my XAML');
+});
+
+test('a Reactor element shows its C# source, DERIVED FROM, and a component section that edits state and runs handlers', async () => {
+    const h = loadPanel();
+    h.send({ type: 'tree', tree: REACTOR_TREE } as unknown as ExtensionToWebviewMessage);
+    await h.sendAndFlush({ type: 'selectHandle', handle: '268435787' } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: REACTOR_PROPS } as unknown as ExtensionToWebviewMessage);
+    const header = h.doc.getElementById('props-header');
+    assert.ok((header?.textContent ?? '').includes('C# source in'));
+    assert.ok((header?.querySelector('.prop-source-code')?.textContent ?? '').includes('.Width(120)'));
+    assert.ok((header?.querySelector('.props-type')?.textContent ?? '') === 'Button');
+
+    const section = header?.querySelector('[aria-label="Reactor component"]');
+    assert.ok(section, 'component section is shown');
+    const text = section.textContent ?? '';
+    for (const part of ['Rendered by <Counter>', 'Props (CounterProps)', 'Label = "Clicks"', '[1] password state string = <redacted>']) {
+        assert.ok(text.includes(part), `missing ${part}: ${text}`);
+    }
+    assert.strictEqual(section.querySelectorAll('input').length, 1, 'only the editable hook gets an input');
+
+    h.posted.length = 0;
+    const input = section.querySelector('input') as HTMLInputElement;
+    input.value = '7';
+    input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    (section.querySelector('button[aria-label="Run OnClick"]') as HTMLButtonElement).click();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(h.posted)), [
+        { type: 'setReactorState', handle: '268435787', hook: 0, value: '7' },
+        { type: 'runReactorHandler', handle: '268435787', event: 'OnClick' },
+    ]);
+
+    h.send({ type: 'reactorEditResult', handle: '268435787', problem: "'abc' is not a valid int" } as unknown as ExtensionToWebviewMessage);
+    const status = h.doc.querySelector('#props-header [aria-label="Reactor component"] [role="status"]');
+    assert.strictEqual(status?.textContent, "'abc' is not a valid int");
+
+    h.expandAllProps();
+    const card = h.doc.querySelector('#props-viewport .pexpand')?.textContent ?? '';
+    assert.ok(card.includes('DERIVED FROM') && card.includes('.Width(120)'), card);
+    assert.ok(card.includes('Reactor reapplies its C# value'), card);
+});
+
+test('Reactor state and handlers are read-only when the app does not allow edits', async () => {
+    const h = loadPanel();
+    h.send({ type: 'tree', tree: REACTOR_TREE } as unknown as ExtensionToWebviewMessage);
+    await h.sendAndFlush({ type: 'selectHandle', handle: '268435787' } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...REACTOR_PROPS, reactor: { ...REACTOR_PROPS.reactor, canEdit: false } } } as unknown as ExtensionToWebviewMessage);
+    const section = h.doc.querySelector('#props-header [aria-label="Reactor component"]');
+    assert.strictEqual(section?.querySelectorAll('input, button').length, 0);
+    assert.ok((section?.textContent ?? '').includes('[0] count state int = 0'));
 });

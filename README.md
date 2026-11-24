@@ -224,7 +224,10 @@ DevTools has two halves, and you can use either on its own:
 | **Layout adorners** | Draw margin, padding and alignment over the selected element, in the app and as a box model in the panel. |
 | **Just my XAML** | Hide framework-internal elements so the tree matches the markup you wrote. On by default. If an app has no XAML source information (DevTools attached after it started), the panel says so and shows the full tree. |
 | **Property grid** | Read and edit properties live. **Computed** shows every property's resolved value; **Set** shows only what was authored, grouped by where it came from. Colors open a themed picker with common presets, enums become dropdowns, and a bound property shows its path, mode and why it is or isn't resolving. |
+| **Resources and bindings** | Assign a resource key (suggested from the keys that fit the property), install a binding (its path is checked against the DataContext as you type), switch an `x:Bind` to a `{Binding}`, or write a test value through a TwoWay binding to its source. **Restore original** undoes each one. |
 | **Go to source** | The properties header names the file and line that declared the selected element. Click it to open that XAML in an adjacent editor group. |
+| **References** | Lists the element's links to and from other elements, such as `AutomationProperties.LabeledBy` and XY focus targets. |
+| **Reactor apps** | For a [Microsoft.UI.Reactor](https://github.com/microsoft/microsoft-ui-reactor) app, tree rows show components, C# names and call sites, and **Just my XAML** becomes **Just my code**. The header links to the C# that created the element, and a component section shows its props and hooks. You can edit state hooks live and run event handlers. |
 | **Comments** | Leave a note on an element. The engine anchors each one to the element's declaration site and tracks it as open, resolved or stale, so a note survives the element moving, and tells you when it can no longer find what you meant. |
 
 **Launching without a debugger.** DevTools does not need one. Set `"noDebug": true` and you get the overlay and the panel with no debugger extension involved:
@@ -248,7 +251,8 @@ DevTools has two halves, and you can use either on its own:
 - The panel opens only after the CLI reports that DevTools attached.
 - **Packaged apps need App execution aliases enabled** in Windows Settings for DevTools to attach.
 - Editing a property changes the running app only. It does not write back to your XAML; rebuild to keep a change.
-- The panel shows resource references and bindings read-only. Assigning a different resource key, editing a binding, or switching `x:Bind` to `{Binding}` live is not supported; change the XAML and restart the app.
+- Writing a test value through a binding, and restoring an app's original binding, need a .NET app.
+- In a Reactor app, a property set in C# is reapplied when its component re-renders with a changed value, so a live edit to it can be overwritten.
 - Set `"devTools": "headless"` to keep the VS Code panel but stop drawing the toolbar over your app, for example while recording a demo or taking screenshots.
 
 > The `--detach` and `--no-launch` CLI options are deliberately not available in `launch.json`: both leave no running process for the debugger to attach to. Use **WinApp: Run Application With Options...** if you need them. The same applies to `--debug-output` and `--symbols` — `--debug-output` attaches the CLI's own debugger, and only one debugger can attach to a process at a time.
