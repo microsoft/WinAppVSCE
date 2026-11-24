@@ -888,10 +888,34 @@ export class DevToolsPanel {
             }
         } catch (err) {
             const detail = err instanceof DevToolsError ? err.message : String(err);
-            void vscode.window.showWarningMessage(`Could not change ${message.name}: ${detail}`);
             this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });
+            // A refused path is explained in the binding editor, next to the path, as the window does.
+            if (method === 'Binding.install' && err instanceof DevToolsError) {
+                this.post({ type: 'bindingRefused', handle: message.handle, name: message.name, path: String(params.path ?? ''), message: detail });
+            } else {
+                void vscode.window.showWarningMessage(`Could not change ${message.name}: ${detail}`);
+            }
         }
         await this.reloadIfSelected(message.handle);
+    }
+
+    /**
+     * Writes a test value through a TwoWay binding. Not an undoable edit: by the time an undo ran,
+     * the binding could point at another record, so the panel shows the old value instead.
+     */
+    private async writeSource(client: DevToolsClient, handle: string, name: string, value: string): Promise<void> {
+        try {
+            const result = await client.send<EditResult>('Binding.writeSource', { handle, prop: name, value });
+            if (result?.state === 'unavailable') {
+                void vscode.window.showWarningMessage(`Could not write ${name} to its source: ${result.reason ?? 'the app refused it'}`);
+            } else {
+                this.post({ type: 'sourceWritten', handle, name, target: result?.sourceTarget, before: result?.sourceBefore });
+            }
+        } catch (err) {
+            const detail = err instanceof DevToolsError ? err.message : String(err);
+            void vscode.window.showWarningMessage(`Could not write ${name} to its source: ${detail}`);
+        }
+        await this.reloadIfSelected(handle);
     }
 
     /** Runs the saved undo steps in order; they only ever name the engine's own edit methods. */
@@ -1243,7 +1267,7 @@ export class DevToolsPanel {
 
             case 'writeSource':
                 if (!client) { return; }
-                await this.runEdit(client, message, 'Binding.writeSource', { value: message.value });
+                await this.writeSource(client, message.handle, message.name, message.value);
                 return;
 
             case 'undoEdit':

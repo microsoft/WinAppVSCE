@@ -133,6 +133,10 @@ export type ExtensionToWebviewMessage =
     | { type: 'setPropertyFailed'; handle: string; name: string }
     /** A resource or binding edit landed; `undoable` says whether Restore original can put it back. */
     | { type: 'editApplied'; handle: string; name: string; undoable: boolean; undoReason?: string }
+    /** A test value reached the binding's source. There is no undo: the binding may point at another record by then. */
+    | { type: 'sourceWritten'; handle: string; name: string; target?: string; before?: string | null }
+    /** The app refused a binding install, such as a path that reads a secret; shown under the path. */
+    | { type: 'bindingRefused'; handle: string; name: string; path: string; message: string }
     | { type: 'resourceKeys'; handle: string; name: string; keys: string[]; partial: boolean }
     | { type: 'bindingPathVerdict'; handle: string; name: string; path: string; resolves?: boolean; verdict: string }
     | { type: 'reactorEditResult'; handle: string; problem?: string }
@@ -185,7 +189,7 @@ export type WebviewToExtensionMessage =
     | { type: 'clearProperty'; handle: string; name: string }
     | { type: 'assignResource'; handle: string; name: string; key: string; theme: boolean; firstEdit: boolean }
     | { type: 'installBinding'; handle: string; name: string; path: string; mode: string; firstEdit: boolean }
-    | { type: 'writeSource'; handle: string; name: string; value: string; firstEdit: boolean }
+    | { type: 'writeSource'; handle: string; name: string; value: string }
     | { type: 'undoEdit'; handle: string; name: string }
     | { type: 'listResourceKeys'; handle: string; name: string }
     | { type: 'checkBindingPath'; handle: string; name: string; path: string }

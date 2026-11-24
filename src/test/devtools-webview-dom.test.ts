@@ -1877,7 +1877,7 @@ test('a binding path and mode install a new {Binding}; OneWay cannot write its s
     assert.ok(!h.posted.some(m => m.type === 'setProperty'), 'no markup string is written');
 });
 
-test('a TwoWay binding writes a test value to its source', async () => {
+test('a TwoWay binding writes a test value to its source, with the old value shown instead of a Restore', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
@@ -1896,8 +1896,34 @@ test('a TwoWay binding writes a test value to its source', async () => {
     assert.strictEqual((h.doc.querySelector('#props-viewport input[aria-label="Text test value"]') as HTMLInputElement).value, 'Test');
     ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Write to source') as HTMLButtonElement).click();
     assert.deepStrictEqual(JSON.parse(JSON.stringify(h.posted.find(m => m.type === 'writeSource'))), {
-        type: 'writeSource', handle: LIVE_PROPS.handle, name: 'Text', value: 'Test', firstEdit: true,
+        type: 'writeSource', handle: LIVE_PROPS.handle, name: 'Text', value: 'Test',
     });
+
+    h.send({ type: 'sourceWritten', handle: LIVE_PROPS.handle, name: 'Text', target: 'EditViewModel.Editable', before: 'Hello' } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{ ...text, value: 'Test' }] } } as unknown as ExtensionToWebviewMessage);
+    const card = h.doc.querySelector('#props-viewport .pexpand');
+    assert.ok((card?.textContent ?? '').includes('Wrote to EditViewModel.Editable. It was \u201CHello\u201D. There is no undo'), card?.textContent ?? '');
+    assert.strictEqual(card?.querySelector('button[aria-label="Restore original value of Text"]'), null);
+});
+
+test('a binding install the app refuses keeps the path and shows why under it', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: LIVE_PROPS } as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    h.pickDrop('Kind of value for Opacity', 'binding');
+    const path = h.doc.querySelector('#props-viewport input[aria-label="Opacity binding path"]') as HTMLInputElement;
+    path.value = 'Account.Password';
+    h.doc.querySelector<HTMLButtonElement>('#props-viewport button[aria-label="Apply binding to Opacity"]')!.click();
+    assert.ok(h.posted.some(m => m.type === 'installBinding' && m.path === 'Account.Password'));
+
+    const reason = 'Binding.install refused: the path reads a secret (Password).';
+    h.send({ type: 'setPropertyFailed', handle: LIVE_PROPS.handle, name: 'Opacity' } as ExtensionToWebviewMessage);
+    h.send({ type: 'bindingRefused', handle: LIVE_PROPS.handle, name: 'Opacity', path: 'Account.Password', message: reason } as ExtensionToWebviewMessage);
+    const card = h.doc.querySelector('#props-viewport .prow[data-prop="Opacity"] .pexpand');
+    assert.strictEqual((card?.querySelector('input[aria-label="Opacity binding path"]') as HTMLInputElement)?.value, 'Account.Password');
+    assert.strictEqual(card?.querySelector('[role="alert"]')?.textContent, reason);
 });
 
 test('Switch to {Binding} on an x:Bind seeds the binding editor with its path', async () => {

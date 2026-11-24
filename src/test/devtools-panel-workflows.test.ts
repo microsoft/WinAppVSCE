@@ -166,6 +166,33 @@ test('expanding a truncated node fetches its children and surfaces subtree failu
     await until(() => panel.messages.some(m => m.type === 'status' && m.status.message === 'Element went stale'));
 });
 
+test('a source write reports the old value without undo, and a refused install is explained inline', async t => {
+    const pid = 823000 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: {
+            'Binding.writeSource': () => ({ state: 'wroteSource', sourceTarget: 'Vm.Editable', sourceBefore: 'Hello', undo: [], undoReason: 'no undo' }),
+            'Binding.install': () => { throw Object.assign(new Error('the path reads a secret'), { code: -32005 }); },
+        },
+    });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+
+    panel.receive({ type: 'writeSource', handle: 'h-title', name: 'Text', value: 'Test' });
+    await until(() => panel.messages.some(m => m.type === 'sourceWritten'));
+    assert.deepEqual(panel.messages.find(m => m.type === 'sourceWritten'),
+        { type: 'sourceWritten', handle: 'h-title', name: 'Text', target: 'Vm.Editable', before: 'Hello' });
+    assert.ok(!panel.messages.some(m => m.type === 'editApplied'), 'a source write is not an undoable edit');
+
+    panel.receive({ type: 'installBinding', handle: 'h-title', name: 'Text', path: 'Account.Password', mode: 'OneWay', firstEdit: true });
+    await until(() => panel.messages.some(m => m.type === 'bindingRefused'));
+    assert.deepEqual(panel.messages.find(m => m.type === 'bindingRefused'),
+        { type: 'bindingRefused', handle: 'h-title', name: 'Text', path: 'Account.Password', message: 'the path reads a secret' });
+});
+
 test('a Reactor app is detected once, its tree labelled, and a refused state edit explained', async t => {
     const pid = 822000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {

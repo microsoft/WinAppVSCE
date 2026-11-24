@@ -128,6 +128,8 @@ export const MESSAGES_FRAGMENT = `
                     state.resources = Object.create(null);
                     state.pathVerdict = Object.create(null);
                     state.reactorProblem = null;
+                    state.sourceWrites = Object.create(null);
+                    state.bindingProblem = Object.create(null);
                     if (state.pathTimer) { clearTimeout(state.pathTimer); state.pathTimer = null; }
                     state.restoreConfirm = null;
                 }
@@ -166,6 +168,21 @@ export const MESSAGES_FRAGMENT = `
                     record.undoable = message.undoable;
                     record.undoReason = message.undoReason;
                 }
+                renderProperties();
+                break;
+            }
+
+            case 'sourceWritten':
+                state.sourceWrites[editKey(message.handle, message.name)] = { target: message.target, before: message.before };
+                renderProperties();
+                break;
+
+            case 'bindingRefused': {
+                const key = editKey(message.handle, message.name);
+                state.bindingProblem[key] = { path: message.path, text: message.message };
+                // Keep the refused path in the box so the reason sits next to what caused it.
+                (state.editorChoice[key] || (state.editorChoice[key] = {})).path = message.path;
+                state.applied[message.name] = 'binding';
                 renderProperties();
                 break;
             }

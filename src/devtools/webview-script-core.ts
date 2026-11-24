@@ -132,6 +132,10 @@ export const CORE_FRAGMENT = `
         pathTimer: null,
         /** Why the last Reactor state edit or handler run did not take, for the element it was on. */
         reactorProblem: null,
+        /** Last test value written through a binding, per element and property: target and old value. */
+        sourceWrites: Object.create(null),
+        /** A binding install the app refused, per element and property: the path and the app's reason. */
+        bindingProblem: Object.create(null),
         comments: [],
         /** Why the saved comment store cannot be read or written, when it cannot. */
         commentStoreError: '',

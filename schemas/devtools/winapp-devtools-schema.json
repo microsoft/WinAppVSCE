@@ -3323,8 +3323,7 @@
               "HotReload.clearProperty",
               "Resource.assign",
               "Binding.install",
-              "Binding.restore",
-              "Binding.writeSource"
+              "Binding.restore"
             ]
           },
           "params": {

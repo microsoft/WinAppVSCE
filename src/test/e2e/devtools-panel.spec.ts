@@ -377,8 +377,11 @@ async function openProperty(frame: Awaited<ReturnType<typeof devToolsFrame>>, el
     await expect(frame.locator('#props-header')).toContainText(element);
     await frame.locator('#prop-filter').fill(prop);
     const row = frame.locator(`.prow[data-prop="${prop}"]`);
-    // The card stays open across selections, so clicking an open one would close it.
-    if (await row.locator('.pexpand').count() === 0) { await row.locator('.pvalue').click(); }
+    // The previous element's card can still be showing until this element's properties arrive and close it.
+    await expect(async () => {
+        if (await row.locator('.pexpand').count() === 0) { await row.locator('.pvalue').click(); }
+        await expect(row.locator('.pexpand')).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     return row;
 }
 
@@ -425,16 +428,34 @@ test('installing a binding over a literal, then restoring it @winui-app', async 
     await expect.poll(() => readLiveProperty('FixtureHeading', 'Text'), { timeout: 30_000 }).toContain(original);
 });
 
-test('a TwoWay binding writes a test value to its source, then restores it @winui-app', async () => {
+test('a TwoWay binding writes a test value to its source and shows the old value instead of a Restore @winui-app', async () => {
     const frame = await devToolsFrame();
     const row = await openProperty(frame, 'FixtureTwoWayBox', 'Text');
-    await row.getByRole('textbox', { name: 'Text test value' }).fill('Panel wrote this');
+    const testValue = row.getByRole('textbox', { name: 'Text test value' });
+    await testValue.fill('Panel wrote this');
     await row.getByRole('button', { name: 'Write Text to its source' }).click();
     // A second binding on the same source property shows the write went through the source.
     await expect.poll(() => readLiveProperty('FixtureEditableEcho', 'Text'), { timeout: 30_000 }).toContain('Panel wrote this');
+    await expect(row.locator('.pexpand')).toContainText('It was \u201CEditable value\u201D. There is no undo', { timeout: 30_000 });
+    await expect(row.getByRole('button', { name: 'Restore original value of Text' })).toHaveCount(0);
 
-    await row.getByRole('button', { name: 'Restore original value of Text' }).click();
+    // Writing the old value back is how a user undoes it; it also leaves the fixture as it started.
+    await testValue.fill('Editable value');
+    await row.getByRole('button', { name: 'Write Text to its source' }).click();
     await expect.poll(() => readLiveProperty('FixtureEditableEcho', 'Text'), { timeout: 30_000 }).toContain('Editable value');
+});
+
+test('a binding path that reads a secret is refused, with the reason under the path @winui-app', async () => {
+    const frame = await devToolsFrame();
+    const original = JSON.parse(readLiveProperty('FixtureHeading', 'Text')).properties[0].value as string;
+    const row = await openProperty(frame, 'FixtureHeading', 'Text');
+    await chooseKind(row, 'Text', 'A binding');
+    await row.getByRole('textbox', { name: 'Text binding path' }).fill('Password');
+    await row.getByRole('button', { name: 'Apply binding to Text' }).click();
+    await expect(row.getByRole('alert')).toContainText(/secret|password/i, { timeout: 30_000 });
+    await expect(row.getByRole('textbox', { name: 'Text binding path' })).toHaveValue('Password');
+    expect(readLiveProperty('FixtureHeading', 'Text')).toContain(original);
+    expect(readLiveProperty('FixtureHeading', 'Text')).not.toContain('fixture-secret');
 });
 
 test('switching an x:Bind to a {Binding}, then restoring the x:Bind @winui-app', async () => {

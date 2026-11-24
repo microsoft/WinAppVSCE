@@ -784,6 +784,14 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const current = path.value.trim();
         // An x:Bind path starts at the page, so it is checked right away instead of on the first keystroke.
         if (seed !== undefined && current && !state.pathVerdict[verdictKey]) { checkPath(current); }
+        const refused = state.bindingProblem[verdictKey];
+        if (refused && refused.path === current) {
+            const line = document.createElement('div');
+            line.className = 'pnote ppath-verdict bad';
+            line.setAttribute('role', 'alert');
+            line.textContent = refused.text;
+            host.appendChild(line);
+        }
         const verdict = state.pathVerdict[verdictKey];
         const unresolved = !!verdict && verdict.path === current && verdict.resolves === false;
         if (verdict && verdict.path === current) {
@@ -814,6 +822,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             delete choice.mode;
             delete choice.path;
             delete state.pathVerdict[verdictKey];
+            delete state.bindingProblem[verdictKey];
             state.applied[prop.name] = 'binding';
             applyEdit(payload.handle, prop, 'installBinding', { path: value, mode: mode });
         };
@@ -859,10 +868,23 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 ? 'Write ' + prop.name + ' to its source'
                 : 'Write ' + prop.name + ' to its source - OneWay, the source cannot be written');
             write.addEventListener('click', function () {
-                applyEdit(payload.handle, prop, 'writeSource', { value: testValue.value });
+                // Not an undoable edit: the binding may point at another record by the time an undo would run.
+                vscode.postMessage({ type: 'writeSource', handle: payload.handle, name: prop.name, value: testValue.value });
             });
             writeActions.appendChild(write);
             host.appendChild(writeActions);
+
+            const written = state.sourceWrites[verdictKey];
+            if (written) {
+                const where = written.target ? 'Wrote to ' + written.target + '.' : 'Wrote to the source.';
+                const was = written.before === null || written.before === undefined
+                    ? ' The old value has no text form, so it cannot be written back from here.'
+                    : ' It was \\u201C' + written.before + '\\u201D. There is no undo; to put it back, write that value'
+                        + ' again (it goes to whatever record the binding points at now).';
+                const line = note(where + was);
+                line.setAttribute('role', 'status');
+                host.appendChild(line);
+            }
         }
 
         host.appendChild(note(live && bindingModeOf(prop) === 'TwoWay'

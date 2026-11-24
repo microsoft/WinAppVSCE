@@ -364,12 +364,15 @@ export interface EditResult {
     reason?: string;
     undo?: EditUndoStep[];
     undoReason?: string;
+    /** Binding.writeSource: the source property written, and its text before the write. */
+    sourceTarget?: string;
+    sourceBefore?: string | null;
 }
 
 /** The only methods an engine undo step may name. */
 export const UNDO_METHODS = new Set([
     'HotReload.setProperty', 'HotReload.clearProperty', 'Resource.assign',
-    'Binding.install', 'Binding.restore', 'Binding.writeSource',
+    'Binding.install', 'Binding.restore',
 ]);
 /** One accessibility or XY focus link from `Property.references`. */
 export interface ReferenceEdge {

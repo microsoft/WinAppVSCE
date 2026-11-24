@@ -15,6 +15,9 @@ public sealed partial class DevToolsPage : Page, INotifyPropertyChanged
 
     public string Title { get; } = "Bound fixture";
 
+    /// <summary>A secret DevTools must refuse to bind to.</summary>
+    public string Password { get; } = "fixture-secret";
+
     public string Editable
     {
         get => _editable;
