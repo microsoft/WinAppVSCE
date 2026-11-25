@@ -3415,6 +3415,10 @@
         "valueType": {
           "type": "string"
         },
+        "warning": {
+          "type": "string",
+          "description": "Set when the replaced value was a TwoWay {x:Bind}: the edit may have changed the app's data, which undo does not put back."
+        },
         "undo": {
           "$ref": "#/$defs/EditUndo"
         },

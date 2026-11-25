@@ -873,6 +873,10 @@ export class DevToolsPanel {
                 type: 'editApplied', handle: message.handle, name: message.name, undoable,
                 undoReason: undoable ? undefined : result?.undoReason,
             });
+            // Binding.install always explains itself in `warning`; a key's warning is an exception worth raising.
+            if (method === 'Resource.assign' && result?.warning) {
+                void vscode.window.showWarningMessage(`${message.name}: ${result.warning}`);
+            }
         } catch (err) {
             const detail = err instanceof DevToolsError ? err.message : String(err);
             this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });

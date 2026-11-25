@@ -227,6 +227,29 @@ test('a typed binding path through a secret shows the app\'s refusal as its verd
     });
 });
 
+test('a resource key that may have reached the app\'s data says so', async t => {
+    const pid = 826500 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: {
+            'Resource.assign': () => ({ undo: [{ method: 'HotReload.clearProperty', params: {} }],
+                warning: "The replaced value was a TwoWay {x:Bind}; the edit may have changed the app's data, which undo does not put back." }),
+        },
+    });
+    const warnings: string[] = [];
+    const original = stub.window.showWarningMessage;
+    (stub.window as Record<string, unknown>).showWarningMessage = async (text: string) => { warnings.push(text); return undefined; };
+    t.after(async () => { stub.window.showWarningMessage = original; DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'assignResource', handle: 'h-title', name: 'Text', key: 'AccentBrush', theme: false, firstEdit: true });
+    await until(() => warnings.length > 0);
+    assert.match(warnings[0], /^Text: The replaced value was a TwoWay \{x:Bind\}/);
+    assert.ok(panel.messages.some(m => m.type === 'editApplied' && m.undoable));
+});
+
 test('a source write the app refuses is reported and not shown as written', async t => {
     const pid = 824000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {

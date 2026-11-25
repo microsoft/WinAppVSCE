@@ -363,6 +363,8 @@ export interface EditResult {
     state?: 'bound' | 'wroteSource';
     undo?: EditUndoStep[];
     undoReason?: string;
+    /** Resource.assign over a TwoWay x:Bind: the edit may have changed the app's data, which undo does not restore. */
+    warning?: string;
     /** Binding.writeSource: the source property written, and its exact text before the write (absent when it has none or is very long). */
     sourceTarget?: string;
     sourceBefore?: string | null;
