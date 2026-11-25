@@ -490,6 +490,8 @@ test('a binding path is checked as you type, and an unresolved one warns before 
     await pathBox.fill('NoSuchProp');
     await expect(row.locator('.ppath-verdict')).toContainText('no NoSuchProp on', { timeout: 30_000 });
     await expect(row.getByRole('button', { name: 'Apply binding to Text' })).toHaveText('Apply anyway');
+    await pathBox.fill('Password');
+    await expect(row.locator('.ppath-verdict')).toContainText('reads a secret', { timeout: 30_000 });
     await pathBox.fill('Editable');
     await expect(row.locator('.ppath-verdict')).toContainText('Resolves.', { timeout: 30_000 });
     await expect(row.getByRole('button', { name: 'Apply binding to Text' })).toHaveText('Apply binding');

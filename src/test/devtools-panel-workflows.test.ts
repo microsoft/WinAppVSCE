@@ -206,6 +206,27 @@ test('a source write reports the old value without undo, and a refused install i
         { type: 'bindingRefused', handle: 'h-title', name: 'Text', path: 'Account.Password', message: 'the path reads a secret' });
 });
 
+test('a typed binding path through a secret shows the app\'s refusal as its verdict', async t => {
+    const pid = 825500 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: {
+            'Binding.walk': () => { throw Object.assign(new Error("'AdminPassword.Value' reads a secret; DevTools does not walk or bind a path through it."), { code: -32005 }); },
+        },
+    });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'checkBindingPath', handle: 'h-title', name: 'Text', path: 'AdminPassword.Value' });
+    await until(() => panel.messages.some(m => m.type === 'bindingPathVerdict'));
+    assert.deepEqual(panel.messages.find(m => m.type === 'bindingPathVerdict'), {
+        type: 'bindingPathVerdict', handle: 'h-title', name: 'Text', path: 'AdminPassword.Value', resolves: false,
+        verdict: "'AdminPassword.Value' reads a secret; DevTools does not walk or bind a path through it.",
+    });
+});
+
 test('a source write the app refuses is reported and not shown as written', async t => {
     const pid = 824000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {

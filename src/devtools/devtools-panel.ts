@@ -1281,13 +1281,20 @@ export class DevToolsPanel {
 
             case 'checkBindingPath': {
                 if (!client) { return; }
-                const check = await client.trySend<BindingPathCheck>('Binding.walk', {
-                    handle: message.handle, prop: message.name, path: message.path,
-                });
+                let check: BindingPathCheck | undefined;
+                let refusal: string | undefined;
+                try {
+                    check = await client.send<BindingPathCheck>('Binding.walk', {
+                        handle: message.handle, prop: message.name, path: message.path,
+                    });
+                } catch (err) {
+                    // A path through a secret is refused rather than walked; say so the way the window does.
+                    refusal = err instanceof DevToolsError ? err.message : undefined;
+                }
                 this.post({
                     type: 'bindingPathVerdict', handle: message.handle, name: message.name, path: message.path,
-                    resolves: check?.resolves,
-                    verdict: check?.verdict || check?.reason || 'This path could not be checked.',
+                    resolves: refusal ? false : check?.resolves,
+                    verdict: refusal || check?.verdict || check?.reason || 'This path could not be checked.',
                 });
                 return;
             }
