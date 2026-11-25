@@ -2826,3 +2826,14 @@ test('Restore original waits while a later edit for the property is still on its
     h.send({ type: 'editApplied', handle: AUTHORED_PROPS.handle, name: 'Background', undoable: true } as ExtensionToWebviewMessage);
     assert.strictEqual(restore().disabled, false);
 });
+
+test('Clear value forgets a key the panel assigned, as the app does', async () => {
+    const h = await startResourceEdit('AccentBrush');
+    h.send({ type: 'editApplied', handle: AUTHORED_PROPS.handle, name: 'Background', undoable: true } as ExtensionToWebviewMessage);
+    const literal = { ...AUTHORED_PROPS.props[1], authored: undefined, authoredKind: undefined, authoredKey: undefined, valueSource: 'Local' };
+    h.send({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [AUTHORED_PROPS.props[0], literal] } } as unknown as ExtensionToWebviewMessage);
+    assert.strictEqual(h.dropValue('Kind of value for Background'), 'resource', 'the assigned key still shows before the clear');
+    ([...h.doc.querySelectorAll('#props-viewport .prow[data-prop="Background"] button')].find(b => b.textContent === 'Clear value') as HTMLButtonElement).click();
+    assert.ok(h.posted.some(m => m.type === 'clearProperty' && m.name === 'Background'));
+    assert.notStrictEqual(h.dropValue('Kind of value for Background'), 'resource');
+});

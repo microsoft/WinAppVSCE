@@ -363,7 +363,7 @@ export interface EditResult {
     state?: 'bound' | 'wroteSource';
     undo?: EditUndoStep[];
     undoReason?: string;
-    /** Binding.writeSource: the source property written, and its text before the write. */
+    /** Binding.writeSource: the source property written, and its exact text before the write (absent when it has none or is very long). */
     sourceTarget?: string;
     sourceBefore?: string | null;
 }

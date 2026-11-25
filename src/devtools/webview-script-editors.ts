@@ -924,7 +924,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             if (written) {
                 const where = written.target ? 'Wrote to ' + written.target + '.' : 'Wrote to the source.';
                 const was = written.before === null || written.before === undefined
-                    ? ' The old value has no text form, so it cannot be written back from here.'
+                    ? ' The old value has no text form or is too long to show, so it cannot be written back from here.'
                     : ' It was \\u201C' + written.before + '\\u201D. There is no undo; to put it back, write that value'
                         + ' again (it goes to whatever record the binding points at now).';
                 const line = note(where + was);

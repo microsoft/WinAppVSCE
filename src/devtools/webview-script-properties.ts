@@ -915,6 +915,9 @@ export const PROPERTIES_FRAGMENT = `
 
     function clearValue(handle, prop) {
         recordOriginal(handle, prop);
+        // A cleared value no longer follows the key this panel assigned, as the app also forgets it.
+        delete state.assigned[editKey(handle, prop.name)];
+        delete state.applied[prop.name];
         state.clearing[editKey(handle, prop.name)] = prop.valueSource || '';
         vscode.postMessage({ type: 'clearProperty', handle: handle, name: prop.name });
         renderProperties();

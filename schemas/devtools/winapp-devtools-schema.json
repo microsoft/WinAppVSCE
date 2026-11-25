@@ -3415,20 +3415,6 @@
         "valueType": {
           "type": "string"
         },
-        "previousKind": {
-          "type": "string",
-          "enum": [
-            "unset",
-            "literal",
-            "staticResource",
-            "themeResource",
-            "binding",
-            "xBind"
-          ]
-        },
-        "captured": {
-          "type": "boolean"
-        },
         "undo": {
           "$ref": "#/$defs/EditUndo"
         },
@@ -3567,21 +3553,8 @@
           "type": "string"
         },
         "sourceBefore": {
-          "type": "string"
-        },
-        "previousKind": {
           "type": "string",
-          "enum": [
-            "unset",
-            "literal",
-            "staticResource",
-            "themeResource",
-            "binding",
-            "xBind"
-          ]
-        },
-        "captured": {
-          "type": "boolean"
+          "description": "The source value before the write, exactly; missing when it has no text form or is too long."
         },
         "warning": {
           "type": "string"
