@@ -191,14 +191,31 @@ internal static class SampleObjects
         {
             return null;
         }
+        var target = Nullable.GetUnderlyingType(type) ?? type;
         return row[key] switch
         {
             string s when type == typeof(string) || type == typeof(object) => s,
             string s when type == typeof(Uri) && System.Uri.TryCreate(s, UriKind.Absolute, out var uri) => uri,
             string s when IsImageSource(type) && s == SampleImage.Uri => NewBitmap(s),
+            // BB SD10: a record's primary constructor takes the row's typed values, not fresh ones.
+            bool b when target == typeof(bool) => b,
+            string s when target.IsPrimitive && target != typeof(char) && target != typeof(bool) &&
+                          TryConvert(s, target) is { } n => n,
             IReadOnlyDictionary<string, object> d when !IsPlatform(type) => Create(type, d, index, depth + 1),
             _ => null,
         };
+    }
+
+    private static object? TryConvert(string s, Type t)
+    {
+        try
+        {
+            return Convert.ChangeType(s, t, CultureInfo.CurrentCulture);
+        }
+        catch (Exception e) when (e is FormatException or OverflowException or InvalidCastException)
+        {
+            return null;
+        }
     }
 
     /// <summary>True for <c>ImageSource</c> or <c>BitmapSource</c>/<c>BitmapImage</c> — types a <c>BitmapImage</c> can be assigned to.</summary>
@@ -241,10 +258,17 @@ internal static class SampleObjects
             var values = Enum.GetValues(t);
             return values.Length == 0 ? null : values.GetValue(index % values.Length);
         }
-        if (t == typeof(int) || t == typeof(long) || t == typeof(short) || t == typeof(byte) ||
+        if (t == typeof(int) || t == typeof(long) || t == typeof(short) || t == typeof(byte) || t == typeof(sbyte) ||
             t == typeof(uint) || t == typeof(ulong) || t == typeof(ushort))
         {
-            return Convert.ChangeType(SamplePlanner.IntByName(name, index), t, CultureInfo.InvariantCulture);
+            return Convert.ChangeType(SamplePlanner.FitInt(SamplePlanner.IntByName(name, index), Type.GetTypeCode(t) switch
+            {
+                TypeCode.Byte => Microsoft.CodeAnalysis.SpecialType.System_Byte,
+                TypeCode.SByte => Microsoft.CodeAnalysis.SpecialType.System_SByte,
+                TypeCode.Int16 => Microsoft.CodeAnalysis.SpecialType.System_Int16,
+                TypeCode.UInt16 => Microsoft.CodeAnalysis.SpecialType.System_UInt16,
+                _ => Microsoft.CodeAnalysis.SpecialType.None,
+            }, index), t, CultureInfo.InvariantCulture);
         }
         if (t == typeof(double) || t == typeof(float) || t == typeof(decimal))
         {

@@ -330,6 +330,36 @@ try
     File.Delete(Path.Combine(gallery, "obj", "Gallery", "project.assets.json"));
     Check(Provisioner.DiscoverVersion(galleryProj).version == null, "discovery: unexpandable $(Property) is not a version");
 
+    // BB PJ6: a csproj VersionOverride beats the central PackageVersion before restore.
+    var cpmOverride = Path.Combine(root, "cpm-override");
+    Directory.CreateDirectory(cpmOverride);
+    File.WriteAllText(Path.Combine(cpmOverride, "Directory.Packages.props"),
+        "<Project><ItemGroup><PackageVersion Include=\"Microsoft.WindowsAppSDK\" Version=\"2.2.5\" /></ItemGroup></Project>");
+    var overrideProj = Path.Combine(cpmOverride, "App.csproj");
+    File.WriteAllText(overrideProj,
+        "<Project><ItemGroup><PackageReference Include=\"Microsoft.WindowsAppSDK\" VersionOverride=\"1.6.250108002\" /></ItemGroup></Project>");
+    var (ov, osrc, _) = Provisioner.DiscoverVersion(overrideProj);
+    Check(ov == "1.6.250108002" && osrc == VersionSourceKind.CsprojPackageReference, "discovery: VersionOverride beats Directory.Packages.props");
+    File.WriteAllText(overrideProj, "<Project><ItemGroup><PackageReference Include=\"Microsoft.WindowsAppSDK\" /></ItemGroup></Project>");
+    Check(Provisioner.DiscoverVersion(overrideProj).version == "2.2.5", "discovery: no VersionOverride -> central PackageVersion");
+
+    // BB PJ9: an ancestor global.json pinning a missing SDK must not break dotnet in the staging root.
+    var pinnedParent = Path.Combine(root, "pinned-parent");
+    Directory.CreateDirectory(pinnedParent);
+    File.WriteAllText(Path.Combine(pinnedParent, "global.json"), "{ \"sdk\": { \"version\": \"0.0.1\", \"rollForward\": \"disable\" } }");
+    var neutral = HostBuilder.SdkNeutralRoot(Path.Combine(pinnedParent, "stage"));
+    Check(File.ReadAllText(Path.Combine(neutral, "global.json")) == HostBuilder.NeutralGlobalJson, "staging root: neutral global.json written");
+    int DotnetVersionExit(string cwd)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("dotnet", "--version")
+            { WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd(); p.WaitForExit();
+        return p.ExitCode;
+    }
+    Check(DotnetVersionExit(pinnedParent) != 0, "fixture: ancestor global.json breaks dotnet --version");
+    Check(DotnetVersionExit(neutral) == 0, "staging root: dotnet --version works under a pinned ancestor");
+
     // Only external dotnet execution is substituted. The actual --build dispatcher, HostBuilder,
     // identity, package matching, cache validation/publication and JSON/exit paths run unchanged.
     var buildFixture = Path.Combine(root, "build-fixture");
@@ -619,6 +649,14 @@ try
     var retired = false;
     for (var i = 0; i < 20 && !retired; i++) { retired = HostPayload.TryRetire(busy, deleteAttempts: 10); if (!retired) Thread.Sleep(250); }
     Check(retired && !Directory.Exists(busy), "run dir retired once its process exits");
+
+    var readOnlyRun = Path.Combine(runRoot, "readonly");
+    Directory.CreateDirectory(Path.Combine(readOnlyRun, "Assets"));
+    var readOnlyFile = Path.Combine(readOnlyRun, "Assets", "greeting.txt");
+    File.WriteAllText(readOnlyFile, "x");
+    File.SetAttributes(readOnlyFile, FileAttributes.ReadOnly);
+    Check(HostPayload.TryRetire(readOnlyRun) && !Directory.Exists(readOnlyRun),
+        "BB SF3: a run dir holding a read-only content file is still retired");
 
     var inPlaceHost = Path.Combine(root, "inplace-host");
     Directory.CreateDirectory(Path.Combine(inPlaceHost, "Pages"));

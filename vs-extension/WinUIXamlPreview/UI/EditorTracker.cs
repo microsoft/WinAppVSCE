@@ -23,7 +23,6 @@ namespace WinUIXamlPreview.UI
         private readonly DTE _dte;
         private readonly JoinableTaskFactory _jtf;
         private readonly WindowEvents _windowEvents;
-        private readonly DocumentEvents _documentEvents;
         private readonly uint _cookie;
         private string? _lastPath;
         private bool _disposed;
@@ -40,8 +39,7 @@ namespace WinUIXamlPreview.UI
             // Hold references so the COM event sinks are not collected.
             _windowEvents = _dte.Events.WindowEvents;
             _windowEvents.WindowActivated += OnWindowActivated;
-            _documentEvents = _dte.Events.DocumentEvents;
-            _documentEvents.DocumentSaved += OnDocumentSaved;
+            // Saves come only from the RDT OnAfterSave sink; also listening to DTE DocumentSaved made one save reload twice.
         }
 
         public event EventHandler<string?>? ActiveDocumentChanged;
@@ -138,8 +136,6 @@ namespace WinUIXamlPreview.UI
         // ---- DTE events -----------------------------------------------------
 
         private void OnWindowActivated(Window gotFocus, Window lostFocus) => RaiseChanged();
-
-        private void OnDocumentSaved(Document document) => RaiseSaved();
 
         // ---- dispatch -------------------------------------------------------
 
@@ -258,9 +254,6 @@ namespace WinUIXamlPreview.UI
             ThreadHelper.ThrowIfNotOnUIThread();
             try { _windowEvents.WindowActivated -= OnWindowActivated; }
             catch (Exception ex) { Log.Write("EditorTracker: WindowActivated detach failed: " + ex); }
-
-            try { _documentEvents.DocumentSaved -= OnDocumentSaved; }
-            catch (Exception ex) { Log.Write("EditorTracker: DocumentSaved detach failed: " + ex); }
 
             try { if (_cookie != 0) _rdt.UnadviseRunningDocTableEvents(_cookie); }
             catch (Exception ex) { Log.Write("EditorTracker: RDT unadvise failed: " + ex); }

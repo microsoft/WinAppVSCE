@@ -55,8 +55,8 @@ namespace WinUIXamlPreview.Protocol
 
         /// <summary>
         /// Discover the WASDK version that owns <paramref name="xamlPath"/>. Walks up to the nearest
-        /// <c>.csproj</c>, then reads (in priority order) the resolved graph, central package management,
-        /// and the project file.
+        /// <c>.csproj</c>, then reads (in priority order) the resolved graph, a csproj <c>VersionOverride</c>,
+        /// central package management, and the project file.
         /// </summary>
         public static WasdkVersionResult Discover(string? xamlPath, Action<string>? log = null)
         {
@@ -83,6 +83,13 @@ namespace WinUIXamlPreview.Protocol
                         log($"WASDK discovery: {v} (project.assets.json).");
                         return new WasdkVersionResult(v, WasdkVersionSource.ProjectAssetsJson, assets);
                     }
+                }
+
+                // BB PJ6: a csproj VersionOverride beats the central PackageVersion.
+                var vo = ReadVersionFromXmlItem(csproj, "PackageReference", Metapackage, "VersionOverride");
+                if (vo != null)
+                {
+                    return Declared(vo, WasdkVersionSource.CsprojPackageReference, csproj, csproj, "csproj VersionOverride", log);
                 }
 
                 // 2. Directory.Packages.props (central package management), walking up.
@@ -154,7 +161,7 @@ namespace WinUIXamlPreview.Protocol
             return null;
         }
 
-        private static string? ReadVersionFromXmlItem(string xmlPath, string itemName, string include)
+        private static string? ReadVersionFromXmlItem(string xmlPath, string itemName, string include, string versionName = "Version")
         {
             try
             {
@@ -164,8 +171,8 @@ namespace WinUIXamlPreview.Protocol
                     var inc = (string?)el.Attribute("Include") ?? (string?)el.Attribute("Update");
                     if (inc != null && inc.Equals(include, StringComparison.OrdinalIgnoreCase))
                     {
-                        var ver = (string?)el.Attribute("Version")
-                                  ?? el.Elements().FirstOrDefault(c => c.Name.LocalName == "Version")?.Value;
+                        var ver = (string?)el.Attribute(versionName)
+                                  ?? el.Elements().FirstOrDefault(c => c.Name.LocalName == versionName)?.Value;
                         if (!string.IsNullOrWhiteSpace(ver))
                         {
                             return ver!.Trim();

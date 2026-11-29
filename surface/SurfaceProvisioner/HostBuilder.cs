@@ -82,8 +82,11 @@ public static class HostBuilder
             // so restore and the matched-host hash checks agree; the build's own directory has no such config.
             var nugetCache = opt.NuGetCache ?? Provisioner.NuGetCacheRoot(null, opt.ProjectPath);
             log($"nuget cache : {nugetCache}");
+            // BB PJ9: run dotnet from (and stage under) a root with its own global.json, so a global.json in an
+            // ancestor of the temp/staging folder can't pin an SDK that isn't installed and fail every build.
+            var dotnetCwd = SdkNeutralRoot(opt.StagingRoot);
             string RunTool(IEnumerable<string> args) => runTool == null
-                ? Run("dotnet", args, nugetCache, log, cancellation) : runTool("dotnet", args);
+                ? Run("dotnet", args, nugetCache, dotnetCwd, log, cancellation) : runTool("dotnet", args);
             var toolchain = RunTool(new[] { "--version" }).Trim();
             // Namespace v2 leaves all legacy user cache entries untouched.
             var cache = Path.Combine(Path.GetFullPath(opt.CacheRoot), "v2");
@@ -325,10 +328,33 @@ public static class HostBuilder
         if (!r.MatchedHost) throw new InvalidDataException("Matched-host verification failed: managed and/or native SHA256 mismatch.");
     }
 
-    private static string Run(string exe, IEnumerable<string> args, string nugetCache, Action<string> log, CancellationToken cancellation)
+    internal const string NeutralGlobalJson = "{ \"sdk\": { \"rollForward\": \"latestMajor\", \"allowPrerelease\": true } }";
+
+    /// <summary>
+    /// The staging root (where every build stage lives, see <see cref="BuildStage"/>) with a global.json that
+    /// selects the newest installed SDK, shadowing any ancestor global.json. Best effort: a failure to write
+    /// leaves the previous behavior.
+    /// </summary>
+    internal static string SdkNeutralRoot(string? stagingRoot)
+    {
+        var root = Path.GetFullPath(stagingRoot ?? Path.Combine(Path.GetTempPath(), "wsp-v2"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, "global.json");
+            if (!File.Exists(path) || File.ReadAllText(path) != NeutralGlobalJson) File.WriteAllText(path, NeutralGlobalJson);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return root;
+    }
+
+    private static string Run(string exe, IEnumerable<string> args, string nugetCache, string workingDirectory,
+        Action<string> log, CancellationToken cancellation)
     {
         var psi = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true };
+        if (Directory.Exists(workingDirectory)) psi.WorkingDirectory = workingDirectory;
         foreach (var arg in args) psi.ArgumentList.Add(arg);
         psi.Environment["NUGET_PACKAGES"] = nugetCache;
         psi.Environment["MSBUILDDISABLENODEREUSE"] = "1";

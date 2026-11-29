@@ -157,7 +157,7 @@ namespace WinUIXamlPreview.Editor
             }
 
             // The XML root maps to surface path "0" (the preview canvas's single child == the page root).
-            Walk(rootEl, "0", 0, lineStarts, text!.Length, pathToSpan, preorder, elements, contentPropByType, ends);
+            Walk(rootEl, "0", lineStarts, text!.Length, pathToSpan, preorder, elements, contentPropByType, ends);
             if (ends != null)
             {
                 return new XamlSourceMap(pathToSpan, preorder, elements);
@@ -184,10 +184,15 @@ namespace WinUIXamlPreview.Editor
             return new XamlSourceMap(pathToSpan, preorder, elements);
         }
 
+        // BB TX3: iterative pre-order walk. Deeply nested markup (thousands of levels) overflowed devenv's 1 MB UI-thread
+        // stack when this recursed, and a stack overflow can't be caught. WinUI can't render a few hundred levels anyway,
+        // so deeper elements aren't mapped (the caret resolves to the deepest mapped ancestor); this also bounds the
+        // O(depth^2) path strings.
+        internal const int MaxMappedDepth = 1024;
+
         private static void Walk(
-            XElement element,
-            string path,
-            int depth,
+            XElement rootElement,
+            string rootPath,
             int[] lineStarts,
             int textLength,
             Dictionary<string, (int, int)> pathToSpan,
@@ -196,18 +201,30 @@ namespace WinUIXamlPreview.Editor
             IReadOnlyDictionary<string, string>? contentPropByType,
             Dictionary<XElement, int>? ends)
         {
-            int start = StartOffset(element, lineStarts, textLength);
-            // Real end when known; otherwise provisional, finalized by Build's fallback pass.
-            int end = ends != null && ends.TryGetValue(element, out var e) ? e : textLength;
-            pathToSpan[path] = (start, end);
-            preorder.Add((path, start, depth));
-            elements.Add((path, element.Name));
-
-            int index = 0;
-            foreach (var child in AuthoredChildElements(element, contentPropByType))
+            var stack = new Stack<(XElement Element, string Path, int Depth)>();
+            stack.Push((rootElement, rootPath, 0));
+            var children = new List<XElement>();
+            while (stack.Count > 0)
             {
-                Walk(child, path + "." + index, depth + 1, lineStarts, textLength, pathToSpan, preorder, elements, contentPropByType, ends);
-                index++;
+                var (element, path, depth) = stack.Pop();
+                int start = StartOffset(element, lineStarts, textLength);
+                // Real end when known; otherwise provisional, finalized by Build's fallback pass.
+                int end = ends != null && ends.TryGetValue(element, out var e) ? e : textLength;
+                pathToSpan[path] = (start, end);
+                preorder.Add((path, start, depth));
+                elements.Add((path, element.Name));
+
+                children.Clear();
+                if (depth >= MaxMappedDepth)
+                {
+                    continue;
+                }
+
+                children.AddRange(AuthoredChildElements(element, contentPropByType));
+                for (int index = children.Count - 1; index >= 0; index--)
+                {
+                    stack.Push((children[index], path + "." + index, depth + 1));
+                }
             }
         }
 
@@ -530,12 +547,20 @@ namespace WinUIXamlPreview.Editor
 
         // ---- offset helpers ----------------------------------------------------
 
+        // TX5/TX11: "\r\n", "\n" and a lone "\r" are each one line break, as both the XML parser's line info and the
+        // VS editor count them.
         private static int[] BuildLineStarts(string text)
         {
             var starts = new List<int> { 0 };
             for (int i = 0; i < text.Length; i++)
             {
-                if (text[i] == '\n')
+                char c = text[i];
+                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+                {
+                    i++;
+                }
+
+                if (c == '\n' || c == '\r')
                 {
                     starts.Add(i + 1);
                 }

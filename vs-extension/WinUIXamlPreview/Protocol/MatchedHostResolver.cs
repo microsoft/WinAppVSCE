@@ -55,10 +55,13 @@ internal static class MatchedHostResolver
         var needsTemplates = !versionMismatch && !string.IsNullOrEmpty(version) &&
             discovery.Source == WasdkVersionSource.ProjectAssetsJson && NeedsTemplatePackages(discovery.SourcePath!, log);
         var needsMatch = versionMismatch || needsTemplates;
-        var canBuild = needsMatch && project != null && HostBuildEnvironment.Probe(log).CanBuild;
+        var probe = needsMatch && project != null ? HostBuildEnvironment.Probe(log) : null;
+        var canBuild = probe?.CanBuild == true;
         string? note = null;
         if (versionMismatch && !canBuild)
-            note = $"Matched WinAppSDK {version} preview requires a project and .NET SDK.";
+            note = probe?.UserHint is { } hint
+                ? $"{hint} for a matched WinAppSDK {version} preview."
+                : $"Matched WinAppSDK {version} preview requires a project and .NET SDK.";
         else if (discovery.Source == WasdkVersionSource.Unresolved)
             note = $"Couldn't determine this project's WinAppSDK version, so the preview uses the bundled {BundledVersion}. Build the project to preview with its own version.";
         return new HostSelection

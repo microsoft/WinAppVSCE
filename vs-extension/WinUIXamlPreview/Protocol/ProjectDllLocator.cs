@@ -35,7 +35,10 @@ namespace WinUIXamlPreview.Protocol
             var csproj = FindOwningCsproj(xamlPath!);
             if (csproj == null)
             {
-                log("No owning .csproj found for the document.");
+                var other = NearestNonCsharpProject(xamlPath!);
+                log(other != null
+                    ? $"The page belongs to {Path.GetFileName(other)}, which is not a C# project; custom types won't resolve (rendering framework-only)."
+                    : "No owning .csproj found for the document.");
                 return null;
             }
 
@@ -82,15 +85,16 @@ namespace WinUIXamlPreview.Protocol
                 // and throws "The process has no package identity" inside our unpackaged surface host, so
                 // the app's generated XamlTypeInfo provider can't be instantiated and custom controls fail
                 // to resolve. An unpackaged build (WindowsPackageType=None) has no such initializer and loads
-                // cleanly. Pick the newest unpackaged output; fall back to the newest packaged one + a warning.
-                var unpackaged = dlls.FirstOrDefault(d => !IsPackagedBuild(d));
-                var dll = unpackaged ?? dlls[0];
+                // cleanly. BB PJ8: but never at the cost of stale code — an unpackaged build only wins when it is about
+                // as fresh as the newest build; otherwise the newest (packaged) one loads + a warning.
+                var dll = ChooseBuild(dlls);
+                var unpackaged = IsPackagedBuild(dll) ? null : dll;
 
                 if (unpackaged == null)
                 {
                     if (WarnedPackaged.TryAdd(dll, 0))
                     {
-                        log($"Only a packaged (MSIX) build of {assemblyName} was found ({dll}). The preview host " +
+                        log($"The newest build of {assemblyName} is packaged (MSIX) ({dll}). The preview host " +
                             "loads it with the WinAppSDK deployment initializer disabled; if that fails it falls back " +
                             "to a sparse package identity (requires Windows Developer Mode).");
                     }
@@ -113,8 +117,7 @@ namespace WinUIXamlPreview.Protocol
 
         /// <summary>
         /// True when the project's newest-build choice (as made by <see cref="FindUserDll"/>) would be a
-        /// packaged (MSIX) build, i.e. at least one <c>&lt;project&gt;.dll</c> exists under <c>bin</c> and none
-        /// is unpackaged. That's exactly when opening one of its pages will need the surface's sparse identity,
+        /// packaged (MSIX) build (see <see cref="ChooseBuild"/>). That's exactly when opening one of its pages will need the surface's sparse identity,
         /// so the package uses it to decide whether to prewarm registration. Never throws.
         /// </summary>
         public static bool NeedsPackagedIdentity(string csprojPath)
@@ -127,23 +130,32 @@ namespace WinUIXamlPreview.Protocol
                 }
 
                 var assemblyName = AssemblyNameFor(csprojPath);
-                var any = false;
-                foreach (var dll in OutputDirs(csprojPath).Where(Directory.Exists)
-                    .SelectMany(d => Directory.EnumerateFiles(d, assemblyName + ".dll", SearchOption.AllDirectories)))
-                {
-                    if (!IsPackagedBuild(dll))
-                    {
-                        return false;
-                    }
-                    any = true;
-                }
-
-                return any;
+                var dlls = OutputDirs(csprojPath).Where(Directory.Exists)
+                    .SelectMany(d => Directory.EnumerateFiles(d, assemblyName + ".dll", SearchOption.AllDirectories))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderByDescending(File.GetLastWriteTimeUtc)
+                    .ToList();
+                return dlls.Count > 0 && IsPackagedBuild(ChooseBuild(dlls));
             }
             catch
             {
                 return false;
             }
+        }
+
+        /// <summary>How much older than the newest build an unpackaged build may be and still be preferred.</summary>
+        internal static readonly TimeSpan UnpackagedFreshness = TimeSpan.FromMinutes(5);
+
+        /// <summary>From builds ordered newest first: the newest unpackaged build if it's within
+        /// <see cref="UnpackagedFreshness"/> of the newest build, else the newest build.</summary>
+        internal static string ChooseBuild(IReadOnlyList<string> newestFirst)
+        {
+            var newest = newestFirst[0];
+            var unpackaged = newestFirst.FirstOrDefault(d => !IsPackagedBuild(d));
+            return unpackaged != null &&
+                File.GetLastWriteTimeUtc(newest) - File.GetLastWriteTimeUtc(unpackaged) <= UnpackagedFreshness
+                ? unpackaged
+                : newest;
         }
 
         /// <summary>
@@ -246,13 +258,23 @@ namespace WinUIXamlPreview.Protocol
             var dirs = new List<string> { Path.Combine(projectDir, kind) };
 
             var text = SafeRead(csproj);
-            foreach (var prop in pathProps)
+            // BB PJ2: OutputPath/BaseOutputPath often live in a Directory.Build.props. A relative value is
+            // relative to the PROJECT (MSBuild evaluates it there); $(MSBuildThisFileDirectory) is the defining file's.
+            foreach (var file in ProjectAndProps(csproj))
             {
-                var value = ExpandLiteral(ReadProperty(text, prop), csproj);
-                if (!string.IsNullOrWhiteSpace(value))
+                var fileText = SafeRead(file);
+                var thisDir = Path.GetDirectoryName(Path.GetFullPath(file))! + Path.DirectorySeparatorChar;
+                foreach (var prop in pathProps)
                 {
-                    try { dirs.Add(Path.GetFullPath(Path.Combine(projectDir, value!.Trim()))); }
-                    catch { }
+                    var raw = ReadProperty(fileText, prop)?
+                        .Replace("$(MSBuildThisFileDirectory)", thisDir)
+                        .Replace("$(MSBuildThisFileDirectory.TrimEnd('\\'))", thisDir.TrimEnd('\\'));
+                    var value = ExpandLiteral(raw, csproj);
+                    if (!string.IsNullOrWhiteSpace(value))
+                    {
+                        try { dirs.Add(Path.GetFullPath(Path.Combine(projectDir, value!.Trim()))); }
+                        catch { }
+                    }
                 }
             }
 
@@ -289,7 +311,11 @@ namespace WinUIXamlPreview.Protocol
             }
         }
 
-        /// <summary>The first literal value of &lt;<paramref name="name"/>&gt; in an MSBuild file, or null.</summary>
+        /// <summary>
+        /// The literal value of &lt;<paramref name="name"/>&gt; in an MSBuild file, or null. BB PJ3: parsed as XML
+        /// so commented-out properties are ignored; of several definitions the last whose Condition applies wins
+        /// (as in MSBuild). A Condition that can't be evaluated statically is only a fallback when none applies.
+        /// </summary>
         internal static string? ReadProperty(string? text, string name)
         {
             if (string.IsNullOrEmpty(text))
@@ -297,10 +323,88 @@ namespace WinUIXamlPreview.Protocol
                 return null;
             }
 
-            var m = System.Text.RegularExpressions.Regex.Match(text,
-                "<" + name + @"(\s[^>]*)?>([^<]*)</" + name + @"\s*>",
+            System.Xml.Linq.XDocument doc;
+            try { doc = System.Xml.Linq.XDocument.Parse(text); }
+            catch { return null; }
+            if (doc.Root == null)
+            {
+                return null;
+            }
+
+            string? value = null, fallback = null;
+            foreach (var group in doc.Root.Elements().Where(e => e.Name.LocalName == "PropertyGroup"))
+            {
+                foreach (var p in group.Elements().Where(e => string.Equals(e.Name.LocalName, name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (p.HasElements)
+                    {
+                        continue;
+                    }
+
+                    var applies = And(EvaluateCondition((string?)group.Attribute("Condition"), name, value),
+                                      EvaluateCondition((string?)p.Attribute("Condition"), name, value));
+                    if (applies == true)
+                    {
+                        value = p.Value.Trim();
+                    }
+                    else if (applies == null)
+                    {
+                        fallback ??= p.Value.Trim();
+                    }
+                }
+            }
+
+            return value ?? fallback;
+        }
+
+        private static bool? And(bool? a, bool? b) => a == false || b == false ? false : a == null || b == null ? (bool?)null : true;
+
+        private static readonly System.Text.RegularExpressions.Regex ConditionOr =
+            new System.Text.RegularExpressions.Regex(@"\s+or\s+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        private static readonly System.Text.RegularExpressions.Regex ConditionAnd =
+            new System.Text.RegularExpressions.Regex(@"\s+and\s+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        private static readonly System.Text.RegularExpressions.Regex ConditionCompare =
+            new System.Text.RegularExpressions.Regex(@"^\s*'([^']*)'\s*(==|!=)\s*'([^']*)'\s*$");
+
+        /// <summary>
+        /// A static evaluation of simple MSBuild conditions (<c>'a' == 'b'</c> / <c>!=</c> joined by and/or), with
+        /// <c>$(Configuration)</c> as Debug and <c>$(<paramref name="name"/>)</c> as its value so far. Null when the
+        /// condition uses anything else (other properties, functions, parentheses).
+        /// </summary>
+        internal static bool? EvaluateCondition(string? condition, string name, string? current)
+        {
+            if (string.IsNullOrWhiteSpace(condition))
+            {
+                return true;
+            }
+
+            var expanded = System.Text.RegularExpressions.Regex.Replace(condition!, @"\$\(Configuration\)", "Debug",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            return m.Success ? m.Groups[2].Value.Trim() : null;
+            expanded = System.Text.RegularExpressions.Regex.Replace(expanded,
+                @"\$\(" + System.Text.RegularExpressions.Regex.Escape(name) + @"\)", (current ?? "").Replace("$", "$$"),
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (expanded.IndexOf("$(", StringComparison.Ordinal) >= 0 || expanded.IndexOf('(') >= 0)
+            {
+                return null;
+            }
+
+            bool? any = false;
+            foreach (var orTerm in ConditionOr.Split(expanded))
+            {
+                bool? all = true;
+                foreach (var term in ConditionAnd.Split(orTerm))
+                {
+                    var m = ConditionCompare.Match(term);
+                    bool? r = m.Success
+                        ? string.Equals(m.Groups[1].Value.Trim(), m.Groups[3].Value.Trim(), StringComparison.OrdinalIgnoreCase) == (m.Groups[2].Value == "==")
+                        : (bool?)null;
+                    all = And(all, r);
+                }
+
+                any = any == true || all == true ? true : any == null || all == null ? (bool?)null : false;
+            }
+
+            return any;
         }
 
         // Expands $(…) references from the props chain; null when something can't be resolved statically.
@@ -403,9 +507,12 @@ namespace WinUIXamlPreview.Protocol
         public static bool IsWinUiXaml(string? xamlPath, Action<string>? log = null) =>
             NonWinUiFramework(xamlPath, log) == null;
 
+        private const string MauiXmlns = "http://schemas.microsoft.com/dotnet/2021/maui";
+
         /// <summary>
-        /// "UWP" or "WPF" when <paramref name="xamlPath"/> belongs to that framework and must not be previewed;
-        /// null when it is (or may be) WinUI 3. See <see cref="IsWinUiXaml"/>.
+        /// "UWP", "WPF" or "MAUI" when <paramref name="xamlPath"/> belongs to that framework and must not be
+        /// previewed; null when it is (or may be) WinUI 3. An explicit <c>UseWPF</c>/<c>UseMaui</c> wins over a
+        /// WindowsAppSDK reference, which those apps often carry. See <see cref="IsWinUiXaml"/>.
         /// </summary>
         public static string? NonWinUiFramework(string? xamlPath, Action<string>? log = null)
         {
@@ -418,6 +525,14 @@ namespace WinUIXamlPreview.Protocol
 
             try
             {
+                // MAUI's default xmlns is unambiguous, whatever the owning project references.
+                var markup = SafeRead(xamlPath!);
+                if (markup != null && markup.IndexOf(MauiXmlns, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    log(".NET MAUI markup detected — WinUI previewer suppressed.");
+                    return "MAUI";
+                }
+
                 var projects = FindOwningProjectFiles(xamlPath!);
                 if (projects.Count > 0)
                 {
@@ -434,17 +549,18 @@ namespace WinUIXamlPreview.Protocol
                     if (verdict == FrameworkKind.WinUi) { log("WinUI 3 project detected — previewer enabled."); return null; }
                     if (verdict == FrameworkKind.Wpf) { log("WPF project detected — WinUI previewer suppressed."); return "WPF"; }
                     if (verdict == FrameworkKind.Uwp) { log("UWP project detected — WinUI previewer suppressed."); return "UWP"; }
+                    if (verdict == FrameworkKind.Maui) { log(".NET MAUI project detected — WinUI previewer suppressed."); return "MAUI"; }
 
                     // Project was inconclusive (e.g. UseWinUI lives in a shared props file): scan up the tree.
                     var propsVerdict = ScanParentProps(Path.GetDirectoryName(projects[0]));
                     if (propsVerdict == FrameworkKind.WinUi) { log("WinUI 3 markers found in Directory.Build.props — previewer enabled."); return null; }
                     if (propsVerdict == FrameworkKind.Wpf) { log("WPF markers found in shared props — WinUI previewer suppressed."); return "WPF"; }
                     if (propsVerdict == FrameworkKind.Uwp) { log("UWP markers found in shared props — WinUI previewer suppressed."); return "UWP"; }
+                    if (propsVerdict == FrameworkKind.Maui) { log(".NET MAUI markers found in shared props — WinUI previewer suppressed."); return "MAUI"; }
                 }
 
                 // No project verdict — fall back to a markup heuristic. WPF maps CLR namespaces with
                 // "clr-namespace:"; WinUI/UWP use "using:". A "clr-namespace:" is therefore a strong WPF signal.
-                var markup = SafeRead(xamlPath!);
                 if (markup != null && markup.IndexOf("clr-namespace:", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     log("Markup uses clr-namespace: (WPF) — WinUI previewer suppressed.");
@@ -478,7 +594,7 @@ namespace WinUIXamlPreview.Protocol
             {
                 try
                 {
-                    foreach (var pattern in new[] { "*.csproj", "*.vcxproj", "*.vbproj" })
+                    foreach (var pattern in ProjectFilePatterns)
                     {
                         found.AddRange(Directory.EnumerateFiles(dir.FullName, pattern, SearchOption.TopDirectoryOnly));
                     }
@@ -513,7 +629,7 @@ namespace WinUIXamlPreview.Protocol
             }
         }
 
-        private enum FrameworkKind { Unknown, WinUi, Wpf, Uwp }
+        private enum FrameworkKind { Unknown, WinUi, Wpf, Uwp, Maui }
 
         private static FrameworkKind Classify(string? projectText)
         {
@@ -531,13 +647,29 @@ namespace WinUIXamlPreview.Protocol
                 return FrameworkKind.Uwp;
             }
 
-            // WinUI 3 is checked next — its markers are unambiguous and a WinUI project never carries the others.
-            if (Has(t, "Microsoft.WindowsAppSDK") || HasBoolProp(t, "UseWinUI") || Has(t, "Microsoft.WinUI"))
+            if (HasBoolProp(t, "UseWinUI"))
             {
                 return FrameworkKind.WinUi;
             }
 
-            if (HasBoolProp(t, "UseWPF") || Has(t, "PresentationFramework") || Has(t, "Microsoft.NET.Sdk.WindowsDesktop"))
+            // MAUI and WPF apps often reference the WindowsAppSDK package directly (MAUI's Windows head, or WPF
+            // apps using notification/windowing APIs), so their explicit flags must win over the package below.
+            if (HasBoolProp(t, "UseMaui"))
+            {
+                return FrameworkKind.Maui;
+            }
+
+            if (HasBoolProp(t, "UseWPF"))
+            {
+                return FrameworkKind.Wpf;
+            }
+
+            if (Has(t, "Microsoft.WindowsAppSDK") || Has(t, "Microsoft.WinUI"))
+            {
+                return FrameworkKind.WinUi;
+            }
+
+            if (Has(t, "PresentationFramework") || Has(t, "Microsoft.NET.Sdk.WindowsDesktop"))
             {
                 return FrameworkKind.Wpf;
             }
@@ -598,8 +730,11 @@ namespace WinUIXamlPreview.Protocol
                     return false;
                 }
 
-                int close = text.IndexOf("</" + prop, open, StringComparison.OrdinalIgnoreCase);
-                if (close > open)
+                // "<UseMaui" must not match "<UseMauiEssentials" (a WinUI app using MAUI Essentials).
+                int after = open + 1 + prop.Length;
+                bool exactName = after < text.Length && (text[after] == '>' || char.IsWhiteSpace(text[after]));
+                int close = text.IndexOf("</" + prop + ">", open, StringComparison.OrdinalIgnoreCase);
+                if (exactName && close > open)
                 {
                     var inner = text.Substring(open, close - open);
                     if (inner.IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -650,7 +785,9 @@ namespace WinUIXamlPreview.Protocol
 
         /// <summary>
         /// The project that owns <paramref name="startPath"/>: the one Visual Studio reported (see
-        /// <see cref="RememberOwner"/>), else the nearest <c>.csproj</c> walking up from it.
+        /// <see cref="RememberOwner"/>), the path itself when it is a <c>.csproj</c>, else the nearest project
+        /// walking up from it. BB PJ7: the walk stops at the nearest folder with a project file of ANY kind, so a
+        /// page in a C++/VB project yields null rather than an unrelated ancestor C# project's assembly.
         /// </summary>
         internal static string? FindOwningCsproj(string? startPath)
         {
@@ -662,10 +799,18 @@ namespace WinUIXamlPreview.Protocol
             DirectoryInfo? dir;
             try
             {
-                if (s_knownOwners.TryGetValue(Path.GetFullPath(startPath!), out var known) && File.Exists(known))
+                var full = Path.GetFullPath(startPath!);
+                if (s_knownOwners.TryGetValue(full, out var known) && File.Exists(known))
                 {
                     return known;
                 }
+
+                // BB PJ10: a project path (solution prebuild) is its own owner, never a sibling in its folder.
+                if (full.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+                {
+                    return full;
+                }
+
                 dir = File.Exists(startPath) ? new FileInfo(startPath!).Directory : new DirectoryInfo(startPath!);
             }
             catch
@@ -677,10 +822,13 @@ namespace WinUIXamlPreview.Protocol
             {
                 try
                 {
-                    var found = Directory.EnumerateFiles(dir.FullName, "*.csproj", SearchOption.TopDirectoryOnly).ToList();
+                    var found = ProjectFilePatterns
+                        .SelectMany(p => Directory.EnumerateFiles(dir.FullName, p, SearchOption.TopDirectoryOnly))
+                        .ToList();
                     if (found.Count > 0)
                     {
-                        return PickCsproj(found, dir.FullName);
+                        var csprojs = found.Where(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)).ToList();
+                        return csprojs.Count > 0 ? PickCsproj(csprojs, dir.FullName) : null;
                     }
                 }
                 catch
@@ -692,6 +840,23 @@ namespace WinUIXamlPreview.Protocol
             }
 
             return null;
+        }
+
+        private static readonly string[] ProjectFilePatterns = { "*.csproj", "*.vcxproj", "*.vbproj", "*.fsproj" };
+
+        /// <summary>
+        /// The nearest project file at or above <paramref name="startPath"/> when it is not a C# project (e.g. a
+        /// C++/WinRT <c>.vcxproj</c>), else null. Used to explain why no user assembly is loaded.
+        /// </summary>
+        internal static string? NearestNonCsharpProject(string startPath)
+        {
+            if (FindOwningCsproj(startPath) != null)
+            {
+                return null;
+            }
+
+            var nearest = FindOwningProjectFiles(startPath);
+            return nearest.FirstOrDefault(f => !f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>

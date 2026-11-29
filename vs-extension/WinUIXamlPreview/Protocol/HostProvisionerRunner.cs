@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -29,6 +31,61 @@ namespace WinUIXamlPreview.Protocol
         public string? SurfaceProject { get; private set; }
         public string? PreviewHostProject { get; private set; }
         public string? Reason { get; private set; }
+
+        /// <summary>What the user should install, when that's the missing piece (null: the .NET SDK).</summary>
+        public string? UserHint { get; private set; }
+
+        internal const int ProvisionerRuntimeMajor = 8;
+
+        /// <summary>Where the x64 dotnet host looks for shared runtimes, in the apphost's order.</summary>
+        internal static List<string> X64DotnetRoots()
+        {
+            var roots = new List<string>();
+            void Add(string? r)
+            {
+                if (!string.IsNullOrWhiteSpace(r) && !roots.Contains(r!.TrimEnd('\\'), StringComparer.OrdinalIgnoreCase))
+                {
+                    roots.Add(r.TrimEnd('\\'));
+                }
+            }
+
+            var x64Os = RuntimeInformation.OSArchitecture == Architecture.X64;
+            Add(Environment.GetEnvironmentVariable("DOTNET_ROOT_X64"));
+            if (x64Os)
+            {
+                Add(Environment.GetEnvironmentVariable("DOTNET_ROOT"));
+            }
+            try
+            {
+                using var key = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry32)
+                    .OpenSubKey(@"SOFTWARE\dotnet\Setup\InstalledVersions\x64");
+                Add(key?.GetValue("InstallLocation") as string);
+            }
+            catch
+            {
+                // registry unavailable: fall back to the default locations
+            }
+            var programFiles = Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetEnvironmentVariable("ProgramFiles");
+            if (!string.IsNullOrEmpty(programFiles))
+            {
+                Add(Path.Combine(programFiles!, "dotnet", x64Os ? string.Empty : "x64"));
+            }
+            return roots;
+        }
+
+        internal static bool HasRuntime(string dotnetRoot, int major)
+        {
+            try
+            {
+                var dir = Path.Combine(dotnetRoot, "shared", "Microsoft.NETCore.App");
+                return Directory.Exists(dir) &&
+                    Directory.EnumerateDirectories(dir).Any(d => Path.GetFileName(d).StartsWith(major + ".", StringComparison.Ordinal));
+            }
+            catch
+            {
+                return false;
+            }
+        }
 
         public static HostBuildEnvironment Probe(Action<string>? log = null)
         {
@@ -66,6 +123,12 @@ namespace WinUIXamlPreview.Protocol
                 {
                     env.Reason = "HostSDK build inputs missing";
                 }
+                else if (File.Exists(env.ProvisionerExe) && !X64DotnetRoots().Any(r => HasRuntime(r, ProvisionerRuntimeMajor)))
+                {
+                    // BB PJ1: the provisioner is a framework-dependent x64 net8 app; without that runtime it can't start.
+                    env.Reason = $"x64 .NET {ProvisionerRuntimeMajor} runtime not found (checked {string.Join("; ", X64DotnetRoots())})";
+                    env.UserHint = $"Install the .NET {ProvisionerRuntimeMajor} x64 runtime";
+                }
                 else
                 {
                     env.CanBuild = true;
@@ -85,7 +148,38 @@ namespace WinUIXamlPreview.Protocol
             }
         }
 
-        private static string? FindDotnet()
+        // BB PJ11: where.exe costs ~200 ms per call; remember the answer (a miss only briefly, so installing
+        // the SDK mid-session is still noticed).
+        private static readonly object s_dotnetGate = new object();
+        private static string? s_dotnetPath;
+        private static DateTime s_dotnetMissUntil;
+        internal static readonly TimeSpan DotnetMissTtl = TimeSpan.FromMinutes(2);
+
+        internal static string? FindDotnet()
+        {
+            lock (s_dotnetGate)
+            {
+                if (s_dotnetPath != null && File.Exists(s_dotnetPath))
+                {
+                    return s_dotnetPath;
+                }
+
+                if (s_dotnetPath == null && DateTime.UtcNow < s_dotnetMissUntil)
+                {
+                    return null;
+                }
+
+                s_dotnetPath = FindDotnetUncached();
+                if (s_dotnetPath == null)
+                {
+                    s_dotnetMissUntil = DateTime.UtcNow + DotnetMissTtl;
+                }
+
+                return s_dotnetPath;
+            }
+        }
+
+        private static string? FindDotnetUncached()
         {
             // 1. PATH (where.exe).
             try
@@ -239,13 +333,24 @@ namespace WinUIXamlPreview.Protocol
         private static readonly Dictionary<string, MatchedHostBuild> Builds =
             new Dictionary<string, MatchedHostBuild>(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>BB PJ12: a hung provisioner (stuck restore, wedged build server) must not leave the preview
+        /// "building" forever. First-run builds take a few minutes; this is far beyond any healthy one.</summary>
+        internal static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(20);
+
         /// <summary>
         /// Acquire (starting or joining) the shared build for <paramref name="version"/>. Returns null when
         /// the build toolchain isn't available. The caller MUST <see cref="MatchedHostBuild.Release"/> its
-        /// interest exactly once (on promote, cancel, doc-switch, or dispose).
+        /// interest exactly once (on promote, cancel, doc-switch, or dispose). <paramref name="forceRebuild"/>
+        /// (an explicit retry, BB PJ4) skips the host cache so a corrupt entry is replaced, not re-validated.
         /// </summary>
-        public static MatchedHostBuild? Acquire(string version, string targetProject, Action<string> log)
+        public static MatchedHostBuild? Acquire(string version, string targetProject, Action<string> log, bool forceRebuild = false) =>
+            Acquire(version, targetProject, log, out _, forceRebuild);
+
+        /// <summary><inheritdoc cref="Acquire(string, string, Action{string}, bool)"/> On null,
+        /// <paramref name="unavailableHint"/> names what the user should install, if known.</summary>
+        public static MatchedHostBuild? Acquire(string version, string targetProject, Action<string> log, out string? unavailableHint, bool forceRebuild = false)
         {
+            unavailableHint = null;
             // Do not join different target graphs solely because they share a WASDK version.
             var buildKey = version + "|" + Path.GetFullPath(targetProject);
             lock (BuildsGate)
@@ -260,11 +365,12 @@ namespace WinUIXamlPreview.Protocol
                 var env = HostBuildEnvironment.Probe(log);
                 if (!env.CanBuild)
                 {
+                    unavailableHint = env.UserHint;
                     return null;
                 }
 
                 var build = new MatchedHostBuild(version);
-                build.Start(ct => Task.Run(() => RunBuildAsync(env, version, targetProject, log, ct, build.MarkCompiling)));
+                build.Start(ct => Task.Run(() => RunBuildAsync(env, version, targetProject, log, ct, build.MarkCompiling, forceRebuild)));
                 Builds[buildKey] = build;
 
                 // Drop the dictionary entry once the build settles so a later re-open re-evaluates the cache.
@@ -283,7 +389,7 @@ namespace WinUIXamlPreview.Protocol
             }
         }
 
-        private static async Task<HostBuildOutcome> RunBuildAsync(HostBuildEnvironment env, string version, string targetProject, Action<string> log, CancellationToken ct, Action? onCompiling = null)
+        private static async Task<HostBuildOutcome> RunBuildAsync(HostBuildEnvironment env, string version, string targetProject, Action<string> log, CancellationToken ct, Action? onCompiling = null, bool forceRebuild = false)
         {
             var sw = Stopwatch.StartNew();
             Process? proc = null;
@@ -308,6 +414,11 @@ namespace WinUIXamlPreview.Protocol
                 if (bundledHostDir != null)
                 {
                     args.Append(" --bundled-host ").Append(Quote(bundledHostDir));
+                }
+                if (forceRebuild)
+                {
+                    args.Append(" --force-rebuild");
+                    log($"Provisioner build for {version}: retry, so the host cache is bypassed.");
                 }
 
                 ProcessStartInfo psi;
@@ -347,12 +458,18 @@ namespace WinUIXamlPreview.Protocol
                 // Await exit asynchronously so the pooled build thread isn't parked in a blocking 250ms poll,
                 // and honor cancellation promptly: closing stdin asks the provisioner (--cancel-on-stdin) to
                 // abort cleanly, then we allow a grace period before killing the whole tree.
-                if (!await WaitForProcessExitAsync(proc, Timeout.Infinite, ct).ConfigureAwait(false))
+                if (!await WaitForProcessExitAsync(proc, (int)BuildTimeout.TotalMilliseconds, ct).ConfigureAwait(false))
                 {
+                    var timedOut = !ct.IsCancellationRequested;
                     proc.StandardInput.Close();
                     if (!await WaitForProcessExitAsync(proc, 15000, CancellationToken.None).ConfigureAwait(false))
                     {
                         KillTree(proc);
+                    }
+                    if (timedOut)
+                    {
+                        log($"Provisioner build for {version} timed out after {BuildTimeout.TotalMinutes:n0} minutes.");
+                        return new HostBuildOutcome { Success = false, Error = $"timed out after {BuildTimeout.TotalMinutes:n0} minutes", DurationSeconds = sw.Elapsed.TotalSeconds };
                     }
                     log($"Provisioner build for {version} cancelled.");
                     return new HostBuildOutcome { Success = false, Error = "cancelled", DurationSeconds = sw.Elapsed.TotalSeconds };

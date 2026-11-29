@@ -227,11 +227,31 @@ internal static partial class Program
         }
 
         {
-            var s = new PreviewSessionState();
+            var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var s = new PreviewSessionState(clock: () => now);
+            for (int i = 1; i <= RestartPolicy.DefaultMaxAttempts; i++)
+            {
+                s.OnRenderSucceeded();
+                now += TimeSpan.FromSeconds(2);
+                Eq("BB PC2: crash 2 s after each paint, recovery " + i, ActiveDeathAction.Recover, s.OnActiveDied("p", false, false));
+            }
+
+            s.OnRenderSucceeded();
+            now += TimeSpan.FromSeconds(2);
+            Eq("BB PC2: a page that crashes after every paint exhausts the budget", ActiveDeathAction.GiveUp, s.OnActiveDied("p", false, false));
+        }
+
+        {
+            var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var s = new PreviewSessionState(clock: () => now);
             s.OnActiveDied("p", false, false);
             s.OnActiveDied("p", false, false);
             s.OnRenderSucceeded();
-            Eq("a successful render refunds the budget", 0, s.Restarts.Attempts);
+            Eq("a render alone doesn't refund the budget", 2, s.Restarts.Attempts);
+            now += RestartPolicy.StableUptime;
+            s.OnRenderSucceeded();
+            s.OnActiveDied("p", false, false);
+            Eq("a surface that stayed up past StableUptime refunds the budget", 1, s.Restarts.Attempts);
         }
 
         {
@@ -287,6 +307,21 @@ internal static partial class Program
 
                 System.IO.File.AppendAllText(file, "garbage line\n\tno-ticks\n12x\tC:\\bad.xaml\n");
                 Check("store: malformed lines ignored", new RiskyDocStore(file, () => later).Contains(@"C:\a\Page.xaml"));
+
+                // PC9: an unreadable file (held with share=Delete only) is neither cached as empty nor overwritten.
+                var held = new RiskyDocStore(file, () => later);
+                using (new System.IO.FileStream(file, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.Delete))
+                {
+                    Check("store: unreadable file reads as not risky", !held.Contains(@"C:\a\Page.xaml"));
+                    held.Add(@"C:\a\Third.xaml");
+                    Check("store: add while unreadable still tracked in memory", held.Contains(@"C:\a\Third.xaml"));
+                }
+                Check("store: failed read not cached; retried later", held.Contains(@"C:\a\Page.xaml"));
+                Check("store: failed read did not wipe the file", new RiskyDocStore(file, () => later).Contains(@"C:\a\Second.xaml"));
+                held.Add(@"C:\a\Fourth.xaml");
+                var merged = new RiskyDocStore(file, () => later);
+                Check("store: later write merges on-disk and in-session entries",
+                    merged.Contains(@"C:\a\Page.xaml") && merged.Contains(@"C:\a\Third.xaml") && merged.Contains(@"C:\a\Fourth.xaml"));
 
                 check.Clear();
                 Check("store: clear forgets", !check.Contains(@"C:\a\Page.xaml") && !new RiskyDocStore(file, () => later).Contains(@"C:\a\Page.xaml"));
@@ -416,6 +451,16 @@ internal static partial class Program
             WinUIXamlPreview.Protocol.AppFatal.ControlFromStderr("ERROR: page layout never settled (layout cycle): a control …"));
         Check("app fatal detail: names the control",
             PreviewErrorText.AppFatalDetail(WinUIXamlPreview.Protocol.AppFatalCause.LayoutCycle, "BBTempCycle").Contains("BBTempCycle keeps changing"));
+
+        // ---- BB PR8: only the host's own nonce-tagged stderr lines can carry markers ----
+        Eq("own stderr: tagged line yields the message", "WXP:IDENTITY-REQUIRED",
+            WinUIXamlPreview.Protocol.AppFatal.OwnStderr("[Surface:abc123] WXP:IDENTITY-REQUIRED", "abc123"));
+        Eq("own stderr: untagged app text is ignored", null,
+            WinUIXamlPreview.Protocol.AppFatal.OwnStderr("[Surface] WXP:IDENTITY-REQUIRED", "abc123"));
+        Eq("own stderr: a guessed nonce is ignored", null,
+            WinUIXamlPreview.Protocol.AppFatal.OwnStderr("[Surface:000000] " + cycleLine, "abc123"));
+        Eq("own stderr: tag must lead the line", null,
+            WinUIXamlPreview.Protocol.AppFatal.OwnStderr("x [Surface:abc123] WXP:IDENTITY-REQUIRED", "abc123"));
 
         // ---- unbuilt-project build hint ----
         var someKeys = new[] { "PillCornerRadius", "AccentBrush" };

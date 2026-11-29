@@ -59,14 +59,14 @@ internal static partial class Program
             TargetVersion = version,
             TargetProject = project,
         };
-        Func<string, bool> none = _ => false;
+        Func<string, string, bool> none = (_, _) => false;
 
         Check("prebuild: matched plan → yes", MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", "A.csproj"), true, none));
         Check("prebuild: Full fidelity off → no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", "A.csproj"), false, none));
         Check("prebuild: bundled version → no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.2.0", "A.csproj", upgrade: false), true, none));
         Check("prebuild: no project → no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", null), true, none));
         Check("prebuild: no plan → no", !MatchedHostPrebuild.ShouldPrebuild(null, true, none));
-        Check("prebuild: version already failed → no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", "A.csproj"), true, v => v == "2.3.0"));
+        Check("prebuild: version already failed → no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", "A.csproj"), true, (v, _) => v == "2.3.0"));
 
         MatchedHostBuild Build(string version, Task<HostBuildOutcome> completion, out Func<CancellationToken> token)
         {
@@ -104,16 +104,22 @@ internal static partial class Program
         first.SetResult(new HostBuildOutcome { Success = true, Status = "built" });
         run.Wait(TimeSpan.FromSeconds(5));
         Eq("prebuild: matched projects only, once each", "2.3.0|A.csproj,2.4.0|C.csproj", string.Join(",", acquired));
-        Check("prebuild: a failed build is remembered", FailedHostVersions.Contains("2.4.0") && !FailedHostVersions.Contains("2.3.0"));
+        Check("prebuild: a failed build is remembered", FailedHostVersions.Contains("2.4.0", "C.csproj") && !FailedHostVersions.Contains("2.3.0", "A.csproj"));
+        Check("BB PJ12: a failure blocks only its own project", !FailedHostVersions.Contains("2.4.0", "Other.csproj"));
 
         // A failed version isn't retried on the next solution open.
         acquired = new ConcurrentQueue<string>();
         MatchedHostPrebuild.RunAsync(new[] { "c", "a" }, () => true, log.Enqueue, CancellationToken.None, p => plans[p],
             (v, p) => { acquired.Enqueue(v); return Build(v, Task.FromResult(new HostBuildOutcome { Success = true }), out _); }).Wait(5000);
         Eq("prebuild: failed version skipped", "2.3.0", string.Join(",", acquired));
-        FailedHostVersions.Remove("2.4.0");
-        FailedHostVersions.Remove(null);
-        Check("BB-025: a forgotten failure can build again", !FailedHostVersions.Contains("2.4.0"));
+        Check("BB PJ4: no retry flag before the failure is forgotten", !FailedHostVersions.TakeRetry("2.4.0", "C.csproj"));
+        FailedHostVersions.Remove("2.4.0", "C.csproj");
+        FailedHostVersions.Remove(null, null);
+        Check("BB-025: a forgotten failure can build again", !FailedHostVersions.Contains("2.4.0", "C.csproj"));
+        Check("BB PJ4: the build after a forgotten failure bypasses the cache", FailedHostVersions.TakeRetry("2.4.0", "C.csproj"));
+        Check("BB PJ4: only that one build", !FailedHostVersions.TakeRetry("2.4.0", "C.csproj"));
+        FailedHostVersions.Remove("2.5.0", "C.csproj");
+        Check("BB PJ4: forgetting a non-failure isn't a retry", !FailedHostVersions.TakeRetry("2.5.0", "C.csproj"));
 
         // The prebuild holds no interest: a preview that joins and then cancels stops the build.
         FailedHostVersions.ResetForTests();
@@ -127,7 +133,7 @@ internal static partial class Program
         Check("prebuild: a joined preview's Cancel cancels the build", heldToken!().IsCancellationRequested);
         pending.SetResult(new HostBuildOutcome { Success = false, Error = "cancelled" });
         observe.Wait(5000);
-        Check("prebuild: a cancelled build isn't a failure", !FailedHostVersions.Contains("2.3.0"));
+        Check("prebuild: a cancelled build isn't a failure", !FailedHostVersions.Contains("2.3.0", "A.csproj"));
 
         // No toolchain stops the run; Full fidelity off does nothing.
         int calls = 0;
@@ -181,6 +187,8 @@ internal static partial class Program
             Check("a failed registration is not cached: next caller retries", !ReferenceEquals(first, retry) && retry.Wait(10000) && !retry.Result);
 
             // Concurrent callers share one in-flight registration (fake PowerShell step, held open until released).
+            // The OS lookup is faked as "nothing registered" so the result never depends on this machine.
+            SurfaceIdentity.RegisteredLocationsOverride = () => Array.Empty<string>();
             int runs = 0;
             bool succeed = false;
             using (var release = new ManualResetEventSlim(false))
@@ -210,6 +218,64 @@ internal static partial class Program
                 finally
                 {
                     SurfaceIdentity.RegisterOverride = null;
+                    SurfaceIdentity.RegisteredLocationsOverride = null;
+                }
+            }
+
+            // PR3: two installations never fight over the shared identity package.
+            {
+                var ours = Directory.CreateDirectory(Path.Combine(root, "extA", "Surface")).FullName;
+                var theirs = Directory.CreateDirectory(Path.Combine(root, "extB", "Surface")).FullName;
+                var gone = Path.Combine(root, "extGone", "Surface");
+                foreach (var d in new[] { ours, theirs })
+                {
+                    File.WriteAllText(Path.Combine(d, "Surface.exe"), "");
+                    File.WriteAllText(Path.Combine(d, SurfaceIdentity.ManifestFileName), "<Package/>");
+                }
+                void SetVersion(string surfaceDir, string v) => File.WriteAllText(Path.Combine(Path.GetDirectoryName(surfaceDir)!, "extension.vsixmanifest"),
+                    $"<PackageManifest Version=\"2.0.0\"><Metadata><Identity Id=\"x\" Version=\"{v}\" Language=\"en-US\" Publisher=\"p\" /></Metadata></PackageManifest>");
+                SetVersion(ours, "1.2.0");
+                SetVersion(theirs, "1.2.0");
+                Eq("ExtensionVersion: from the parent vsixmanifest", new Version(1, 2, 0), SurfaceIdentity.ExtensionVersion(ours));
+                Check("ExtensionVersion: none -> null", SurfaceIdentity.ExtensionVersion(gone) == null);
+                Check("IsUsableSurfaceDir: real vs missing folder", SurfaceIdentity.IsUsableSurfaceDir(theirs) && !SurfaceIdentity.IsUsableSurfaceDir(gone));
+
+                bool liveTheirs = false;
+                SurfaceIdentity.IdentityDecision D(params string[] reg) =>
+                    SurfaceIdentity.Decide(ours, reg, SurfaceIdentity.IsUsableSurfaceDir, _ => liveTheirs, SurfaceIdentity.ExtensionVersion, out _);
+
+                Eq("decide: nothing registered -> register", SurfaceIdentity.IdentityDecision.Register, D());
+                Eq("decide: ours (trailing slash, case) -> already", SurfaceIdentity.IdentityDecision.Already, D(ours.ToUpperInvariant() + "\\"));
+                Eq("decide: other folder, same version -> keep", SurfaceIdentity.IdentityDecision.Keep, D(theirs));
+                SetVersion(theirs, "1.3.0");
+                Eq("decide: other folder, newer -> keep", SurfaceIdentity.IdentityDecision.Keep, D(theirs));
+                SetVersion(theirs, "1.1.0");
+                Eq("decide: other folder, older and idle -> replace", SurfaceIdentity.IdentityDecision.Replace, D(theirs));
+                liveTheirs = true;
+                Eq("decide: other folder, older but its surfaces are running -> keep", SurfaceIdentity.IdentityDecision.Keep, D(theirs));
+                Eq("decide: other folder gone -> replace", SurfaceIdentity.IdentityDecision.Replace, D(gone));
+                File.Delete(Path.Combine(Path.GetDirectoryName(theirs)!, "extension.vsixmanifest"));
+                liveTheirs = false;
+                Eq("decide: other folder, unknown version -> keep", SurfaceIdentity.IdentityDecision.Keep, D(theirs));
+
+                // EnsureRegistered keeps another installation's registration without running the register step.
+                int regRuns = 0;
+                var keptLog = new ConcurrentQueue<string>();
+                SurfaceIdentity.RegisteredLocationsOverride = () => new[] { theirs };
+                SurfaceIdentity.RegisterOverride = (_, _, _) => { Interlocked.Increment(ref regRuns); return true; };
+                try
+                {
+                    Check("EnsureRegistered: another installation's usable registration is kept, not replaced",
+                        !SurfaceIdentity.EnsureRegistered(Path.Combine(ours, "Surface.exe"), keptLog.Enqueue) && regRuns == 0 && Any(keptLog, "not replacing"),
+                        "runs=" + regRuns);
+                    SurfaceIdentity.RegisteredLocationsOverride = () => new[] { gone };
+                    Check("EnsureRegistered: a missing other installation is replaced",
+                        SurfaceIdentity.EnsureRegistered(Path.Combine(ours, "Surface.exe"), _ => { }) && regRuns == 1, "runs=" + regRuns);
+                }
+                finally
+                {
+                    SurfaceIdentity.RegisterOverride = null;
+                    SurfaceIdentity.RegisteredLocationsOverride = null;
                 }
             }
 

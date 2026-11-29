@@ -140,7 +140,7 @@ internal static class DesignTimeData
 
         if (string.Equals(local, "DesignInstance", StringComparison.Ordinal))
         {
-            var typeToken = named.TryGetValue("Type", out var t) ? t : positional;
+            var typeToken = UnwrapXType(named.TryGetValue("Type", out var t) ? t : positional);
             if (string.IsNullOrWhiteSpace(typeToken))
             {
                 return null;
@@ -289,6 +289,25 @@ internal static class DesignTimeData
         return -1;
     }
 
+    /// <summary>BB SD8: <c>{x:Type vm:Foo}</c> / <c>{x:Type TypeName=vm:Foo}</c> → <c>vm:Foo</c>; other tokens unchanged.</summary>
+    private static string? UnwrapXType(string? token)
+    {
+        var s = token?.Trim();
+        if (s is null || s.Length < 2 || s[0] != '{' || s[^1] != '}')
+        {
+            return s;
+        }
+        var inner = s[1..^1].Trim();
+        int sp = IndexOfWhitespace(inner);
+        var name = sp < 0 ? inner : inner[..sp];
+        if (!(name == "Type" || name.EndsWith(":Type", StringComparison.Ordinal)))
+        {
+            return null;
+        }
+        var (positional, named) = ParseArgs(sp < 0 ? string.Empty : inner[(sp + 1)..]);
+        return named.TryGetValue("TypeName", out var tn) ? tn : positional;
+    }
+
     // XAML booleans are case-insensitive ("TRUE" is true); "1" is kept as a Blend-era shorthand.
     private static bool ParseBool(string? v) =>
         v != null && (bool.TryParse(v.Trim(), out var b) ? b : v.Trim() == "1");
@@ -341,6 +360,15 @@ internal static class DesignTimeData
 
     private static object? BuildDesignInstance(Spec spec)
     {
+        // BB SD3: IsDesignTimeCreatable=False (the default) means "don't run this type at design time" — Blend
+        // only uses it for IntelliSense. Running a real VM's constructor can hit services, I/O or DI that don't
+        // exist in the preview, so we don't; page bindings fall back to generated samples (SamplePlanner).
+        if (!spec.IsDesignTimeCreatable)
+        {
+            App.Log($"DTD: '{spec.TypeFullName}' is not IsDesignTimeCreatable; not constructing it.");
+            return null;
+        }
+
         var type = ResolveType(spec.TypeFullName!);
         if (type is null)
         {
@@ -363,10 +391,108 @@ internal static class DesignTimeData
             return list.Count > 0 ? list : null;
         }
 
-        // IsDesignTimeCreatable=False is Blend's "generate a dummy" hint; we best-effort construct the real
-        // type when it has a usable constructor (a VM that self-populates sample data is the common case).
-        // Richer reflective fabrication for non-creatable types is the opportunistic fallback (Milestone 3).
         return TryConstruct(type);
+    }
+
+    /// <summary>The directory a relative <c>d:DesignData</c> Source resolves against (the user assembly's folder).</summary>
+    internal static string? BaseDir { get; set; }
+
+    /// <summary>
+    /// BB SD3: whether <paramref name="el"/>'s <c>d:DataContext</c> is one <see cref="Apply"/> can actually produce — a
+    /// creatable, resolvable type with a parameterless constructor, or a DesignData file that exists — and (BB SD2)
+    /// that it is applied at all: the root's, or a nested one <see cref="NestedContexts"/> covers. When it isn't, its
+    /// scope's classic bindings have no context at design time and get generated samples instead of rendering blank.
+    /// Doesn't construct anything. Never throws.
+    /// </summary>
+    internal static bool ContextApplies(XElement el)
+    {
+        try
+        {
+            var attr = el.Attribute(Design + "DataContext");
+            if (attr is null || (el.Parent is not null && !IsNestedScope(el)) || ParseExtension(el, attr.Value) is not { } spec)
+            {
+                return false;
+            }
+
+            if (spec.Kind == SpecKind.DesignData)
+            {
+                return ResolveSourcePath(spec.Source!, BaseDir) is not null;
+            }
+
+            return spec.IsDesignTimeCreatable && ResolveType(spec.TypeFullName!) is { IsAbstract: false } t &&
+                   !t.ContainsGenericParameters && (t.IsValueType || t.GetConstructor(Type.EmptyTypes) is not null);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    /// <summary>Name given to a nested <c>d:DataContext</c> element that has none, so it can be found after load.</summary>
+    internal const string NestedNamePrefix = "__wxpDc";
+
+    /// <summary>
+    /// A non-root element whose <c>d:DataContext</c> is applied after load (BB SD2): a real element in the page's own
+    /// namescope — not in a template, a resource dictionary or a design-only subtree, where it can't be found by name.
+    /// </summary>
+    private static bool IsNestedScope(XElement el) =>
+        el.Parent is not null && el.Name.Namespace != Design && !el.Name.LocalName.Contains('.') &&
+        !el.Ancestors().Any(a => a.Name.Namespace == Design ||
+                                 a.Name.LocalName.EndsWith("Template", StringComparison.Ordinal) ||
+                                 a.Name.LocalName.EndsWith(".Resources", StringComparison.Ordinal) ||
+                                 a.Name.LocalName == "ResourceDictionary");
+
+    /// <summary>
+    /// BB SD2: every nested element with a <c>d:DataContext</c> that is applied, with the name it is found by after load —
+    /// its own <c>x:Name</c>, else <see cref="NestedNamePrefix"/>N in document order. Deterministic for the same
+    /// markup, so the cleaner (which adds the generated names) and <see cref="ExtractNestedSpecs"/> agree.
+    /// </summary>
+    internal static List<(XElement Element, string Name, bool Generated)> NestedContexts(XElement root)
+    {
+        var list = new List<(XElement, string, bool)>();
+        int n = 0;
+        foreach (var el in root.Descendants())
+        {
+            if (el.Attribute(Design + "DataContext") is null || !IsNestedScope(el))
+            {
+                continue;
+            }
+            var name = (el.Attribute(XamlNs + "Name") ?? el.Attribute("Name"))?.Value.Trim();
+            list.Add(string.IsNullOrEmpty(name) ? (el, NestedNamePrefix + n++, true) : (el, name, false));
+        }
+        return list;
+    }
+
+    /// <summary>The nested <c>d:DataContext</c> intents of the RAW markup, by element name (BB SD2). Never throws.</summary>
+    internal static List<(string Name, Spec Spec)> ExtractNestedSpecs(string? rawXaml)
+    {
+        var result = new List<(string, Spec)>();
+        if (string.IsNullOrWhiteSpace(rawXaml))
+        {
+            return result;
+        }
+        try
+        {
+            var root = XDocument.Parse(rawXaml).Root;
+            if (root is null)
+            {
+                return result;
+            }
+            foreach (var (el, name, _) in NestedContexts(root))
+            {
+                if (ParseExtension(el, el.Attribute(Design + "DataContext")!.Value) is { } spec)
+                {
+                    result.Add((name, spec));
+                }
+            }
+        }
+        catch
+        {
+            // no nested design contexts
+        }
+        return result;
     }
 
     private static object? LoadDesignData(Spec spec, string? baseDir)

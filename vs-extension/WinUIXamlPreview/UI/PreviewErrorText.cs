@@ -75,7 +75,8 @@ namespace WinUIXamlPreview.UI
                 Protocol.AppFatalCause.LayoutCodeThrew =>
                     "A control's MeasureOverride or ArrangeOverride threw an exception, and WinUI closes the app when that happens.",
                 Protocol.AppFatalCause.Unresponsive =>
-                    "It stopped responding before it finished loading, probably a long-running loop in a constructor or Loaded handler.",
+                    "It stopped responding before it finished loading. This can be a long-running loop or a blocking call " +
+                    "in a constructor or Loaded handler.",
                 _ => "It crashed while rendering.",
             };
             return what + " Restarting would hit the same problem, so the preview was not restarted. " +

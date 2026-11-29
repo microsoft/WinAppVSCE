@@ -57,7 +57,15 @@ internal static class XamlErrorText
     /// "Cannot find a Resource … Key X" from the previous document); citing a name the document never mentions
     /// is the tell, and the caller should describe the failure itself instead.
     /// </summary>
-    public static string? Informative(string? flattened, string? xaml)
+    public static string? Informative(string? flattened, string? xaml) => Informative(flattened, xaml, null);
+
+    /// <summary>
+    /// TX10: like <see cref="Informative(string?, string?)"/>, but a name is also accepted when it is the root element
+    /// of <paramref name="cleaned"/> (the document WinUI really loaded). A custom base-class root is rebased to its
+    /// framework base (e.g. <c>&lt;local:ShellBase&gt;</c> loads as <c>UserControl</c>), so WinUI's message names a
+    /// type the user's file never mentions.
+    /// </summary>
+    public static string? Informative(string? flattened, string? xaml, string? cleaned)
     {
         var text = Informative(flattened);
         if (text is null || string.IsNullOrEmpty(xaml))
@@ -65,17 +73,37 @@ internal static class XamlErrorText
             return text;
         }
 
+        string? loadedRoot = null;
         foreach (Match m in CitedName.Matches(text))
         {
             var name = m.Groups["key"].Success ? m.Groups["key"].Value : m.Groups["quoted"].Value;
             var shortName = name.Substring(name.LastIndexOf('.') + 1);
-            if (shortName.Length > 0 && !xaml!.Contains(shortName, StringComparison.Ordinal))
+            if (shortName.Length > 0 && !xaml!.Contains(shortName, StringComparison.Ordinal) &&
+                shortName != (loadedRoot ??= RootLocalName(cleaned) ?? ""))
             {
                 return null;
             }
         }
 
         return text;
+    }
+
+    private static string? RootLocalName(string? xaml)
+    {
+        if (string.IsNullOrEmpty(xaml))
+        {
+            return null;
+        }
+        try
+        {
+            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
+            using var reader = XmlReader.Create(new StringReader(xaml), settings);
+            return reader.MoveToContent() == XmlNodeType.Element ? reader.LocalName : null;
+        }
+        catch (XmlException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -115,6 +143,49 @@ internal static class XamlErrorText
 
     /// <summary>True when <see cref="Informative"/> finds nothing useful in the message.</summary>
     public static bool IsOpaque(string? flattened) => Informative(flattened) is null;
+
+    /// <summary>Element nesting depth at which a failed load is attributed to WinUI's parser depth limit (LV1).</summary>
+    internal const int DeepNestingThreshold = 200;
+
+    /// <summary>The deepest element nesting in <paramref name="xaml"/> (root = 1), or 0 when it isn't well-formed.</summary>
+    public static int MaxElementDepth(string? xaml)
+    {
+        if (string.IsNullOrEmpty(xaml))
+        {
+            return 0;
+        }
+        try
+        {
+            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
+            using var reader = XmlReader.Create(new StringReader(xaml), settings);
+            int max = 0;
+            while (reader.Read())
+            {
+                if (reader.NodeType == XmlNodeType.Element)
+                {
+                    max = Math.Max(max, reader.Depth + 1);
+                }
+            }
+            return max;
+        }
+        catch (XmlException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// LV1: WinUI's parser fails on very deep trees with an opaque error (E_UNKNOWN_ERROR at some line/column).
+    /// When <paramref name="xaml"/> is nested at least <see cref="DeepNestingThreshold"/> levels deep, prefixes
+    /// <paramref name="message"/> with that likely cause; otherwise returns it unchanged.
+    /// </summary>
+    public static string WithDepthHint(string message, string? xaml)
+    {
+        int depth = MaxElementDepth(xaml);
+        return depth < DeepNestingThreshold
+            ? message
+            : $"The XAML is nested {depth} levels deep; WinUI's parser fails on very deep trees. Reduce nesting. ({message})";
+    }
 
     private static readonly Regex ChartsResourceKey = new(
         @"Name/Key (?<key>Charts\w*)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -202,7 +273,7 @@ internal static class XamlErrorText
     /// <summary>Describes the element or attribute at a 1-based line/column, or null if nothing recognisable is there.</summary>
     internal static string? DescribeAt(string xaml, int line, int column)
     {
-        int offset = OffsetOf(xaml, line, column);
+        int offset = new LineIndex(xaml).OffsetOf(line, column);
         if (offset < 0 || offset >= xaml.Length)
         {
             return null;
@@ -296,29 +367,33 @@ internal static class XamlErrorText
                 return null;
             }
 
-            int target = ClampedOffset(cleaned, line, column);
+            // TX12: one line index per text, so each element's offset is O(1) instead of a scan from the start.
+            var cleanedLines = new LineIndex(cleaned!);
+            var rawLines = new LineIndex(raw!);
+            int target = cleanedLines.ClampedOffset(line, column);
             var cleanedEls = cleanedDoc.Root.DescendantsAndSelf().ToList();
             System.Xml.Linq.XElement? at = null;
             foreach (var el in cleanedEls)
             {
-                if (StartOffset(cleaned, el) is int start && start <= target + 1)
+                if (StartOffset(cleanedLines, el) is int start && start <= target + 1)
                 {
                     at = el;
                 }
             }
 
             var rawEls = rawDoc.Root.DescendantsAndSelf().ToList();
+            var rename = RootRename(cleanedDoc.Root.Name, rawDoc.Root.Name);
             for (var probe = at; probe is not null; probe = probe.Parent)
             {
-                if (BestMatch(probe, cleanedEls, rawEls) is not { } match)
+                if (BestMatch(probe, cleanedEls, rawEls, rename) is not { } match)
                 {
                     continue;
                 }
 
                 // Only an attribute of the element WinUI pointed at is meaningful; an ancestor fallback points at the tag.
-                string token = ReferenceEquals(probe, at) ? ReadName(cleaned, SkipTagStart(cleaned, target)) : "";
-                int rawOffset = AttributeOffset(raw, match, token) ?? StartOffset(raw, match) ?? -1;
-                return rawOffset < 0 ? null : PositionOf(raw, rawOffset);
+                string token = ReferenceEquals(probe, at) ? ReadName(cleaned!, SkipTagStart(cleaned!, target)) : "";
+                int rawOffset = AttributeOffset(raw!, rawLines, match, token) ?? StartOffset(rawLines, match) ?? -1;
+                return rawOffset < 0 ? null : rawLines.PositionOf(rawOffset);
             }
 
             return null;
@@ -329,10 +404,38 @@ internal static class XamlErrorText
         }
     }
 
-    private static System.Xml.Linq.XElement? BestMatch(
-        System.Xml.Linq.XElement el, List<System.Xml.Linq.XElement> cleanedEls, List<System.Xml.Linq.XElement> rawEls)
+    /// <summary>
+    /// TX10: the cleaner rebases a custom root (e.g. <c>&lt;local:MyPageBase&gt;</c>) to its framework base
+    /// (<c>Page</c>) and renames the root's property elements with it. Maps those cleaned names back to the user's,
+    /// so errors on the root or its property elements still find their element. Identity when the roots match.
+    /// </summary>
+    private static Func<System.Xml.Linq.XName, System.Xml.Linq.XName> RootRename(
+        System.Xml.Linq.XName cleanedRoot, System.Xml.Linq.XName rawRoot)
     {
-        var sameName = rawEls.Where(r => r.Name == el.Name).ToList();
+        if (cleanedRoot == rawRoot)
+        {
+            return n => n;
+        }
+
+        var prefix = cleanedRoot.LocalName + ".";
+        return n =>
+            n == cleanedRoot ? rawRoot
+            : n.Namespace == cleanedRoot.Namespace && n.LocalName.StartsWith(prefix, StringComparison.Ordinal)
+                ? rawRoot.Namespace + (rawRoot.LocalName + n.LocalName.Substring(cleanedRoot.LocalName.Length))
+                : n;
+    }
+
+    private static System.Xml.Linq.XElement? BestMatch(
+        System.Xml.Linq.XElement el, List<System.Xml.Linq.XElement> cleanedEls, List<System.Xml.Linq.XElement> rawEls,
+        Func<System.Xml.Linq.XName, System.Xml.Linq.XName> rename)
+    {
+        var rawName = rename(el.Name);
+        var sameName = rawEls.Where(r => r.Name == rawName).ToList();
+        if (sameName.Count == 0 && rawName != el.Name)
+        {
+            sameName = rawEls.Where(r => r.Name == el.Name).ToList();
+        }
+
         if (sameName.Count == 0)
         {
             return null;
@@ -363,7 +466,7 @@ internal static class XamlErrorText
     }
 
     /// <summary>Offset of the element's name (just after its '&lt;'), from the parser's line info.</summary>
-    private static int? StartOffset(string text, System.Xml.Linq.XElement el)
+    private static int? StartOffset(LineIndex lines, System.Xml.Linq.XElement el)
     {
         var info = (IXmlLineInfo)el;
         if (!info.HasLineInfo())
@@ -371,19 +474,19 @@ internal static class XamlErrorText
             return null;
         }
 
-        int offset = OffsetOf(text, info.LineNumber, info.LinePosition);
+        int offset = lines.OffsetOf(info.LineNumber, info.LinePosition);
         return offset < 0 ? null : offset;
     }
 
     /// <summary>Offset of attribute <paramref name="name"/> in <paramref name="el"/>'s start tag, or null.</summary>
-    private static int? AttributeOffset(string text, System.Xml.Linq.XElement el, string name)
+    private static int? AttributeOffset(string text, LineIndex lines, System.Xml.Linq.XElement el, string name)
     {
-        if (name.Length == 0 || name == el.Name.LocalName || StartOffset(text, el) is not int start)
+        if (name.Length == 0 || name == el.Name.LocalName || StartOffset(lines, el) is not int start)
         {
             return null;
         }
 
-        int end = text.IndexOf('>', start);
+        int end = TagEnd(text, start);
         if (end < 0)
         {
             return null;
@@ -393,63 +496,104 @@ internal static class XamlErrorText
         return m.Success ? start + m.Groups["n"].Index : null;
     }
 
+    /// <summary>TX6: index of the '&gt;' ending the tag that contains <paramref name="from"/>, skipping quoted values.</summary>
+    internal static int TagEnd(string text, int from)
+    {
+        char quote = '\0';
+        for (int i = from; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (quote != '\0')
+            {
+                if (c == quote) quote = '\0';
+            }
+            else if (c == '"' || c == '\'')
+            {
+                quote = c;
+            }
+            else if (c == '>')
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
     private static int SkipTagStart(string text, int offset)
     {
         if (offset < text.Length && text[offset] == '<') offset++;
         if (offset < text.Length && text[offset] == '/') offset++;
         return offset;
     }
+}
 
-    /// <summary>Like <see cref="OffsetOf"/>, but a column past the end of the line clamps to the line's end.</summary>
-    private static int ClampedOffset(string text, int line, int column)
+/// <summary>
+/// Start offsets of the lines of a text, for 1-based line/column &lt;-&gt; offset conversion. TX5/TX11: "\r\n", "\n"
+/// and a lone "\r" are each one line break, as the XML parser (whose line info WinUI and System.Xml report) and the
+/// VS editor count them. TX12: built once in O(n); lookups are O(1) / O(log n).
+/// </summary>
+internal sealed class LineIndex
+{
+    private readonly int[] _starts;
+    private readonly int _length;
+
+    public LineIndex(string text)
     {
-        int lineStart = OffsetOf(text, line, 1);
-        if (lineStart < 0)
+        var starts = new List<int> { 0 };
+        for (int i = 0; i < text.Length; i++)
         {
-            return text.Length - 1;
-        }
-
-        int nl = text.IndexOf('\n', lineStart);
-        int lineEnd = nl < 0 ? text.Length - 1 : nl;
-        return Math.Min(lineStart + Math.Max(column, 1) - 1, lineEnd);
-    }
-
-    private static (int Line, int Column) PositionOf(string text, int offset)
-    {
-        int line = 1, lineStart = 0;
-        for (int i = 0; i < offset && i < text.Length; i++)
-        {
-            if (text[i] == '\n')
+            char c = text[i];
+            if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
             {
-                line++;
-                lineStart = i + 1;
+                i++;
+            }
+
+            if (c == '\n' || c == '\r')
+            {
+                starts.Add(i + 1);
             }
         }
 
-        return (line, offset - lineStart + 1);
+        _starts = starts.ToArray();
+        _length = text.Length;
     }
 
-    private static int OffsetOf(string text, int line, int column)
+    public int LineCount => _starts.Length;
+
+    /// <summary>The offset of a 1-based line/column, or -1 when the line doesn't exist or the column is past its break.</summary>
+    public int OffsetOf(int line, int column)
     {
-        if (line < 1 || column < 1)
+        if (line < 1 || column < 1 || line > _starts.Length)
         {
             return -1;
         }
 
-        int pos = 0;
-        for (int l = 1; l < line; l++)
-        {
-            int nl = text.IndexOf('\n', pos);
-            if (nl < 0)
-            {
-                return -1;
-            }
+        int offset = _starts[line - 1] + column - 1;
+        return line < _starts.Length && offset >= _starts[line] ? -1 : offset;
+    }
 
-            pos = nl + 1;
+    /// <summary>Like <see cref="OffsetOf"/>, but a column past the end of the line clamps to the line's end.</summary>
+    public int ClampedOffset(int line, int column)
+    {
+        if (line < 1 || line > _starts.Length)
+        {
+            return _length - 1;
         }
 
-        int end = pos + column - 1;
-        int nextNl = text.IndexOf('\n', pos);
-        return nextNl >= 0 && end > nextNl ? -1 : end;
+        int lineEnd = line < _starts.Length ? _starts[line] - 1 : _length - 1;
+        return Math.Min(_starts[line - 1] + Math.Max(column, 1) - 1, lineEnd);
+    }
+
+    /// <summary>The 1-based line/column of <paramref name="offset"/>.</summary>
+    public (int Line, int Column) PositionOf(int offset)
+    {
+        int index = Array.BinarySearch(_starts, offset);
+        if (index < 0)
+        {
+            index = ~index - 1;
+        }
+
+        return (index + 1, offset - _starts[index] + 1);
     }
 }

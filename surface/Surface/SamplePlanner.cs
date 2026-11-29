@@ -106,6 +106,9 @@ internal static partial class SamplePlanner
                 Named = named,
             };
 
+            var designContexts = new Dictionary<XElement, bool>();
+            bool DesignContextApplies(XElement x) =>
+                designContexts.TryGetValue(x, out var v) ? v : designContexts[x] = DesignTimeData.ContextApplies(x);
             foreach (var el in root.DescendantsAndSelf().ToList())
             {
                 foreach (var a in el.Attributes().ToList())
@@ -125,7 +128,7 @@ internal static partial class SamplePlanner
                     {
                         try
                         {
-                            if (PlanClassicBinding(el, a) is { } literal)
+                            if (PlanClassicBinding(el, a, DesignContextApplies) is { } literal)
                             {
                                 plan.Binds[a] = new BindSample(literal, null);
                             }
@@ -248,7 +251,7 @@ internal static partial class SamplePlanner
                     : drop;
             }
 
-            var text = GlyphSample(el, propName) ?? TextValue(r.Type, r.Name, 0, r.Owner?.Name);
+            var text = GlyphSample(el, propName) ?? Shown(TextValue(r.Type, r.Name, 0, r.Owner?.Name));
             if (template is not null && RowBindingPath(path, r) is { } rowPath)
             {
                 return new BindSample($"{{Binding {rowPath}, FallbackValue='{QuoteSafe(text)}'}}", null);
@@ -291,17 +294,20 @@ internal static partial class SamplePlanner
     /// A literal sample for a page-scope classic <c>{Binding}</c> whose data context the preview can't have (none is
     /// set in markup, so at design time it renders empty), or null to leave the binding as written. Bindings that
     /// read another element or an explicit source, carry their own FallbackValue, sit in a template (the row filler
-    /// covers those), or fill an input box (which starts empty, as with <c>{x:Bind}</c>) are left alone.
+    /// covers those), or fill an input box (which starts empty, as with <c>{x:Bind}</c>) are left alone. A
+    /// <c>d:DataContext</c> only counts when it will really be applied (<paramref name="designContextApplies"/>:
+    /// producible, on the root or a nested element the preview can find) — otherwise its scope would render blank (BB SD2/SD3).
     /// </summary>
-    internal static string? PlanClassicBinding(XElement el, XAttribute a)
+    internal static string? PlanClassicBinding(XElement el, XAttribute a, Func<XElement, bool> designContextApplies)
     {
         var property = a.Name.LocalName;
         if (a.Name.Namespace != XNamespace.None || property.Contains('.') ||
             el.Attribute(Design + property) is not null ||
             !XamlCleaner.TryParseBind(a.Value, out var path, out var named) ||
             named.Keys.Any(k => k is "ElementName" or "RelativeSource" or "Source" or "FallbackValue" or "TargetNullValue") ||
-            el.AncestorsAndSelf().Any(x =>             x.Name.LocalName is "DataTemplate" or "ControlTemplate" or "Setter" ||
-                x.Attributes().Any(xa => xa.Name.LocalName == "DataContext") ||
+            el.AncestorsAndSelf().Any(x => x.Name.LocalName is "DataTemplate" or "ControlTemplate" or "Setter" ||
+                x.Attributes().Any(xa => xa.Name.LocalName == "DataContext" &&
+                    (xa.Name.Namespace != Design || designContextApplies(x))) ||
                 x.Elements().Any(c => c.Name.LocalName.EndsWith(".DataContext", StringComparison.Ordinal))))
         {
             return null;
@@ -317,7 +323,7 @@ internal static partial class SamplePlanner
         switch (TargetKindOf(el, property))
         {
             case TargetKind.Text:
-                return IsInputBox(el) ? null : EscapeLiteral(GlyphSample(el, property) ?? TextValue(null, name, 0));
+                return IsInputBox(el) ? null : EscapeLiteral(GlyphSample(el, property) ?? Shown(TextValue(null, name, 0)));
             case TargetKind.Number:
                 return ScalarValue(TargetKind.Number, property, null, name, el);
             case TargetKind.Bool:
@@ -530,9 +536,18 @@ internal static partial class SamplePlanner
 
             owner = cur;
             var next = SampleTypeModel.MemberType(cur, last);
-            if (next is not null && indexed)
+            if (indexed)
             {
-                next = SampleTypeModel.ElementType(next) ?? next;
+                // BB SD14: Values['Title'] reads the dictionary's value, and is about a Title.
+                var key = Regex.Match(seg, @"\[\s*['""]([A-Za-z_]\w*)['""]\s*\]$");
+                if (key.Success)
+                {
+                    last = key.Groups[1].Value;
+                }
+                if (next is not null)
+                {
+                    next = DictionaryValueType(next) ?? SampleTypeModel.ElementType(next) ?? next;
+                }
             }
             cur = next;
         }
@@ -540,13 +555,30 @@ internal static partial class SamplePlanner
         return new Resolved(cur is { TypeKind: TypeKind.Error } ? null : cur, last, false, simple, false, owner);
     }
 
+    private static ITypeSymbol? DictionaryValueType(ITypeSymbol type) =>
+        type is INamedTypeSymbol named
+            ? named.AllInterfaces.Append(named).FirstOrDefault(i =>
+                i.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.IDictionary<TKey, TValue>"
+                    or "System.Collections.Generic.IReadOnlyDictionary<TKey, TValue>")?.TypeArguments[1]
+            : null;
+
     private static Resolved ResolveFunction(Context ctx, XElement el, ITypeSymbol? scope, string p, int call)
     {
         var head = p[..call].Trim();
         int close = MatchingParen(p, call);
         var args = p[(call + 1)..(close > 0 ? close : p.Length)];
-        var firstArg = (XamlCleaner.SplitTopLevel(args, ',') ?? new List<string>()).FirstOrDefault()?.Trim() ?? "";
-        string argName = LastIdentifier(firstArg) ?? "Value";
+        var argList = (XamlCleaner.SplitTopLevel(args, ',') ?? new List<string>()).Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+        // BB SD7: the data is the first argument that isn't a literal (String.Format('{0:C}', Price) is about Price).
+        var firstArg = argList.FirstOrDefault(x => !IsLiteralArg(x)) ?? "";
+        string argName = LastIdentifier(firstArg) ?? BareMethod(head);
+
+        // BB SD7: Name.ToUpper(), Count.ToString('N0'): a transform of the receiver, so show the receiver.
+        int lastDot = head.LastIndexOf('.');
+        if (lastDot > 0 && !head.Contains(':') && ReceiverTransforms.Contains(head[(lastDot + 1)..]))
+        {
+            var receiver = Resolve(ctx, el, scope, false, head[..lastDot]);
+            return receiver with { IsFunction = true, IsSimple = false };
+        }
 
         ITypeSymbol? owner = scope;
         string method;
@@ -579,8 +611,7 @@ internal static partial class SamplePlanner
         if (firstArg.Length == 0)
         {
             // GetTitle() reads as its Title.
-            var bare = Regex.Replace(method, "^(Get|Format|Compute|Calc|Calculate|Build|Make|To)(?=[A-Z])", "");
-            return new Resolved(type, bare.Length > 0 ? bare : method, true, false, false);
+            return new Resolved(type, BareMethod(method), true, false, false);
         }
         if (Regex.IsMatch(method, "Initials?$") && type is null or { SpecialType: SpecialType.System_String })
         {
@@ -593,6 +624,26 @@ internal static partial class SamplePlanner
             return new Resolved(arg.Name is null ? null : arg.Type, argName, true, false, false, arg.Owner);
         }
         return new Resolved(type, argName, true, false, false);
+    }
+
+    /// <summary>String transforms that keep their receiver's meaning: <c>Name.ToUpper()</c> still shows a name.</summary>
+    private static readonly HashSet<string> ReceiverTransforms = new(StringComparer.Ordinal)
+    {
+        "ToUpper", "ToLower", "ToUpperInvariant", "ToLowerInvariant", "Trim", "TrimStart", "TrimEnd", "ToString",
+        "Substring", "PadLeft", "PadRight", "Replace", "Normalize",
+    };
+
+    /// <summary>A quoted string, number, bool, or null argument: it says nothing about the bound data.</summary>
+    private static bool IsLiteralArg(string arg) =>
+        arg.Length > 0 && (arg[0] is '\'' or '"' || char.IsDigit(arg[0]) || arg[0] == '-' ||
+                           arg is "x:True" or "x:False" or "x:Null" or "true" or "false" or "null");
+
+    /// <summary>GetTitle -> Title, String.Format -> Format; never empty.</summary>
+    private static string BareMethod(string head)
+    {
+        var method = head[(Math.Max(head.LastIndexOf('.'), head.LastIndexOf(':')) + 1)..].Trim();
+        var bare = Regex.Replace(method, "^(Get|Format|Compute|Calc|Calculate|Build|Make|To)(?=[A-Z])", "");
+        return bare.Length > 0 ? bare : method.Length > 0 ? method : "Value";
     }
 
     private static string? LastIdentifier(string expr)
@@ -771,6 +822,13 @@ internal static partial class SamplePlanner
                         {
                             paths[rowPath] = seen with { glyph = glyph }; // an icon slot wins: text in an icon font is tofu
                         }
+                        else if (kind is TargetKind.Text or TargetKind.Image && paths.TryGetValue(rowPath, out var flag) &&
+                                 (flag.kind is TargetKind.Bool or TargetKind.Visibility || (kind == TargetKind.Image && flag.kind == TargetKind.Text && flag.glyph is null)))
+                        {
+                            // BB SD14: a member shown as text and also gating visibility is text, not True/False;
+                            // one shown as text and as an image must stay a loadable image.
+                            paths[rowPath] = (r.Type, r.Name, kind, r.Owner?.Name, glyph);
+                        }
                         paths.TryAdd(rowPath, (r.Type, r.Name, kind, r.Owner?.Name, glyph));
                     }
                 }
@@ -786,7 +844,7 @@ internal static partial class SamplePlanner
         {
             if (paths.Count == 0)
             {
-                rows.Add(source?.Values is { } values && i < values.Count ? values[i] : TextValue(itemType, rowName, i));
+                rows.Add(source?.Values is { } values && i < values.Count ? values[i] : Shown(TextValue(itemType, rowName, i)));
                 continue;
             }
 
@@ -809,7 +867,7 @@ internal static partial class SamplePlanner
                 {
                     node[segs[^1]] = kind switch
                     {
-                        TargetKind.Text => glyph ?? TextValue(type, name, i, owner),
+                        TargetKind.Text => glyph ?? Shown(TextValue(type, name, i, owner)),
                         TargetKind.Image => SampleImage.Uri,
                         _ => i % 2 == 0,
                     };
@@ -1133,8 +1191,11 @@ internal static partial class SamplePlanner
                 {
                     sb.Append(part switch
                     {
-                        InterpolatedStringTextSyntax t => t.TextToken.ValueText,
-                        InterpolationSyntax h => Hole(h.Expression, model),
+                        InterpolatedStringTextSyntax t => interp.StringStartToken.Text.StartsWith("$$", StringComparison.Ordinal)
+                            ? t.TextToken.ValueText
+                            : t.TextToken.ValueText.Replace("{{", "{").Replace("}}", "}"),
+                        InterpolationSyntax h => Hole(h.Expression, model,
+                            h.AlignmentClause?.Value.ToString(), h.FormatClause?.FormatStringToken.ValueText),
                         _ => "",
                     });
                 }
@@ -1153,10 +1214,14 @@ internal static partial class SamplePlanner
             case InvocationExpressionSyntax inv when JoinedText(inv, model) is { } joined:
                 return joined;
             case InvocationExpressionSyntax inv when IsStringFormat(inv, out var format, out var args):
-                return Regex.Replace(format, @"\{(\d+)(?:[,:][^}]*)?\}", m =>
+                // BB SD6: honor {0,8:N2} and unescape {{ }} the way string.Format does.
+                return Regex.Replace(format, @"\{\{|\}\}|\{(\d+)\s*(?:,\s*(-?\d+))?\s*(?::([^}]*))?\}", m =>
                 {
+                    if (m.Value is "{{" or "}}") return m.Value[..1];
                     int n = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-                    return n < args.Count ? Hole(args[n], model) : m.Value;
+                    return n < args.Count
+                        ? Hole(args[n], model, m.Groups[2].Success ? m.Groups[2].Value : null, m.Groups[3].Success ? m.Groups[3].Value : null)
+                        : m.Value;
                 });
             default:
                 return Hole(expr, model);
@@ -1198,7 +1263,7 @@ internal static partial class SamplePlanner
         var sourceType = TryType(source, model);
         elementType ??= sourceType is null ? null : SampleTypeModel.ElementType(sourceType);
         name ??= Singular(LastName(source) ?? "Item");
-        return string.Join(separator, Enumerable.Range(0, Rows).Select(i => TextValue(elementType, name, i)));
+        return string.Join(separator, Enumerable.Range(0, Rows).Select(i => Shown(TextValue(elementType, name, i))));
     }
 
     private static ITypeSymbol? TryType(ExpressionSyntax expr, SemanticModel model)
@@ -1240,15 +1305,21 @@ internal static partial class SamplePlanner
     }
 
     /// <summary>A generated value for one non-literal piece of a code-behind string.</summary>
-    private static string Hole(ExpressionSyntax expr, SemanticModel model)
+    private static string Hole(ExpressionSyntax expr, SemanticModel model, string? alignment = null, string? format = null)
     {
         if (expr is LiteralExpressionSyntax lit)
         {
-            return lit.Token.ValueText;
+            return Formatted(lit.Token.Value ?? lit.Token.ValueText, alignment, format);
         }
-        if (expr is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.Text: "ToString" } ts })
+        if (expr is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.Text: "ToString" } ts } call)
         {
             expr = ts.Expression;
+            // Count.ToString("N0") formats the same way a hole does.
+            if (format is null && call.ArgumentList.Arguments.FirstOrDefault()?.Expression is LiteralExpressionSyntax f &&
+                f.IsKind(SyntaxKind.StringLiteralExpression))
+            {
+                format = f.Token.ValueText;
+            }
         }
 
         ITypeSymbol? type = null;
@@ -1260,7 +1331,48 @@ internal static partial class SamplePlanner
         {
             // unresolvable: name-based
         }
-        return TextValue(type is { TypeKind: TypeKind.Error } ? null : type, LastName(expr) ?? "Value", 0);
+        if (type is { TypeKind: TypeKind.Error })
+        {
+            type = null;
+        }
+        var name = LastName(expr) ?? "Value";
+        if ((alignment ?? format) is not null && type is not null)
+        {
+            var t = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nt ? nt.TypeArguments[0] : type;
+            object? typed = t.SpecialType switch
+            {
+                SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_Int32 or
+                SpecialType.System_Int64 or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_UInt64
+                    => FitInt(IntByName(name, 0), t.SpecialType, 0),
+                SpecialType.System_Single or SpecialType.System_Double => DoubleByName(name, 0),
+                SpecialType.System_Decimal => (decimal)DoubleByName(name, 0),
+                SpecialType.System_DateTime => SampleDate(0),
+                _ => t.Name == "DateTimeOffset" ? new DateTimeOffset(SampleDate(0)) : null,
+            };
+            if (typed is not null)
+            {
+                return Formatted(typed, alignment, format);
+            }
+        }
+        return Formatted(Shown(TextValue(type, name, 0)), alignment, null);
+    }
+
+    /// <summary>string.Format's own rendering of <c>{0,alignment:format}</c>; the plain value when the spec is bad.</summary>
+    private static string Formatted(object value, string? alignment, string? format)
+    {
+        if (alignment is null && format is null)
+        {
+            return Convert.ToString(value, CultureInfo.CurrentCulture) ?? "";
+        }
+        try
+        {
+            return string.Format(CultureInfo.CurrentCulture, "{0" + (alignment is null ? "" : "," + alignment.Trim()) +
+                (format is null ? "" : ":" + format.Replace("{", "{{").Replace("}", "}}")) + "}", value);
+        }
+        catch (FormatException)
+        {
+            return Convert.ToString(value, CultureInfo.CurrentCulture) ?? "";
+        }
     }
 
     private static string? LastName(ExpressionSyntax expr) => expr switch
@@ -1301,9 +1413,9 @@ internal static partial class SamplePlanner
                 return TextByName(name, index, owner);
             case SpecialType.System_Boolean:
                 return index % 2 == 0 ? "True" : "False";
-            case SpecialType.System_Byte: case SpecialType.System_Int16: case SpecialType.System_Int32: case SpecialType.System_Int64:
+            case SpecialType.System_Byte: case SpecialType.System_SByte: case SpecialType.System_Int16: case SpecialType.System_Int32: case SpecialType.System_Int64:
             case SpecialType.System_UInt16: case SpecialType.System_UInt32: case SpecialType.System_UInt64:
-                return IntByName(name, index).ToString("N0", CultureInfo.CurrentCulture);
+                return FitInt(IntByName(name, index), type.SpecialType, index).ToString(CultureInfo.CurrentCulture);
             case SpecialType.System_Single: case SpecialType.System_Double: case SpecialType.System_Decimal:
                 return DoubleByName(name, index).ToString("0.##", CultureInfo.CurrentCulture);
             case SpecialType.System_DateTime:
@@ -1380,7 +1492,7 @@ internal static partial class SamplePlanner
         if (n.Contains("phone")) return $"(555) 010-{100 + index:0000}";
         if (Regex.IsMatch(n, "(date|time|timestamp)$") || Regex.IsMatch(name, "[a-z](At|On)$"))
             return SampleDate(index).ToString("d MMM yyyy", CultureInfo.CurrentCulture);
-        if (Regex.IsMatch(n, "(count|total|qty|quantity|amount|number of)")) return IntByName(name, index).ToString("N0", CultureInfo.CurrentCulture);
+        if (IsCountName(name)) return IntByName(name, index).ToString(CultureInfo.CurrentCulture);
         if (Regex.IsMatch(n, "(percent|pct)")) return $"{40 + 15 * index}%";
         if (Regex.IsMatch(n, "(^|[^a-z])id$") || name.EndsWith("Id", StringComparison.Ordinal) || name.EndsWith("ID", StringComparison.Ordinal))
             return (1001 + index).ToString(CultureInfo.InvariantCulture);
@@ -1394,9 +1506,9 @@ internal static partial class SamplePlanner
         if (Regex.IsMatch(n, "(company|organization|organisation|vendor|supplier|publisher|manufacturer)(name)?$")) return Pick(Companies);
         if (Regex.IsMatch(n, "(status|state)(text|label)?$")) return Pick(Statuses);
         if (Regex.IsMatch(n, "(description|notes?|summary|comments?|details|remarks|body|message)$")) return Pick(Sentences);
-        if (Regex.IsMatch(name, "(Number|No|Code|Sku|SKU|        Serial|Ref|Reference)$"))
+        if (Regex.IsMatch(name, "(Number|No|Code|Sku|SKU|Serial|Ref|Reference)$"))
         {
-                    // An identifier: initials and a number ("OrderNumber" -> "ON-1042").
+            // An identifier: initials and a number ("OrderNumber" -> "ON-1042").
             var initials = string.Concat(Regex.Matches(Humanize(name), @"\b\w").Select(m => char.ToUpperInvariant(m.Value[0])));
             return $"{initials}-{1001 + 41 * index}";
         }
@@ -1406,6 +1518,41 @@ internal static partial class SamplePlanner
         }
         var label = Humanize(name);
         return index > 0 ? $"{label} {index + 1}" : label;
+    }
+
+    /// <summary>
+    /// BB SD11: what a text slot shows. Image-like names sample as the placeholder's file URI so Image.Source can
+    /// bind them; as text, a neutral file name reads better than a machine path.
+    /// </summary>
+    internal static string Shown(string text) => text == SampleImage.Uri ? "image.png" : text;
+
+    /// <summary>BB SD4: Count, ItemCount, TotalPrice, NumberOfSeats — whole words, so Country/Account/Discount aren't.</summary>
+    internal static bool IsCountName(string name)
+    {
+        var words = Regex.Matches(name, "[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\\d+").Select(m => m.Value.ToLowerInvariant()).ToList();
+        for (int i = 0; i < words.Count; i++)
+        {
+            if (words[i] is "count" or "total" or "qty" or "quantity" or "amount" ||
+                (words[i] == "number" && i + 1 < words.Count && words[i + 1] == "of"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>BB SD10: a sample that fits <paramref name="type"/> (a byte Id of 1001 would overflow).</summary>
+    internal static long FitInt(long value, SpecialType type, int index)
+    {
+        long max = type switch
+        {
+            SpecialType.System_Byte => byte.MaxValue,
+            SpecialType.System_SByte => sbyte.MaxValue,
+            SpecialType.System_Int16 => short.MaxValue,
+            SpecialType.System_UInt16 => ushort.MaxValue,
+            _ => long.MaxValue,
+        };
+        return value <= max ? value : 1 + index % max;
     }
 
     internal static long IntByName(string name, int index)
@@ -1468,6 +1615,24 @@ internal static partial class SamplePlanner
                 if (v is { } d && el is not null && IsIntegerTarget(el, property))
                 {
                     v = Math.Round(d);
+                }
+                if (v is { } val && property == "Value" && el is not null)
+                {
+                    // BB SD13: a ProgressBar/Slider with Maximum="5" shows 60 as full; keep the sample in range.
+                    static double? Literal(XElement e, string a) =>
+                        double.TryParse((string?)e.Attribute(a), NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ? x : null;
+                    var min = Literal(el, "Minimum") ?? 0;
+                    if (Literal(el, "Maximum") is { } max && max > min && (val > max || val < min))
+                    {
+                        // The same proportion of the range the default sample shows of 0-100.
+                        var fraction = Math.Clamp(val / 100, 0, 1);
+                        v = min + (max - min) * fraction;
+                        if (IsIntegerTarget(el, property)) v = Math.Round(v.Value);
+                    }
+                    else if (val < min)
+                    {
+                        v = min;
+                    }
                 }
                 return v?.ToString(CultureInfo.InvariantCulture);
             }

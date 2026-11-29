@@ -57,6 +57,8 @@ namespace WinUIXamlPreview.Testing
         /// <summary>JSON: persisted options, every live margin, and every registered preview session.</summary>
         public static string Snapshot()
         {
+            // Tests take a log mark right after a snapshot; make sure everything logged so far is on disk first.
+            Logging.Log.Flush(1000);
             var sessions = PreviewPackageState.SessionsSnapshot()
                 .OfType<PreviewControl>()
                 .Select(p => p.TestSnapshot())

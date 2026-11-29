@@ -30,6 +30,10 @@ namespace WinUIXamlPreview.UI
         // hold off emptying the tool window so it doesn't tear down a preview that's about to be reused.
         private readonly DispatcherTimer _emptyDebounce;
         private string? _pendingEmptyPath;
+        private string? _renamedAwayPath;
+        private string? _pendingRenameFrom; // previewed path of a rename whose off-thread DLL lookup hasn't completed
+        private string? _pendingRenameTo; // ...and its target
+        private int _renameGen; // bumps per rename so a superseded lookup's result is dropped
         private SurfaceClient? _client;
         // R1: per-client unsubscribe actions. Handlers are bound to their source client so a reply from a
         // client we've swapped away from (doc switch, spare promotion, matched upgrade) — one already queued
@@ -97,6 +101,7 @@ namespace WinUIXamlPreview.UI
         private (string Path, string Exe, string Pri)? _recoverMatchedHost;
         // B8: relaunches the preview when the project is rebuilt (new user DLL) or restored (new WinAppSDK version).
         private ProjectOutputWatcher? _outputWatcher;
+        private string? _outputWatchedPath;
         private SurfaceHangWatchdog? _hangWatchdog;
         // P6: a theme change warms a spare in the new theme (same exe/pri) while the old frame stays on screen,
         // then promotes it (see PreviewSessionState.ThemeSwapPendingFor).
@@ -217,7 +222,7 @@ namespace WinUIXamlPreview.UI
         // What blocks the upgrade for this plan before trying it. A failed version only blocks while full fidelity is
         // on: turning it on is the BB-025 retry, so the button has to stay clickable while it's off.
         private static string? FidelityBlocker(HostSelection plan) =>
-            plan.NeedsUpgrade && PreviewOptions.FullFidelityAutoBuild && FailedHostVersions.Contains(plan.TargetVersion)
+            plan.NeedsUpgrade && PreviewOptions.FullFidelityAutoBuild && FailedHostVersions.Contains(plan.TargetVersion, plan.TargetProject)
                 ? BuildFailedNote(plan.TargetVersion!)
                 : plan.Note;
 
@@ -437,8 +442,13 @@ namespace WinUIXamlPreview.UI
             }
 
             bool pinned = string.Equals(_pinnedPath, oldPath, StringComparison.OrdinalIgnoreCase);
-            bool current = IsCurrent(oldPath);
-            if (!pinned && !current)
+            // A rename whose DLL lookup is still in flight hasn't moved _currentPath yet; a further rename of
+            // its target chains onto the path still being previewed.
+            bool chained = _pendingRenameTo != null && IsCurrent(_pendingRenameFrom)
+                && string.Equals(_pendingRenameTo, oldPath, StringComparison.OrdinalIgnoreCase);
+            bool current = IsCurrent(oldPath) || chained;
+            bool renamedBack = _currentPath == null && string.Equals(_renamedAwayPath, oldPath, StringComparison.OrdinalIgnoreCase);
+            if (!pinned && !current && !renamedBack)
             {
                 return;
             }
@@ -448,26 +458,80 @@ namespace WinUIXamlPreview.UI
                 _pinnedPath = newPath;
             }
 
+            if (renamedBack)
+            {
+                // BB PC5: a rename to a non-.xaml name blanked the preview; renaming it back must restore it.
+                _renamedAwayPath = null;
+                Log.Write($"Rename: '{oldPath}' -> '{newPath}' renamed back; restarting preview.");
+                ShowDocument(newPath);
+                return;
+            }
+
             if (!current)
             {
                 return;
             }
 
+            if (IsCurrent(_pendingRenameFrom) && string.Equals(_pendingRenameTo, newPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return; // the same rename reported again (margin + RDT tracker) while its lookup is in flight
+            }
+
+            var fromPath = chained ? _currentPath! : oldPath!;
+            var renameGen = ++_renameGen;
+            _pendingRenameFrom = fromPath;
+            _pendingRenameTo = newPath;
+            _ = CompleteRenameAsync(fromPath, newPath, renameGen).ContinueWith(
+                t =>
+                {
+                    Log.Write("CompleteRenameAsync faulted: " + t.Exception);
+                    Telemetry.PreviewTelemetry.LogException("CompleteRenameAsync", t.Exception?.GetBaseException());
+                },
+                System.Threading.CancellationToken.None,
+                System.Threading.Tasks.TaskContinuationOptions.OnlyOnFaulted,
+                System.Threading.Tasks.TaskScheduler.Default);
+        }
+
+        private async System.Threading.Tasks.Task CompleteRenameAsync(string oldPath, string newPath, int renameGen)
+        {
             string? newDll = null;
             if (newPath.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase))
             {
-                try { newDll = ProjectDllLocator.FindUserDll(newPath, Log.Write); }
-                catch (Exception ex) { Log.Write("Rename: user DLL lookup failed: " + ex.Message); }
+                // BB PJ11: the user DLL lookup scans bin folders — keep it off the UI thread.
+                newDll = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    try { return ProjectDllLocator.FindUserDll(newPath, Log.Write); }
+                    catch (Exception ex) { Log.Write("Rename: user DLL lookup failed: " + ex.Message); return null; }
+                });
+            }
+
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (renameGen != _renameGen)
+            {
+                return; // renamed again meanwhile; the later rename completes the move
+            }
+
+            _pendingRenameFrom = null;
+            _pendingRenameTo = null;
+            if (_disposed || !IsCurrent(oldPath))
+            {
+                Log.Write($"Rename: '{oldPath}' -> '{newPath}' dropped; the preview was closed or replaced meanwhile.");
+                return;
             }
 
             if (_client != null && newDll != null && string.Equals(newDll, _activeUserDll, StringComparison.OrdinalIgnoreCase))
             {
+                if (string.Equals(_outputWatchedPath, oldPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    _outputWatchedPath = newPath; // BB PC3: keep auto-refresh on rebuild following the renamed file
+                }
                 _currentPath = newPath;
                 Log.Write($"Rename: now previewing '{newPath}' (same project; preview kept).");
                 return;
             }
 
             Log.Write($"Rename: '{oldPath}' -> '{newPath}' changed project or type; restarting preview.");
+            _renamedAwayPath = newPath.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase) ? null : newPath;
             _currentPath = null;
             ShowDocument(newPath);
         }
@@ -477,6 +541,11 @@ namespace WinUIXamlPreview.UI
             if (_pinnedPath != null)
             {
                 return; // pinned to one document (in-editor margin) — don't follow the active tab
+            }
+
+            if (!string.Equals(path, _renamedAwayPath, StringComparison.OrdinalIgnoreCase))
+            {
+                _renamedAwayPath = null;
             }
 
             _emptyDebounce.Stop();
@@ -547,6 +616,11 @@ namespace WinUIXamlPreview.UI
                 return;
             }
 
+            if (_client != null && IsCurrent(_pendingRenameFrom) && string.Equals(path, _pendingRenameTo, StringComparison.OrdinalIgnoreCase))
+            {
+                return; // the in-flight rename of the current preview decides whether to keep or restart it
+            }
+
             var otherFramework = Protocol.ProjectDllLocator.NonWinUiFramework(path, m => Log.Write("WinUI gate: " + m));
             if (otherFramework != null)
             {
@@ -610,11 +684,22 @@ namespace WinUIXamlPreview.UI
             {
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 xaml = ReadDocumentText(path);
-                userDll = ProjectDllLocator.FindUserDll(path, Log.Write);
-                userAppXaml = ProjectDllLocator.FindAppXaml(path, Log.Write);
-                // Resolve the host PLAN: which host to launch now (always the bundled 2.2.0 host for the instant
-                // preview) and whether/how to upgrade to a version-matched host in the background.
-                plan = MatchedHostResolver.Resolve(path, Log.Write);
+                // BB PJ11: project discovery walks the disk (bin scans, where.exe) — keep it off the UI thread.
+                var discovered = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    var dll = ProjectDllLocator.FindUserDll(path, Log.Write);
+                    var appXaml = ProjectDllLocator.FindAppXaml(path, Log.Write);
+                    // Resolve the host PLAN: which host to launch now (always the bundled 2.2.0 host for the instant
+                    // preview) and whether/how to upgrade to a version-matched host in the background.
+                    return (dll, appXaml, MatchedHostResolver.Resolve(path, Log.Write));
+                });
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (_disposed || _suspended || gen != _startGen || !IsCurrent(path))
+                {
+                    return;
+                }
+
+                (userDll, userAppXaml, plan) = discovered;
                 surfaceExe = plan.ExePath;
                 ArmOutputWatcher(path, plan.TargetProject, userDll);
             }
@@ -678,8 +763,10 @@ namespace WinUIXamlPreview.UI
                 var registered = await SurfaceIdentity.EnsureRegisteredAsync(exeForReg, Log.Write);
                 Log.Write($"PERF open.identity ms={idSw.ElapsedMilliseconds} registered={registered}");
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                if (_disposed)
+                // BB PC1: a newer start may have run during registration; installing this client would orphan its.
+                if (_disposed || _suspended || gen != _startGen || !IsCurrent(path))
                 {
+                    Log.Write("Packaged preview: start superseded during identity registration; abandoning it.");
                     return;
                 }
 
@@ -776,14 +863,17 @@ namespace WinUIXamlPreview.UI
         private void ArmOutputWatcher(string path, string? csproj, string? userDll)
         {
             _outputWatcher?.Dispose();
+            _outputWatchedPath = path;
             _outputWatcher = ProjectOutputWatcher.Create(csproj, userDll, TimeSpan.FromSeconds(2), assetsChanged =>
             {
                 _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
                 {
                     await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                    if (!_disposed && _client != null && IsCurrent(path))
+                    // BB PC3: read the watched path now, not at arm time — a same-project rename moves it.
+                    var watched = _outputWatchedPath;
+                    if (!_disposed && _client != null && watched != null && IsCurrent(watched))
                     {
-                        RestartForProjectChange(path, assetsChanged);
+                        RestartForProjectChange(watched, assetsChanged);
                     }
                 });
             }, Log.Write);
@@ -1661,7 +1751,7 @@ namespace WinUIXamlPreview.UI
         /// <summary>After a successful render: retire any client we swapped away from and ensure a spare.</summary>
         private void OnRenderSucceeded()
         {
-            _session.OnRenderSucceeded(); // refunds the restart budget; a later crash is a 2nd-render case
+            _session.OnRenderSucceeded(); // starts the uptime that refunds the restart budget; a later crash is a 2nd-render case
             _heldError = null;
 
             var retiring = _retiringClient;
@@ -1704,7 +1794,7 @@ namespace WinUIXamlPreview.UI
                 }
                 else if (_fidelityBar.IsShown && _fidelityBar.Severity == BannerSeverity.Info)
                 {
-                    _fidelityBar.Hide(); // a rebuild resolved the version: the sticky note no longer applies
+                    HideFidelityBanner(); // a rebuild resolved the version: the sticky note no longer applies
                 }
                 return;
             }
@@ -1726,16 +1816,16 @@ namespace WinUIXamlPreview.UI
                 return;
             }
 
-            if (FailedHostVersions.Contains(version))
+            var kind = plan.Upgrade;
+            var project = plan.TargetProject;
+            if (FailedHostVersions.Contains(version, project))
             {
                 Log.Write($"Fidelity upgrade for {version}: a build already failed this session — not retrying.");
                 TelemetryFullFidelityBuild("build", "previously-failed", version, null);
-                ShowBuildFailedNote(version!);
+                ShowBuildFailedNote(version!, project);
                 return;
             }
 
-            var kind = plan.Upgrade;
-            var project = plan.TargetProject;
             if (kind == HostUpgradeKind.Build && string.IsNullOrEmpty(project))
             {
                 Log.Write("Fidelity upgrade: no owning project to build from; staying on bundled 2.2.0.");
@@ -1752,12 +1842,13 @@ namespace WinUIXamlPreview.UI
             MatchedHostBuild? build = null;
             if (kind == HostUpgradeKind.Build)
             {
-                build = HostProvisionerRunner.Acquire(version!, project!, Log.Write);
+                build = HostProvisionerRunner.Acquire(version!, project!, Log.Write, out var installHint,
+                    forceRebuild: FailedHostVersions.TakeRetry(version, project));
                 if (build == null)
                 {
                     _session.AbortUpgradeStart();
                     TelemetryFullFidelityBuild("build", "no-sdk", version, null);
-                    var noSdk = $"Install the .NET SDK for a full-fidelity WinAppSDK {version} preview.";
+                    var noSdk = $"{installHint ?? "Install the .NET SDK"} for a full-fidelity WinAppSDK {version} preview.";
                     SetFidelityUnavailable(noSdk);
                     ShowFidelityNote(noSdk);
                     return;
@@ -1803,12 +1894,12 @@ namespace WinUIXamlPreview.UI
                                 return;
                             }
 
-                            FailedHostVersions.Add(version!);
+                            FailedHostVersions.Add(version!, project);
                             TelemetryFullFidelityBuild(telemetryKind, "build-failed", version, upSw);
                             Log.Write($"Fidelity upgrade for {version}: build did not yield a matched host ({outcome.Error}); staying on bundled 2.2.0.");
                             EndUpgrade(gen, note: null);
                             SetFidelityUnavailable(BuildFailedNote(version!));
-                            ShowBuildFailedNote(version!);
+                            ShowBuildFailedNote(version!, project);
                             UpdateNewerTypesNote(_lastNewerTypes);
                         });
                         return;
@@ -1998,6 +2089,7 @@ namespace WinUIXamlPreview.UI
         private void ShowFidelityBuilding(string version, bool building, bool compiling = false)
         {
             _newerTypesNoteShown = false;
+            _buildFailedNoteShown = false;
             _fidelityBar.Show(
                 BannerSeverity.Progress,
                 compiling ? "Building full-fidelity preview" : "Preparing full-fidelity preview",
@@ -2014,6 +2106,7 @@ namespace WinUIXamlPreview.UI
         private void ShowFidelityReady(string version)
         {
             _newerTypesNoteShown = false;
+            _buildFailedNoteShown = false;
             _fidelityBar.Show(
                 BannerSeverity.Success,
                 "Full-fidelity preview ready",
@@ -2024,13 +2117,18 @@ namespace WinUIXamlPreview.UI
         private void ShowFidelityNote(string note, bool sticky = false, Action? retry = null)
         {
             _newerTypesNoteShown = false;
+            _buildFailedNoteShown = false;
             _fidelityBar.Show(BannerSeverity.Info, "Full-fidelity preview unavailable", note,
                 autoHide: sticky ? (TimeSpan?)null : TimeSpan.FromSeconds(10),
                 actionText: retry != null ? "Retry" : null, onAction: retry);
         }
 
+        // BB PC7: the build-failed bar carries the only Retry, so the newer-types note must not replace it.
+        private bool _buildFailedNoteShown;
+
         /// <summary>BB-025: the failed-build bar, with a Retry that forgets the failure and builds again.</summary>
-        private void ShowBuildFailedNote(string version) =>
+        private void ShowBuildFailedNote(string version, string? project)
+        {
             ShowFidelityNote(BuildFailedNote(version), sticky: true, retry: () =>
             {
                 if (_disposed)
@@ -2039,10 +2137,12 @@ namespace WinUIXamlPreview.UI
                 }
 
                 Log.Write($"Fidelity upgrade for {version}: retry requested.");
-                FailedHostVersions.Remove(version);
+                FailedHostVersions.Remove(version, project);
                 HideFidelityBanner();
                 KickFidelityUpgrade(_fidelityPlan);
             });
+            _buildFailedNoteShown = true;
+        }
 
         // WinUI types the bundled host lacked on the last render (the surface left them out), and whether the
         // fidelity bar is currently showing the note about them.
@@ -2067,14 +2167,14 @@ namespace WinUIXamlPreview.UI
                 return;
             }
 
-            if (_session.UpgradeInProgress || !string.IsNullOrEmpty(_activeUserPri))
+            if (_session.UpgradeInProgress || !string.IsNullOrEmpty(_activeUserPri) || (_buildFailedNoteShown && _fidelityBar.IsShown))
             {
                 return;
             }
 
             var target = _fidelityPlan?.TargetVersion;
             var upgradable = _fidelityPlan?.NeedsUpgrade == true;
-            var failed = FailedHostVersions.Contains(target);
+            var failed = FailedHostVersions.Contains(target, _fidelityPlan?.TargetProject);
             var noSuggestion = PreviewOptions.FullFidelityAutoBuild || !upgradable;
             var text = NewerTypesHint.Describe(newerTypes, MatchedHostResolver.BundledVersion, target, noSuggestion, failed);
             if (text == null)
@@ -2117,6 +2217,7 @@ namespace WinUIXamlPreview.UI
 
         private void HideFidelityBanner()
         {
+            _buildFailedNoteShown = false;
             _fidelityBar.Hide();
         }
 
@@ -2212,7 +2313,7 @@ namespace WinUIXamlPreview.UI
             if (on)
             {
                 // BB-025: turning it on is an explicit request, so a version that failed earlier gets another build.
-                FailedHostVersions.Remove(_fidelityPlan?.TargetVersion);
+                FailedHostVersions.Remove(_fidelityPlan?.TargetVersion, _fidelityPlan?.TargetProject);
             }
             ApplyFullFidelity(on);
         }
@@ -2423,6 +2524,7 @@ namespace WinUIXamlPreview.UI
             var (paneW, paneH) = GetPanePixelSize(pxW, pxH);
             var old = _nativeHost;
             var host = new SurfaceHwndHost(hwnd, paneW, paneH);
+            host.ForwardedKey += OnSurfaceForwardedKey;
             FrameImage.Visibility = Visibility.Collapsed;
             FrameImage.Source = null;
             NativeHostHolder.Width = double.NaN;
@@ -2456,7 +2558,31 @@ namespace WinUIXamlPreview.UI
                              "restarting the preview so Visual Studio stays responsive.";
                 Log.Write(reason);
                 source.TerminateUnresponsive(reason);
-            });
+            }, pid, paused => OnSurfacePausedChanged(source, paused));
+        }
+
+        // PR1: a surface stopped at a breakpoint is not hung. The watchdogs leave it alone; say why it isn't updating.
+        private bool _pausedBarShown;
+
+        private void OnSurfacePausedChanged(SurfaceClient source, bool paused)
+        {
+            Log.Write(paused
+                ? $"Surface (pid={source.ProcessId}) is paused in the debugger; not treating it as hung."
+                : $"Surface (pid={source.ProcessId}) resumed from the debugger.");
+            _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (paused && ReferenceEquals(source, _client))
+                {
+                    _messageBar.Show(BannerSeverity.Info, "Surface is paused in the debugger",
+                        "The preview updates again when you continue.");
+                    _pausedBarShown = true;
+                }
+                else if (!paused && _pausedBarShown)
+                {
+                    _pausedBarShown = false;
+                    HideMessageBar();
+                }
+            }));
         }
 
         // BB-060: the hang watchdog above starts only once the window is hosted. Page code that loops in its
@@ -2480,11 +2606,11 @@ namespace WinUIXamlPreview.UI
                 _loadWatchdog = SurfaceHangWatchdog.StartForProcess(pid, hungFor =>
                 {
                     var reason = $"Surface stopped responding for {hungFor.TotalSeconds:0} s before its first render (pid={pid}); " +
-                                 "the page's code is probably stuck in a loop.";
+                                 "the page's code may be stuck in a long-running loop or blocking call.";
                     Log.Write(reason);
                     source.MarkAppFatal(AppFatalCause.Unresponsive);
                     source.TerminateUnresponsive(reason);
-                }, LoadHungAfter);
+                }, LoadHungAfter, paused => OnSurfacePausedChanged(source, paused));
             }
         }
 

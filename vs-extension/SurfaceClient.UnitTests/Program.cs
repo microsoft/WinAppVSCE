@@ -23,8 +23,13 @@ internal static partial class Program
     private static readonly List<string> s_failures = new();
     private static string s_root = string.Empty;
 
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args.Length == 4 && args[0] == LogWriterChildArg)
+        {
+            return LogWriterChild(args[1], args[2], int.Parse(args[3]));
+        }
+
         s_root = Path.Combine(Path.GetTempPath(), "wxp-unit-" + Guid.NewGuid().ToString("N").Substring(0, 8));
         Directory.CreateDirectory(s_root);
         try
@@ -48,6 +53,7 @@ internal static partial class Program
             Run("ProjectOutputWatcher", ProjectOutputWatcherTests);
             Run("SurfaceHangWatchdog", SurfaceHangWatchdogTests);
             Run("Telemetry", TelemetryTests);
+            Run("Logging", LoggingTests);
         }
         finally
         {
@@ -136,6 +142,26 @@ internal static partial class Program
         new SurfaceHangWatchdog(() => false, _ => Interlocked.Increment(ref fired), tick, hungAfter).Dispose();
         Thread.Sleep(700);
         Eq("disposed: not fired", 0, fired);
+
+        // PR1: stopped in a debugger is never reported hung; pause/resume are reported once each.
+        fired = 0;
+        var debugged = true;
+        var pausedEvents = new System.Collections.Concurrent.ConcurrentQueue<bool>();
+        var responsiveNow = false;
+        using (new SurfaceHangWatchdog(() => Volatile.Read(ref responsiveNow), _ => Interlocked.Increment(ref fired), tick, hungAfter,
+            () => Volatile.Read(ref debugged), pausedEvents.Enqueue))
+        {
+            Thread.Sleep(1000);
+            Eq("debugger-paused: not fired", 0, fired);
+            Volatile.Write(ref responsiveNow, true);
+            Check("debugger-paused: resume reported", WaitFor(() => pausedEvents.Count >= 2, 3000));
+            Volatile.Write(ref debugged, false);
+            Volatile.Write(ref responsiveNow, false);
+            Check("debugger detached and hung: fires", WaitFor(() => Volatile.Read(ref fired) > 0, 5000));
+        }
+        Check("debugger-paused: paused then resumed, once each", pausedEvents.SequenceEqual(new[] { true, false }), string.Join(",", pausedEvents));
+        Check("IsProcessDebugged: this process", SurfaceHangWatchdog.IsProcessDebugged(System.Diagnostics.Process.GetCurrentProcess().Id) == System.Diagnostics.Debugger.IsAttached);
+        Check("IsProcessDebugged: bogus pid", !SurfaceHangWatchdog.IsProcessDebugged(-1));
 
         // Real window: responsive while its thread pumps, reported hung once the thread stops pumping.
         using var win = new PumpedWindow();
@@ -602,6 +628,37 @@ internal static partial class Program
         var range = NewDir("range");
         Csproj(range, "App", PkgRef("[1.6.0,)"));
         Check("version range -> Unresolved", WasdkVersionDiscovery.Discover(Page(range)).Source == WasdkVersionSource.Unresolved);
+
+        // BB PJ6: a csproj VersionOverride beats the central PackageVersion (attribute and child-element forms).
+        var vo = NewDir("cpm-override");
+        Write(Path.Combine(vo, "Directory.Packages.props"),
+            "<Project><ItemGroup><PackageVersion Include=\"Microsoft.WindowsAppSDK\" Version=\"2.2.5\" /></ItemGroup></Project>");
+        Csproj(vo, "App", "<ItemGroup><PackageReference Include=\"Microsoft.WindowsAppSDK\" VersionOverride=\"1.6.250108002\" /></ItemGroup>");
+        r = WasdkVersionDiscovery.Discover(Page(vo));
+        Check("VersionOverride beats Directory.Packages.props", r.Version == "1.6.250108002" && r.Source == WasdkVersionSource.CsprojPackageReference, $"{r.Source} {r.Version}");
+        Csproj(vo, "App", "<ItemGroup><PackageReference Include=\"Microsoft.WindowsAppSDK\"><VersionOverride>1.7.1</VersionOverride></PackageReference></ItemGroup>");
+        Eq("VersionOverride child element", "1.7.1", WasdkVersionDiscovery.Discover(Page(vo)).Version);
+
+        // BB PJ7: a page whose nearest project is a .vcxproj never borrows an ancestor C# project.
+        var cppRoot = NewDir("cpp-under-cs");
+        Csproj(cppRoot, "Outer", PkgRef("1.6.0"));
+        var cppDir = Path.Combine(cppRoot, "Native");
+        Write(Path.Combine(cppDir, "Native.vcxproj"), "<Project><ItemGroup><PackageReference Include=\"Microsoft.WindowsAppSDK\" /></ItemGroup></Project>");
+        WriteBytes(Path.Combine(cppRoot, "bin", "Debug", "Outer.dll"), Pe(HostArch.Machine));
+        var cppPage = Page(cppDir);
+        Eq("vcxproj page: no owning csproj", (string?)null, ProjectDllLocator.FindOwningCsproj(cppPage));
+        Eq("vcxproj page: no ancestor user DLL", (string?)null, ProjectDllLocator.FindUserDll(cppPage));
+        Eq("vcxproj page: nearest non-C# project reported", Path.Combine(cppDir, "Native.vcxproj"), ProjectDllLocator.NearestNonCsharpProject(cppPage));
+        Check("vcxproj page: no ancestor WASDK version", !WasdkVersionDiscovery.Discover(cppPage).Found);
+
+        // BB PJ10: a project path (solution prebuild) resolves to itself, not a sibling that wins PickCsproj.
+        var sib = NewDir("sibling-csproj");
+        Csproj(sib, "Aaa.Lib", PkgRef("1.6.0"));
+        Csproj(sib, "Zzz.App", PkgRef("1.7.0"));
+        Write(Path.Combine(sib, "obj", "Aaa.Lib.csproj.nuget.g.props"), "<Project />");
+        var zzz = Path.Combine(sib, "Zzz.App.csproj");
+        Eq("csproj path owns itself", zzz, ProjectDllLocator.FindOwningCsproj(zzz));
+        Eq("csproj path discovers its own version", "1.7.0", WasdkVersionDiscovery.Discover(zzz).Version);
     }
 
     // ---------------------------------------------------------------- ProjectDllLocator
@@ -645,18 +702,23 @@ internal static partial class Program
         var f1 = WriteBytes(Path.Combine(onlyForeign, "bin", "f", "MyApp.dll"), Pe(ForeignMachine));
         Eq("FindUserDll: only foreign arch -> still returns newest", f1, ProjectDllLocator.FindUserDll(Page(onlyForeign)));
 
-        // Prefers an unpackaged build over a newer packaged (AppxManifest.xml) one.
+        // Prefers an unpackaged build over a slightly newer packaged (AppxManifest.xml) one...
         var pk = NewDir("packaged-pref");
         Csproj(pk, "MyApp");
         var unpackaged = WriteBytes(Path.Combine(pk, "bin", "unpkg", "MyApp.dll"), Pe(HostArch.Machine));
         var packaged = WriteBytes(Path.Combine(pk, "bin", "pkg", "MyApp.dll"), Pe(HostArch.Machine));
         Write(Path.Combine(pk, "bin", "pkg", "AppxManifest.xml"), "<Package/>");
-        SetTime(unpackaged, 30);
+        SetTime(unpackaged, 4);
         SetTime(packaged, 1);
         Eq("FindUserDll: prefers unpackaged over newer packaged", unpackaged, ProjectDllLocator.FindUserDll(Page(pk)));
         Check("IsPackagedBuild: AppxManifest.xml next to dll", ProjectDllLocator.IsPackagedBuild(packaged));
         Check("IsPackagedBuild: no manifest", !ProjectDllLocator.IsPackagedBuild(unpackaged));
         Check("NeedsPackagedIdentity: mixed -> false", !ProjectDllLocator.NeedsPackagedIdentity(Path.Combine(pk, "MyApp.csproj")));
+
+        // ...but BB PJ8: never a stale one over a fresh packaged build.
+        SetTime(unpackaged, 30 * 24 * 60);
+        Eq("FindUserDll: stale unpackaged loses to fresh packaged", packaged, ProjectDllLocator.FindUserDll(Page(pk)));
+        Check("NeedsPackagedIdentity: fresh packaged chosen -> true", ProjectDllLocator.NeedsPackagedIdentity(Path.Combine(pk, "MyApp.csproj")));
 
         var onlyPk = NewDir("packaged-only");
         Csproj(onlyPk, "MyApp");
@@ -688,6 +750,25 @@ internal static partial class Program
         var propsDll = WriteBytes(Path.Combine(asmProj, "bin", "Debug", "Contoso.App.dll"), Pe(HostArch.Machine));
         Eq("FindUserDll: AssemblyName from Directory.Build.props", propsDll, ProjectDllLocator.FindUserDll(Page(asmProj)));
 
+        // BB PJ3: commented-out AssemblyName is ignored; conditions are honored (last applying definition wins).
+        var asmCsproj = Path.Combine(NewDir("asmname-xml"), "Real.csproj");
+        Write(asmCsproj, "<Project><!-- <PropertyGroup><AssemblyName>Commented</AssemblyName></PropertyGroup> --></Project>");
+        Eq("AssemblyNameFor: commented-out AssemblyName ignored", "Real", ProjectDllLocator.AssemblyNameFor(asmCsproj));
+        Write(asmCsproj, "<Project><PropertyGroup Condition=\"'$(Configuration)' == 'Release'\"><AssemblyName>RelName</AssemblyName></PropertyGroup>" +
+            "<PropertyGroup><AssemblyName>Plain</AssemblyName></PropertyGroup></Project>");
+        Eq("AssemblyNameFor: non-applying conditioned (earlier) ignored", "Plain", ProjectDllLocator.AssemblyNameFor(asmCsproj));
+        Write(asmCsproj, "<Project><PropertyGroup><AssemblyName>Plain</AssemblyName></PropertyGroup>" +
+            "<PropertyGroup><AssemblyName Condition=\"'$(Configuration)' != 'Debug'\">RelName</AssemblyName>" +
+            "<AssemblyName Condition=\"'$(Platform)' == 'x64'\">Unknowable</AssemblyName></PropertyGroup></Project>");
+        Eq("AssemblyNameFor: non-applying / unevaluable later conditions don't override", "Plain", ProjectDllLocator.AssemblyNameFor(asmCsproj));
+        Write(asmCsproj, "<Project><PropertyGroup><AssemblyName>Plain</AssemblyName></PropertyGroup>" +
+            "<PropertyGroup Condition=\"'$(Configuration)'=='Debug'\"><AssemblyName>DebugName</AssemblyName></PropertyGroup></Project>");
+        Eq("AssemblyNameFor: applying Debug condition overrides", "DebugName", ProjectDllLocator.AssemblyNameFor(asmCsproj));
+        Write(asmCsproj, "<Project><PropertyGroup><AssemblyName Condition=\"'$(AssemblyName)' == ''\">Defaulted</AssemblyName></PropertyGroup></Project>");
+        Eq("AssemblyNameFor: '$(AssemblyName)' == '' default applies", "Defaulted", ProjectDllLocator.AssemblyNameFor(asmCsproj));
+        Write(asmCsproj, "<Project><PropertyGroup><AssemblyName Condition=\"Exists('x')\">OnlyConditioned</AssemblyName></PropertyGroup></Project>");
+        Eq("AssemblyNameFor: lone unevaluable condition is a fallback", "OnlyConditioned", ProjectDllLocator.AssemblyNameFor(asmCsproj));
+
         var art = NewDir("artifacts");
         Write(Path.Combine(art, "Directory.Build.props"), "<Project><PropertyGroup><UseArtifactsOutput>true</UseArtifactsOutput></PropertyGroup></Project>");
         var artProj = Path.Combine(art, "src", "OddArtifacts");
@@ -696,6 +777,21 @@ internal static partial class Program
         Eq("FindUserDll: artifacts output", artDll, ProjectDllLocator.FindUserDll(Page(artProj)));
         Check("OutputDirs: artifacts dir listed before it exists",
             ProjectDllLocator.OutputDirs(Path.Combine(artProj, "OddArtifacts.csproj")).Contains(Path.Combine(art, "artifacts", "bin", "OddArtifacts")));
+
+        // BB PJ2: BaseOutputPath from Directory.Build.props, relative to the props file and relative to the project.
+        var outProps = NewDir("outpath-props");
+        Write(Path.Combine(outProps, "Directory.Build.props"),
+            "<Project><PropertyGroup><BaseOutputPath>$(MSBuildThisFileDirectory)out\\$(MSBuildProjectName)\\</BaseOutputPath></PropertyGroup></Project>");
+        var outProj = Path.Combine(outProps, "src", "Widgets");
+        Csproj(outProj, "Widgets");
+        var outDll = WriteBytes(Path.Combine(outProps, "out", "Widgets", "Debug", "Widgets.dll"), Pe(HostArch.Machine));
+        Eq("FindUserDll: BaseOutputPath via $(MSBuildThisFileDirectory) in Directory.Build.props", outDll, ProjectDllLocator.FindUserDll(Page(outProj)));
+        var relProps = NewDir("outpath-props-rel");
+        Write(Path.Combine(relProps, "Directory.Build.props"), "<Project><PropertyGroup><OutputPath>..\\..\\build\\</OutputPath></PropertyGroup></Project>");
+        var relProj = Path.Combine(relProps, "src", "Gadgets");
+        Csproj(relProj, "Gadgets");
+        var relDll = WriteBytes(Path.Combine(relProps, "build", "Gadgets.dll"), Pe(HostArch.Machine));
+        Eq("FindUserDll: relative OutputPath in Directory.Build.props resolves from the project", relDll, ProjectDllLocator.FindUserDll(Page(relProj)));
 
         var moved = NewDir("appxaml-moved");
         Csproj(moved, "MyApp", "<ItemGroup><ApplicationDefinition Include=\"Application\\App.xaml\" /></ItemGroup>");
@@ -728,7 +824,10 @@ internal static partial class Program
             (".NET UWP UseUwp", "<PropertyGroup><TargetFramework>net9.0-windows10.0.26100.0</TargetFramework><UseUwp>true</UseUwp></PropertyGroup>", false),
             (".NET UWP UseUwp wins over WindowsAppSDK reference", "<PropertyGroup><UseUwp>true</UseUwp></PropertyGroup>" + PkgRef("2.2.0"), false),
             ("UseWinUI false is not WinUI (and falls to markup -> true)", "<PropertyGroup><UseWinUI>false</UseWinUI></PropertyGroup>", true),
-            ("WinUI wins over WPF markers", PkgRef("2.2.0") + "<PropertyGroup><UseWPF>true</UseWPF></PropertyGroup>", true),
+            ("UseWPF wins over a WindowsAppSDK reference (BB VS3)", PkgRef("2.2.0") + "<PropertyGroup><UseWPF>true</UseWPF></PropertyGroup>", false),
+            ("UseWinUI wins over UseWPF", "<PropertyGroup><UseWinUI>true</UseWinUI><UseWPF>true</UseWPF></PropertyGroup>", true),
+            ("UseMaui wins over a WindowsAppSDK reference (BB VS4)", "<PropertyGroup><UseMaui>true</UseMaui></PropertyGroup>" + PkgRef("2.2.0"), false),
+            ("UseMauiEssentials is not MAUI", PkgRef("2.2.0") + "<PropertyGroup><UseMauiEssentials>true</UseMauiEssentials></PropertyGroup>", true),
         };
         foreach (var (label, body, expected) in csprojCases)
         {
@@ -774,6 +873,7 @@ internal static partial class Program
         Check("no csproj + clr-namespace markup -> false (WPF)", !ProjectDllLocator.IsWinUiXaml(Page(none, "Wpf.xaml", "<Window xmlns:l=\"clr-namespace:Foo;assembly=Bar\" />")));
         Check("no csproj + using: markup -> true", ProjectDllLocator.IsWinUiXaml(Page(none, "WinUi.xaml", "<Page xmlns:l=\"using:Foo\" />")));
         Check("missing file -> true", ProjectDllLocator.IsWinUiXaml(Path.Combine(none, "missing.xaml")));
+        Eq("MAUI xmlns -> MAUI (BB VS4)", "MAUI", ProjectDllLocator.NonWinUiFramework(Page(none, "Maui.xaml", "<ContentPage xmlns=\"http://schemas.microsoft.com/dotnet/2021/maui\" />")));
 
         var plain = NewDir("plain");
         Csproj(plain, "Lib");
@@ -822,8 +922,15 @@ internal static partial class Program
             SetTime(oldExe, 30);
             SetTime(newExe, 2);
             var doc = Page(Path.Combine(repo, "samples", "App"));
-            Eq("upward search from document, newest wins", newExe, SurfaceResolver.Resolve(null, doc));
-            Eq("upward search from a directory path", newExe, SurfaceResolver.Resolve(null, Path.Combine(repo, "samples")));
+            if (SurfaceResolver.SearchesNearDocument)
+            {
+                Eq("upward search from document, newest wins", newExe, SurfaceResolver.Resolve(null, doc));
+                Eq("upward search from a directory path", newExe, SurfaceResolver.Resolve(null, Path.Combine(repo, "samples")));
+            }
+            else
+            {
+                Eq("BB PR4: release never runs a Surface.exe found near the document", null, SurfaceResolver.Resolve(null, doc));
+            }
         }
         finally
         {
@@ -942,6 +1049,21 @@ internal static partial class Program
             CleanBinStaging();
             var p = HostBuildEnvironment.Probe();
             Check("Probe: empty HostSDK -> cannot build", !p.CanBuild && !string.IsNullOrEmpty(p.Reason), p.Reason);
+
+            // BB PJ1: the provisioner needs an x64 .NET 8 runtime; a .NET-10-only root doesn't count.
+            var rt = NewDir("pj1-dotnet");
+            Directory.CreateDirectory(Path.Combine(rt, "shared", "Microsoft.NETCore.App", "10.0.14"));
+            Check("HasRuntime: 10.x only -> no .NET 8", !HostBuildEnvironment.HasRuntime(rt, 8));
+            Directory.CreateDirectory(Path.Combine(rt, "shared", "Microsoft.NETCore.App", "8.0.34"));
+            Check("HasRuntime: 8.0.34 -> .NET 8", HostBuildEnvironment.HasRuntime(rt, 8));
+            Check("HasRuntime: missing root -> false", !HostBuildEnvironment.HasRuntime(Path.Combine(rt, "nope"), 8));
+
+            // BB PJ11: the where.exe lookup runs once per session, not on every preview open.
+            var firstDotnet = HostBuildEnvironment.FindDotnet();
+            var dotnetSw = System.Diagnostics.Stopwatch.StartNew();
+            var secondDotnet = HostBuildEnvironment.FindDotnet();
+            Check("FindDotnet: cached (same answer, no where.exe)", firstDotnet == secondDotnet && dotnetSw.ElapsedMilliseconds < 30,
+                $"{firstDotnet} / {secondDotnet} in {dotnetSw.ElapsedMilliseconds} ms");
 
             // No bundled host at all: degrade (null exe/version), never throw.
             Check("no bundled host: BundledVersion is null", MatchedHostResolver.BundledVersion is null);

@@ -137,6 +137,10 @@
       <VSIXSourceItem Include="$(OutDir)System.IO.Pipelines.dll" />
       <VSIXSourceItem Include="$(OutDir)Microsoft.Bcl.AsyncInterfaces.dll" />
       <VSIXSourceItem Include="$(OutDir)System.Text.Encodings.Web.dll" />
+      <!-- VS SDK assemblies VS itself provides; VSSDK lets these two through as copy-local strays. -->
+      <VSIXSourceItem Remove="@(VSIXSourceItem)"
+                      Condition="'%(Filename)%(Extension)' == 'Microsoft.VisualStudio.Extensibility.Editor.Contracts.dll'
+                              or '%(Filename)%(Extension)' == 'Microsoft.VisualStudio.Linux.ConnectionManager.Store.dll'" />
     </ItemGroup>
     <Message Importance="high" Text="WinUIXamlPreview: bundled runtime DLLs into VSIX payload (System.Text.Json + deps)." />
   </Target>
@@ -155,13 +159,14 @@
   </PropertyGroup>
   <Target Name="AddSurfaceToVsix" AfterTargets="GetVsixSourceItems" Condition="'$(DotnetVsixBuild)' != 'true'">
     <ItemGroup Condition="Exists('$(SurfaceOutDir)\Surface.exe')">
-      <_SurfacePayload Include="$(SurfaceOutDir)\**\*" />
+      <!-- PDBs embed builder paths; don't ship them. -->
+      <_SurfacePayload Include="$(SurfaceOutDir)\**\*" Exclude="$(SurfaceOutDir)\**\*.pdb" />
       <VSIXSourceItem Include="@(_SurfacePayload)">
         <VSIXSubPath>Surface\%(RecursiveDir)</VSIXSubPath>
       </VSIXSourceItem>
     </ItemGroup>
     <ItemGroup Condition="Exists('$(SurfaceArm64OutDir)\Surface.exe')">
-      <_SurfaceArm64Payload Include="$(SurfaceArm64OutDir)\**\*" />
+      <_SurfaceArm64Payload Include="$(SurfaceArm64OutDir)\**\*" Exclude="$(SurfaceArm64OutDir)\**\*.pdb" />
       <VSIXSourceItem Include="@(_SurfaceArm64Payload)">
         <VSIXSubPath>Surface-arm64\%(RecursiveDir)</VSIXSubPath>
       </VSIXSourceItem>
@@ -189,7 +194,7 @@
   </PropertyGroup>
   <Target Name="AddHostSdkToVsix" AfterTargets="GetVsixSourceItems" Condition="'$(DotnetVsixBuild)' != 'true'">
     <ItemGroup Condition="Exists('$(HostSdkStageDir)')">
-      <_HostSdkPayload Include="$(HostSdkStageDir)\**\*" />
+      <_HostSdkPayload Include="$(HostSdkStageDir)\**\*" Exclude="$(HostSdkStageDir)\**\*.pdb" />
       <VSIXSourceItem Include="@(_HostSdkPayload)">
         <VSIXSubPath>HostSDK\%(RecursiveDir)</VSIXSubPath>
       </VSIXSourceItem>

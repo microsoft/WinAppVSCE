@@ -245,6 +245,13 @@ public static class Provisioner
             log("project.assets.json present but no Microsoft.WindowsAppSDK entry — falling back.");
         }
 
+        // BB PJ6: a csproj VersionOverride beats the central PackageVersion.
+        if (csproj != null && File.Exists(csproj))
+        {
+            var vo = ReadVersionFromXmlItem(csproj, "PackageReference", Metapackage, "VersionOverride");
+            if (vo != null) return Declared(vo, VersionSourceKind.CsprojPackageReference, csproj, csproj, log);
+        }
+
         // 2. Directory.Packages.props (central package management), walking up.
         var dpp = FindUpwards(projectDir, "Directory.Packages.props");
         if (dpp != null)
@@ -292,7 +299,7 @@ public static class Provisioner
         return null;
     }
 
-    private static string? ReadVersionFromXmlItem(string xmlPath, string itemName, string include)
+    private static string? ReadVersionFromXmlItem(string xmlPath, string itemName, string include, string versionName = "Version")
     {
         var xml = XDocument.Load(xmlPath);
         foreach (var el in xml.Descendants().Where(e => e.Name.LocalName == itemName))
@@ -300,8 +307,8 @@ public static class Provisioner
             var inc = (string?)el.Attribute("Include") ?? (string?)el.Attribute("Update");
             if (inc != null && inc.Equals(include, StringComparison.OrdinalIgnoreCase))
             {
-                var ver = (string?)el.Attribute("Version")
-                          ?? el.Elements().FirstOrDefault(c => c.Name.LocalName == "Version")?.Value;
+                var ver = (string?)el.Attribute(versionName)
+                          ?? el.Elements().FirstOrDefault(c => c.Name.LocalName == versionName)?.Value;
                 if (!string.IsNullOrWhiteSpace(ver)) return ver.Trim();
             }
         }

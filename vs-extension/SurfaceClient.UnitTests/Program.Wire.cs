@@ -79,6 +79,17 @@ internal static partial class Program
 
         got = Feed(d, Encoding.UTF8.GetBytes("after\n"));
         Check("decoder buffer is reset after a line", got.SequenceEqual(new[] { "after" }), string.Join("|", got));
+        Check("PR5: buffer shrinks back after a large line", d.BufferCapacity <= 64 * 1024, "capacity=" + d.BufferCapacity);
+
+        // PR5: an over-long line is dropped (reported once), and the next line still decodes.
+        var dropped = new List<long>();
+        var capped = new LineDecoder(maxLineBytes: 8) { OversizedLine = dropped.Add };
+        got = Feed(capped, Encoding.ASCII.GetBytes("12345678\n123456789012"));
+        got.AddRange(Feed(capped, Encoding.ASCII.GetBytes("345\nok\n")));
+        Check("PR5: line at the cap kept, over-cap line dropped, next line clean",
+            got.SequenceEqual(new[] { "12345678", "ok" }), string.Join("|", got));
+        Check("PR5: dropped line reported with its length", dropped.SequenceEqual(new[] { 15L }), string.Join(",", dropped));
+        Check("PR5: buffer not retained after a dropped line", capped.BufferCapacity <= 64 * 1024);
     }
 
     // ------------------------------------------------------------ XamlSourceMap
@@ -198,6 +209,32 @@ internal static partial class Program
         SpanStartsAt("CRLF: Rectangle span exact", mc, crlf, "0.0.3.1.0", "<Rectangle"); // CheckBox inserted below shifts siblings
         SpanStartsAt("tabs: Button span exact", mc, crlf, "0.0.0", "<Button");
         SpanStartsAt("emoji earlier on the line: CheckBox span exact", mc, crlf, "0.0.1", "<CheckBox");
+
+        // TX5/TX11: a lone CR (old Mac) and mixed line endings are each one line break, like the parser and VS count them.
+        var lonecr = text.Replace("\n", "\r");
+        var mcr = XamlSourceMap.Build(lonecr);
+        SpanStartsAt("lone CR: Rectangle span exact", mcr, lonecr, "0.0.2.1.0", "<Rectangle");
+        SpanStartsAt("lone CR: Button span exact", mcr, lonecr, "0.0.0", "<Button");
+        Eq("lone CR: caret on the Button maps to it", "0.0.0", mcr?.PathForOffset(lonecr.IndexOf("<Button", StringComparison.Ordinal) + 3));
+        int nl = 0;
+        var mixed = System.Text.RegularExpressions.Regex.Replace(text, "\n", _ => (nl++ % 3) switch { 0 => "\r\n", 1 => "\r", _ => "\n" });
+        var mm = XamlSourceMap.Build(mixed);
+        SpanStartsAt("mixed CRLF/CR/LF: Rectangle span exact", mm, mixed, "0.0.2.1.0", "<Rectangle");
+
+        // BB TX3: thousands of nesting levels must not overflow devenv's 1 MB UI-thread stack.
+        var deep = new System.Text.StringBuilder("<Page " + Pns + ">");
+        for (int i = 0; i < 10000; i++) deep.Append("<Border>");
+        for (int i = 0; i < 10000; i++) deep.Append("</Border>");
+        deep.Append("</Page>");
+        var deepText = deep.ToString();
+        XamlSourceMap? deepMap = null;
+        var deepThread = new System.Threading.Thread(() => deepMap = XamlSourceMap.Build(deepText), 1024 * 1024);
+        deepThread.Start();
+        deepThread.Join();
+        var innermost = deepText.IndexOf("</Border>", StringComparison.Ordinal) - 1;
+        var deepPath = deepMap?.PathForOffset(innermost);
+        Check("10000-level nesting builds on a 1 MB stack; caret maps to the deepest mapped ancestor",
+            deepPath != null && deepPath.Split('.').Length == XamlSourceMap.MaxMappedDepth + 1);
 
         // Custom content property (bug D1): only the reported property is walked; CommandBar.Content is not.
         var cb =

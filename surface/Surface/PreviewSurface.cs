@@ -276,8 +276,64 @@ internal sealed class PreviewSurface
         _scroll.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => CancelRestore()), true);
         _scroll.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => CancelRestore()), true);
         _scroll.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => CancelRestore()), true);
+        // BB SF5: a TeachingTip/Popup authored open draws in the window's popup layer — at 100%, outside the zoomed
+        // board, and over the input overlay. Popups open asynchronously, so re-check after each layout pass.
+        _contentHost.LayoutUpdated += (_, _) => SuppressContentPopups();
 
         ApplyMode();
+    }
+
+    // ---- content popups (BB SF5) ---------------------------------------------------
+
+    private readonly List<(Microsoft.UI.Xaml.Controls.Primitives.Popup Popup, UIElement Child, Visibility Visibility, bool LightDismiss)> _hiddenPopups = new();
+
+    /// <summary>In Design mode, hides the page's own open popups (TeachingTip, an open Popup) so they can't eat
+    /// selection clicks or draw outside the artboard. Interact mode restores them (<see cref="RestoreContentPopups"/>).</summary>
+    private void SuppressContentPopups()
+    {
+        if (!_designMode || _contentHost.XamlRoot is not { } xamlRoot)
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var p in VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
+            {
+                if (p.Child is not { } child || child is ToolTip ||
+                    (child is FlyoutPresenter fp && ReferenceEquals(fp.Content, _propsFlyout.Content) && fp.Content is not null) ||
+                    _hiddenPopups.Exists(h => ReferenceEquals(h.Popup, p)))
+                {
+                    continue;
+                }
+
+                _hiddenPopups.Add((p, child, child.Visibility, p.IsLightDismissEnabled));
+                p.IsLightDismissEnabled = false;
+                child.Visibility = Visibility.Collapsed;
+                App.Log($"SF5: hid open content popup ({child.GetType().Name}) in Design mode.");
+            }
+        }
+        catch (Exception ex)
+        {
+            App.Log("SF5: popup suppression failed: " + ex.Message);
+        }
+    }
+
+    private void RestoreContentPopups()
+    {
+        foreach (var h in _hiddenPopups)
+        {
+            try
+            {
+                h.Child.Visibility = h.Visibility;
+                h.Popup.IsLightDismissEnabled = h.LightDismiss;
+            }
+            catch
+            {
+                // The popup's owner may be gone; nothing to restore.
+            }
+        }
+        _hiddenPopups.Clear();
     }
 
     /// <summary>The root visual to mount as the render window's content.</summary>
@@ -568,6 +624,14 @@ internal sealed class PreviewSurface
     {
         _inputOverlay.Visibility = _designMode ? Visibility.Visible : Visibility.Collapsed;
         _inputOverlay.IsHitTestVisible = _designMode;
+        if (_designMode)
+        {
+            SuppressContentPopups();
+        }
+        else
+        {
+            RestoreContentPopups();
+        }
         if (!_designMode)
         {
             ClearAdorner();
@@ -1406,12 +1470,8 @@ internal sealed class PreviewSurface
                 return;
             }
 
-            double left = Math.Max(0, selection.Left);
-            double top = selection.Top - th - 2;
-            if (top < 0)
-            {
-                top = selection.Top + 2;
-            }
+            var (left, top) = ZoomMath.ChipPosition(selection.Left, selection.Top, _selectionTag.DesiredSize.Width, th,
+                _chromeCanvas.ActualWidth, _chromeCanvas.ActualHeight);
 
             Canvas.SetLeft(_selectionTag, left);
             Canvas.SetTop(_selectionTag, top);

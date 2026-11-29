@@ -44,3 +44,4 @@ dist/server/**/*.obj
 winapp.yaml
 surface/**
 vs-extension/**
+docs/previewer-telemetry.md

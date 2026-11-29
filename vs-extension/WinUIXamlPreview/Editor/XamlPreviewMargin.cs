@@ -86,6 +86,9 @@ namespace WinUIXamlPreview.Editor
     {
         public const string MarginName = "WinUIXamlPreviewMargin";
 
+        // DifferenceViewerRoles.DiffTextViewRole, without referencing the differencing assembly.
+        private const string DiffTextViewRole = "DIFF";
+
         private readonly IWpfTextView _textView;
         private readonly FrameworkElement? _hostControl;
         private PreviewLocation _location;
@@ -151,10 +154,28 @@ namespace WinUIXamlPreview.Editor
                 // prewarm here too (deduped per project; the preview open joins the in-flight attempt).
                 Protocol.IdentityPrewarm.ForDocument(path, "margin", Log.Write);
 
+                // BB VS5/VS6: one preview per document. Diff/compare views and the lower pane of a split window
+                // (no PRIMARYDOCUMENT role) get none, and neither does a second window (Window > New Window) over
+                // the same buffer while the first one is open — each would launch its own Surface and re-render
+                // every edit.
+                var view = host.TextView;
+                if (view.Roles.Contains(DiffTextViewRole) || !view.Roles.Contains(PredefinedTextViewRoles.PrimaryDocument))
+                {
+                    return null;
+                }
+
+                var documentBuffer = view.TextDataModel?.DocumentBuffer ?? view.TextBuffer;
+                if (documentBuffer.Properties.TryGetProperty(typeof(XamlPreviewMargin), out ITextView owner)
+                    && !ReferenceEquals(owner, view) && !owner.IsClosed)
+                {
+                    return null;
+                }
+
                 // Leak-safe singleton: one preview (one surface) per view even under re-entrant CreateMargin.
-                var margin = host.TextView.Properties.GetOrCreateSingletonProperty(
+                var margin = view.Properties.GetOrCreateSingletonProperty(
                     typeof(XamlPreviewMargin),
                     () => new XamlPreviewMargin(host, docFactory, PreviewOptions.Location));
+                documentBuffer.Properties[typeof(XamlPreviewMargin)] = view;
                 return margin._slots[location];
             }
             catch (Exception ex)
@@ -448,9 +469,26 @@ namespace WinUIXamlPreview.Editor
         private void OnTextViewGotFocus(object sender, EventArgs e) => s_lastFocused = this;
 
         /// <summary>Moves keyboard focus into the most recently focused editor's preview toolbar.</summary>
-        internal static bool FocusActiveToolbar() => s_lastFocused?.FocusToolbar() ?? false;
+        internal static bool FocusActiveToolbar() => ActiveMargin?.FocusToolbar() ?? false;
 
-        internal static bool HasActiveMargin => s_lastFocused != null && !PreviewPackageState.PoppedOut;
+        internal static bool HasActiveMargin => ActiveMargin != null && !PreviewPackageState.PoppedOut;
+
+        // BB VS9: the last-focused margin only counts while its document is still the active one (not a .cs tab).
+        private static XamlPreviewMargin? ActiveMargin
+        {
+            get
+            {
+                var margin = s_lastFocused;
+                if (margin == null || margin._disposed || margin._textView.IsClosed || string.IsNullOrEmpty(margin._path) || !margin._path!.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                return string.Equals(PreviewPackageState.GetActiveXamlPath(), margin._path, StringComparison.OrdinalIgnoreCase)
+                    ? margin
+                    : null;
+            }
+        }
 
         internal bool FocusToolbar()
         {
@@ -886,6 +924,7 @@ namespace WinUIXamlPreview.Editor
             grip.MouseLeftButtonDown += OnGripDown;
             grip.MouseMove += OnGripMove;
             grip.MouseLeftButtonUp += OnGripUp;
+            grip.LostMouseCapture += OnGripLostCapture;
             return grip;
         }
 
@@ -902,6 +941,13 @@ namespace WinUIXamlPreview.Editor
         {
             if (!_dragging)
             {
+                return;
+            }
+
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                // BB VS8: the button was released where we never saw it (focus/capture lost mid-drag).
+                EndDrag((UIElement)sender);
                 return;
             }
 
@@ -927,8 +973,26 @@ namespace WinUIXamlPreview.Editor
                 return;
             }
 
+            EndDrag((UIElement)sender);
+            e.Handled = true;
+        }
+
+        // BB VS8: Alt+Tab (or any capture steal) mid-drag ends the drag and keeps the size reached so far.
+        private void OnGripLostCapture(object sender, MouseEventArgs e) => EndDrag((UIElement)sender);
+
+        private void EndDrag(UIElement grip)
+        {
+            if (!_dragging)
+            {
+                return;
+            }
+
             _dragging = false;
-            ((UIElement)sender).ReleaseMouseCapture();
+            if (grip.IsMouseCaptured)
+            {
+                grip.ReleaseMouseCapture(); // re-enters OnGripLostCapture, which is a no-op now
+            }
+
             if (_location == PreviewLocation.Right)
             {
                 PreviewOptions.RightWidth = _root.Width;
@@ -937,8 +1001,6 @@ namespace WinUIXamlPreview.Editor
             {
                 PreviewOptions.BottomHeight = _root.Height;
             }
-
-            e.Handled = true;
         }
 
         // ---- IWpfTextViewMargin --------------------------------------------
@@ -1002,6 +1064,11 @@ namespace WinUIXamlPreview.Editor
             {
                 // A recreated margin set for this view must get a fresh preview, not this disposed one.
                 _textView.Properties.RemoveProperty(typeof(XamlPreviewMargin));
+                if (_buffer != null && _buffer.Properties.TryGetProperty(typeof(XamlPreviewMargin), out ITextView owner)
+                    && ReferenceEquals(owner, _textView))
+                {
+                    _buffer.Properties.RemoveProperty(typeof(XamlPreviewMargin));
+                }
                 foreach (var slot in _slots.Values)
                 {
                     slot.Host(null);

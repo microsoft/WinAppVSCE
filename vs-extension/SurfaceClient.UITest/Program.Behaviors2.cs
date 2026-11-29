@@ -534,8 +534,6 @@ internal static partial class Program
         }
 
         var source = s_behMatchedHost;
-        var runsBefore = new System.Collections.Generic.HashSet<string>(Directory.Exists(SurfaceClient.RunRoot)
-            ? Directory.GetDirectories(SurfaceClient.RunRoot) : new string[0], StringComparer.OrdinalIgnoreCase);
         var pristine = WinUISurface.Shared.HostPayload.Validate(source);
         var realPri = File.ReadAllBytes(Path.Combine(source, "Surface.designtime.pri"));
         var root = Path.Combine(Path.GetTempPath(), "wxp-beh-pri-" + Guid.NewGuid().ToString("N"));
@@ -584,6 +582,11 @@ internal static partial class Program
             return (ready, rendered, error, startMs, sw.ElapsedMilliseconds);
         }
 
+        // A private run root: a live VS previewer on this machine creates run copies in the shared default
+        // root, which BEH-P8 would otherwise count as leaks.
+        var previousRunRoot = SurfaceClient.RunRootOverride;
+        var privateRunRoot = Path.Combine(Path.GetTempPath(), "wxp-beh-runs-" + Guid.NewGuid().ToString("N"));
+        SurfaceClient.RunRootOverride = privateRunRoot;
         try
         {
             var good = MakeHost("good", realPri);
@@ -622,13 +625,15 @@ internal static partial class Program
             // leave a .trash- directory for the next sweep, but never a launchable copy).
             Check("BEH-P7 disposed clients settle cleanup within 45 s", SurfaceClient.WaitForPendingCleanup(TimeSpan.FromSeconds(45)));
             var leaked = (Directory.Exists(SurfaceClient.RunRoot) ? Directory.GetDirectories(SurfaceClient.RunRoot) : new string[0])
-                .Where(d => !runsBefore.Contains(d) && !Path.GetFileName(d).StartsWith(WinUISurface.Shared.HostPayload.TrashPrefix, StringComparison.Ordinal))
+                .Where(d => !Path.GetFileName(d).StartsWith(WinUISurface.Shared.HostPayload.TrashPrefix, StringComparison.Ordinal))
                 .ToArray();
             Check("BEH-P8 no matched-host run copies left behind", leaked.Length == 0, string.Join(", ", leaked));
         }
         finally
         {
+            SurfaceClient.RunRootOverride = previousRunRoot;
             try { Directory.Delete(root, true); } catch { }
+            try { Directory.Delete(privateRunRoot, true); } catch { }
         }
     }
 }

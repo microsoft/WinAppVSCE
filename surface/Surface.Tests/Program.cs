@@ -72,6 +72,8 @@ namespace Surface.Tests.Fixtures
         public List<string> Lines { get; set; } = new();
     }
 
+    public record Ticket(string Title, int Count, bool Done, byte Id);
+
     public class Member
     {
         public string Name { get; set; } = "";
@@ -161,6 +163,7 @@ namespace Surface.Tests
             Run("R7a/b/c attached, extensions, converters", Rule7abc);
             Run("BB-018 unresolvable converters / CustomResource", Bb018UnresolvedConverters);
             Run("BB-023 page-scope {Binding} samples", Bb023ClassicBindingSamples);
+            Run("P2 sample-data values", P2SampleValues);
             Run("BB-043 duplicate / invalid x:Name", Bb043NameIssues);
             Run("BB-051 WebView2 placeholder", Bb051WebViewPlaceholder);
             Run("DTD grammar", DtdGrammar);
@@ -168,7 +171,10 @@ namespace Surface.Tests
             Run("XAML error text", ErrorText);
             Run("XAML error positions map to the user's file", ErrorPositionMapping);
             Run("Zoom anchoring", ZoomAnchoring);
+            Run("IDE shortcuts forwarded from the preview", KeyForwarding);
             Run("Window root previewed as a UserControl", WindowRoot);
+            Run("P3Cleaner", P3Cleaner);
+            Run("P3TextMapping", P3TextMapping);
 
             foreach (var f in s_failures)
             {
@@ -179,6 +185,162 @@ namespace Surface.Tests
         }
 
         // ------------------------------------------------------------ harness
+
+        private static void P3Cleaner()
+        {
+            // TX7: resw names match case-insensitively; inline text suppresses only the property it sets.
+            var strings = new Dictionary<string, string>
+            {
+                ["title.text"] = "Localized title",
+                ["Inline.Text"] = "ignored",
+                ["Inline.Tag"] = "inline tag",
+                ["Go.Content"] = "ignored",
+                ["Go.Tag"] = "button tag",
+            };
+            var u = XDocument.Parse(XamlCleaner.Clean(Doc(
+                "<StackPanel><TextBlock x:Name=\"T\" x:Uid=\"Title\" Text=\"Design\" />" +
+                "<TextBlock x:Name=\"I\" x:Uid=\"Inline\">inline</TextBlock><Button x:Name=\"B\" x:Uid=\"Go\">Go</Button></StackPanel>"),
+                uidStrings: f => f == "Resources" ? strings : null)).Root!;
+            Eq("TX7 x:Uid key matched case-insensitively", "Localized title", Attr(Named(u, "T"), "Text"));
+            Check("TX7 inline text still suppresses Text", Attr(Named(u, "I"), "Text") is null);
+            Eq("TX7 inline text doesn't block other x:Uid properties", "inline tag", Attr(Named(u, "I"), "Tag"));
+            Check("TX7 inline content suppresses Content", Attr(Named(u, "B"), "Content") is null);
+            Eq("TX7 inline content doesn't block Tag", "button tag", Attr(Named(u, "B"), "Tag"));
+            var resw = Path.Combine(Path.GetTempPath(), "p3-" + Guid.NewGuid().ToString("N") + ".resw");
+            File.WriteAllText(resw, "<root><data name=\"Title.Text\"><value>Hi</value></data></root>");
+            try
+            {
+                Eq("TX7 resw lookup is case-insensitive", "Hi", UidStrings.ReadResw(resw).TryGetValue("title.TEXT", out var v) ? v : null);
+            }
+            finally
+            {
+                File.Delete(resw);
+            }
+
+            // TX8: a quoted key resolves like the unquoted one.
+            var missing = new SortedSet<string>(StringComparer.Ordinal);
+            var q = CleanRoot(Doc(
+                "<Page.Resources><SolidColorBrush x:Key=\"My Brush\" Color=\"Red\" /></Page.Resources>" +
+                "<StackPanel><Border x:Name=\"P\" Background=\"{StaticResource 'My Brush'}\" />" +
+                "<Border x:Name=\"K\" Background=\"{ThemeResource ResourceKey='My Brush'}\" />" +
+                "<Border x:Name=\"M\" Background=\"{StaticResource 'Nope'}\" /></StackPanel>"), _ => false, missing: missing);
+            Eq("TX8 quoted positional key kept", "{StaticResource 'My Brush'}", Attr(Named(q, "P"), "Background"));
+            Eq("TX8 quoted ResourceKey= kept", "{ThemeResource ResourceKey='My Brush'}", Attr(Named(q, "K"), "Background"));
+            Check("TX8 quoted missing key still dropped and reported unquoted",
+                Attr(Named(q, "M"), "Background") is null && missing.SetEquals(new[] { "Nope" }), string.Join(",", missing));
+
+            // TX9: x:Name resource entries in a merged dictionary count as keys.
+            var root = Path.Combine(Path.GetTempPath(), "p3dict-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(root, "Themes"));
+                File.WriteAllText(Path.Combine(root, "App.csproj"), "<Project />");
+                var page = Path.Combine(root, "P.xaml");
+                File.WriteAllText(page, "<Page />");
+                File.WriteAllText(Path.Combine(root, "Themes", "Named.xaml"),
+                    $"<ResourceDictionary {Ns}><SolidColorBrush x:Name=\"NamedBrush\" Color=\"Red\" /></ResourceDictionary>");
+                var names = new SortedSet<string>(StringComparer.Ordinal);
+                var n = XDocument.Parse(XamlCleaner.Clean(Doc(
+                    "<Page.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries>" +
+                    "<ResourceDictionary Source=\"Themes/Named.xaml\" />" +
+                    "</ResourceDictionary.MergedDictionaries></ResourceDictionary></Page.Resources>" +
+                    "<Border x:Name=\"B\" Background=\"{StaticResource NamedBrush}\" />"),
+                    _ => false, missingResourceKeys: names, resolveDictionarySource: PageDictionaries.For(page)!.Resolve)).Root!;
+                Eq("TX9 x:Name dictionary entry resolves", "{StaticResource NamedBrush}", Attr(Named(n, "B"), "Background"));
+                Check("TX9 x:Name key not reported missing", names.Count == 0, string.Join(",", names));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+
+            // TX14: a nested-extension converter key is stripped with balanced braces.
+            var c = CleanRoot(Doc(
+                "<StackPanel><TextBlock x:Name=\"E\" Text=\"{Binding X, Converter={StaticResource {x:Null}}}\" />" +
+                "<TextBlock x:Name=\"F\" Text=\"{Binding X, Converter={StaticResource {x:Null}}, Mode=OneWay}\" /></StackPanel>"), _ => false);
+            Eq("TX14 trailing nested converter stripped", "{Binding X}", Attr(Named(c, "E"), "Text"));
+            Eq("TX14 middle nested converter stripped", "{Binding X, Mode=OneWay}",
+                System.Text.RegularExpressions.Regex.Replace(Attr(Named(c, "F"), "Text") ?? "", @"\s+", " "));
+
+            // LV1: very deep trees get a depth hint.
+            var deep = Doc(string.Concat(Enumerable.Repeat("<Border>", 400)) + string.Concat(Enumerable.Repeat("</Border>", 400)));
+            Eq("LV1 max depth counted", "401", XamlErrorText.MaxElementDepth(deep).ToString());
+            var hinted = XamlErrorText.WithDepthHint("E_UNKNOWN_ERROR", deep);
+            Check("LV1 deep tree gets nesting hint", hinted.Contains("nested 401 levels deep", StringComparison.Ordinal) &&
+                hinted.Contains("Reduce nesting", StringComparison.Ordinal) && hinted.Contains("E_UNKNOWN_ERROR", StringComparison.Ordinal), hinted);
+            Eq("LV1 shallow tree unchanged", "boom", XamlErrorText.WithDepthHint("boom", Doc("<Border />")));
+            Eq("LV1 malformed XML unchanged", "boom", XamlErrorText.WithDepthHint("boom", "<Page><Border></Page>"));
+
+            // LV2: the selection chip stays inside the viewport.
+            Eq("LV2 right edge clamped", "(740, 28)", ZoomMath.ChipPosition(780, 50, 60, 20, 800, 600).ToString());
+            Eq("LV2 no room above -> inside", "(10, 7)", ZoomMath.ChipPosition(10, 5, 60, 20, 800, 600).ToString());
+            Eq("LV2 bottom clamped", "(0, 580)", ZoomMath.ChipPosition(-30, 700, 60, 20, 800, 600).ToString());
+            Eq("LV2 unknown viewport unclamped", "(780, 28)", ZoomMath.ChipPosition(780, 50, 60, 20, 0, 0).ToString());
+
+            // SF6: an unreadable PDB means no symbols, not a failed load.
+            var pdb = Path.Combine(Path.GetTempPath(), "p3-" + Guid.NewGuid().ToString("N") + ".pdb");
+            File.WriteAllBytes(pdb, new byte[] { 1, 2, 3 });
+            try
+            {
+                using (var readable = UserAssemblyLoader.ReadSymbols(pdb))
+                {
+                    Check("SF6 readable PDB loaded", readable?.Length == 3);
+                }
+                using (new FileStream(pdb, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    Check("SF6 locked PDB -> no symbols", UserAssemblyLoader.ReadSymbols(pdb) is null);
+                }
+                Check("SF6 missing PDB -> no symbols", UserAssemblyLoader.ReadSymbols(pdb + ".nope") is null);
+            }
+            finally
+            {
+                File.Delete(pdb);
+            }
+
+            // SF2: a user assembly named like a host assembly (here: this test exe) still exposes the user's types.
+            var hostName = typeof(UserAssemblyLoader).Assembly.GetName().Name!;
+            var userDir = Path.Combine(Path.GetTempPath(), "sf2-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(userDir);
+            var userDll = Path.Combine(userDir, hostName + ".dll");
+            try
+            {
+                var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(hostName,
+                    new[] { Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("namespace UserApp { public class MainPage { } }") },
+                    new[] { Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof(object).Assembly.Location) },
+                    new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+                Microsoft.CodeAnalysis.Emit.EmitResult emitted;
+                using (var dllStream = File.Create(userDll))
+                {
+                    emitted = compilation.Emit(dllStream);
+                }
+                Check("SF2 fixture compiled", emitted.Success, string.Join("; ", emitted.Diagnostics));
+                var primary = UserAssemblyLoader.LoadPrimary(userDll);
+                Check("SF2 primary is not the host's same-named assembly", !ReferenceEquals(primary, typeof(UserAssemblyLoader).Assembly));
+                Check("SF2 primary exposes the user's types", primary.GetType("UserApp.MainPage") != null,
+                    string.Join(", ", primary.GetExportedTypes().Select(t => t.FullName)));
+                Check("SF2 dependencies still unify with the host", ReferenceEquals(UserAssemblyLoader.Load(userDll), typeof(UserAssemblyLoader).Assembly));
+            }
+            finally
+            {
+                try { Directory.Delete(userDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        private static void KeyForwarding()
+        {
+            Check("Ctrl+S forwarded", KeyboardForwarder.ShouldForward('S', ctrl: true, alt: false));
+            Check("Ctrl+Shift+B forwarded", KeyboardForwarder.ShouldForward('B', ctrl: true, alt: false));
+            Check("Alt+F forwarded", KeyboardForwarder.ShouldForward('F', ctrl: false, alt: true));
+            Check("F5 forwarded", KeyboardForwarder.ShouldForward(0x74, ctrl: false, alt: false));
+            Check("Esc forwarded", KeyboardForwarder.ShouldForward(0x1B, ctrl: false, alt: false));
+            Check("plain typing stays", !KeyboardForwarder.ShouldForward('S', ctrl: false, alt: false));
+            Check("Tab stays", !KeyboardForwarder.ShouldForward(0x09, ctrl: false, alt: false));
+            Check("Ctrl+C stays (TextBox copy)", !KeyboardForwarder.ShouldForward('C', ctrl: true, alt: false));
+            Check("Ctrl+Left stays (word caret)", !KeyboardForwarder.ShouldForward(0x25, ctrl: true, alt: false));
+            Check("AltGr (Ctrl+Alt) stays", !KeyboardForwarder.ShouldForward('Q', ctrl: true, alt: true));
+            Check("Alt+Tab stays", !KeyboardForwarder.ShouldForward(0x09, ctrl: false, alt: true));
+            Check("lone Ctrl stays", !KeyboardForwarder.ShouldForward(0x11, ctrl: true, alt: false));
+        }
 
         private static void ZoomAnchoring()
         {
@@ -434,6 +596,104 @@ namespace Surface.Tests
                 XamlCleaner.WindowRootAsUserControl("<Window " + Ns + " Title=\"t\"/>")?.StartsWith("<UserControl ") == true);
         }
 
+        private static void P3TextMapping()
+        {
+            const string P = "xmlns=\"" + PresNs + "\" xmlns:x=\"" + XNs + "\"";
+            const string D = " xmlns:d=\"http://schemas.microsoft.com/expression/blend/2008\"";
+
+            // TX5/TX11: a lone CR (old Mac line ending) is a line break, as the XML parser counts it.
+            var rawCr = "<Page " + P + D + ">\r  <d:DesignData>\r    <TextBlock />\r  </d:DesignData>\r  <StackPanel>\r" +
+                        "    <Button x:Name=\"B\" Width=\"oops\" />\r  </StackPanel>\r</Page>";
+            var cleanedCr = "<Page " + P + ">\r  <StackPanel>\r    <Button x:Name=\"B\" Width=\"oops\" />\r  </StackPanel>\r</Page>";
+            int wcol = "    <Button x:Name=\"B\" ".Length + 1;
+            var cr = XamlErrorText.MapToSource(cleanedCr, rawCr, 3, wcol);
+            Eq("TX5 lone CR: maps to the user's line", "6", cr?.Line.ToString());
+            Eq("TX5 lone CR: maps to the user's column", wcol.ToString(), cr?.Column.ToString());
+            Check("TX11 lone CR: position describes the attribute",
+                XamlErrorText.DescribeAt(rawCr, 6, wcol)?.Contains("Width=\"oops\" on <Button>") == true, XamlErrorText.DescribeAt(rawCr, 6, wcol));
+            Check("TX11 lone CR: column past the line end clamps to that line",
+                XamlErrorText.MapToSource(cleanedCr, rawCr, 2, 200)?.Line == 5);
+
+            var rawMixed = "<Page " + P + D + ">\r\n  <d:DesignData />\n  <StackPanel>\r    <Button Width=\"oops\" />\r\n  </StackPanel>\n</Page>";
+            var cleanedMixed = "<Page " + P + ">\n  <StackPanel>\n    <Button Width=\"oops\" />\n  </StackPanel>\n</Page>";
+            Eq("TX5 mixed CRLF/LF/CR: maps to the user's line and column", "(4, 13)",
+                XamlErrorText.MapToSource(cleanedMixed, rawMixed, 3, 13)?.ToString());
+
+            // TX6: a '>' inside an earlier attribute value doesn't end the start tag.
+            var rawGt = "<Page " + P + D + ">\n  <d:DesignData />\n  <Button Tag=\"a>b\" Width=\"oops\" />\n</Page>";
+            var cleanedGt = "<Page " + P + ">\n  <Button Tag=\"a>b\" Width=\"oops\" />\n</Page>";
+            int gtCol = "  <Button Tag=\"a>b\" ".Length + 1;
+            Eq("TX6 '>' in a value: attribute after it is found", $"(3, {gtCol})",
+                XamlErrorText.MapToSource(cleanedGt, rawGt, 2, gtCol)?.ToString());
+            var gtWindow = XamlCleaner.WindowRootAsUserControl(
+                "<Window " + Ns + " Title=\"t\"><Window.SystemBackdrop Tag=\"a>b\" /><Grid/></Window>");
+            var gtDoc = gtWindow is null ? null : XDocument.Parse(gtWindow);
+            Check("TX6 '>' in a self-closing Window property element: still dropped",
+                gtDoc?.Root?.Name == Pres + "UserControl" && string.Join(",", gtDoc.Root.Elements().Select(e => e.Name.LocalName)) == "Grid", gtWindow);
+
+            // TX10: a custom base-class root is rebased by the cleaner; its errors still map to the user's root.
+            var rawCustom = "<f:CustomPage " + Ns + "\n    Width=\"oops\">\n  <f:CustomPage.Resources>\n" +
+                            "    <SolidColorBrush x:Key=\"B\" Color=\"Red\" />\n  </f:CustomPage.Resources>\n  <Grid />\n</f:CustomPage>";
+            var cleanedCustom = XamlCleaner.Clean(rawCustom);
+            Check("TX10 fixture: root rebased", cleanedCustom.Contains("<Page ", StringComparison.Ordinal), cleanedCustom);
+            var (wl, wc) = LineCol(cleanedCustom, "Width=");
+            Eq("TX10 rebased root attribute maps to the user's root", "(2, 5)", XamlErrorText.MapToSource(cleanedCustom, rawCustom, wl, wc)?.ToString());
+            var (rl, rc) = LineCol(cleanedCustom, "<Page.Resources");
+            Eq("TX10 rebased root property element maps to the user's", "(3, 4)",
+                XamlErrorText.MapToSource(cleanedCustom, rawCustom, rl, rc + 1)?.ToString());
+            const string rawBase = "<local:ShellBase xmlns:local=\"using:App\" xmlns=\"" + PresNs + "\" Foo=\"1\"><Grid /></local:ShellBase>";
+            const string cleanedBase = "<UserControl xmlns:local=\"using:App\" xmlns=\"" + PresNs + "\" Foo=\"1\"><Grid /></UserControl>";
+            const string rebasedMessage = "The property 'Foo' was not found in type 'UserControl'.";
+            Eq("TX10 message naming the rebased root type is kept", rebasedMessage,
+                XamlErrorText.Informative(rebasedMessage, rawBase, cleanedBase));
+            Check("TX10 stale message naming something else is still rejected",
+                XamlErrorText.Informative("Cannot find a Resource with the Name/Key Nope", rawBase, cleanedBase) is null);
+            Eq("TX10 rebased root error maps to the user's root", $"(1, {rawBase.IndexOf("Foo", StringComparison.Ordinal) + 1})",
+                XamlErrorText.MapToSource(cleanedBase, rawBase, 1, cleanedBase.IndexOf("Foo", StringComparison.Ordinal) + 1)?.ToString());
+
+            // TX12: mapping is linear in the document size.
+            var rows = new System.Text.StringBuilder();
+            for (int i = 0; i < 20000; i++) rows.Append("    <TextBlock Text=\"r").Append(i).Append("\" />\n");
+            var rawBig = "<Page " + P + D + ">\n  <d:DesignData />\n  <StackPanel>\n" + rows + "    <Button Width=\"oops\" />\n  </StackPanel>\n</Page>";
+            var cleanedBig = "<Page " + P + ">\n  <StackPanel>\n" + rows + "    <Button Width=\"oops\" />\n  </StackPanel>\n</Page>";
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var big = XamlErrorText.MapToSource(cleanedBig, rawBig, 20003, 13);
+            sw.Stop();
+            Console.WriteLine($"  TX12 20k-row MapToSource: {sw.ElapsedMilliseconds} ms");
+            Eq("TX12 20k rows: maps to the user's line", "(20004, 13)", big?.ToString());
+            Check("TX12 20k rows map in < 500 ms", sw.ElapsedMilliseconds < 500, $"{sw.ElapsedMilliseconds} ms");
+
+            // TX13: thousands of unclosed Window property elements don't backtrack catastrophically.
+            var unclosed = "<Window " + Ns + ">" + string.Concat(Enumerable.Repeat("<Window.X>", 20000)) + "<Grid/></Window>";
+            sw.Restart();
+            var rewritten = XamlCleaner.WindowRootAsUserControl(unclosed);
+            sw.Stop();
+            Console.WriteLine($"  TX13 20k unclosed <Window.X>: {sw.ElapsedMilliseconds} ms");
+            Check("TX13 unclosed Window.X: root still rewritten", rewritten?.StartsWith("<UserControl ", StringComparison.Ordinal) == true &&
+                rewritten.EndsWith("</UserControl>", StringComparison.Ordinal));
+            Check("TX13 20k unclosed Window.X in < 2 s", sw.ElapsedMilliseconds < 2000, $"{sw.ElapsedMilliseconds} ms");
+
+            var nested =
+                "<Window " + Ns + ">\n  <Window.Resources Tag='x'>\n    <Window.Resources />\n  </Window.Resources >\n" +
+                "  <Window.Content>\n    <Grid />\n  </Window.Content>\n</Window>";
+            var nestedOut = XamlCleaner.WindowRootAsUserControl(nested);
+            var nestedDoc = nestedOut is null ? null : XDocument.Parse(nestedOut);
+            Check("TX13 property elements blanked, Content renamed, lines kept",
+                nestedDoc?.Root?.Elements().Count() == 1 && nestedDoc.Root.Elements().First().Name == Pres + "UserControl.Content" &&
+                nestedOut!.Split('\n').Length == nested.Split('\n').Length && !nestedOut.Contains("Resources"), nestedOut);
+
+            static (int Line, int Column) LineCol(string text, string needle)
+            {
+                int at = text.IndexOf(needle, StringComparison.Ordinal), line = 1, start = 0;
+                for (int i = 0; i < at; i++)
+                {
+                    if (text[i] == '\r' && i + 1 < at && text[i + 1] == '\n') i++;
+                    if (text[i] is '\n' or '\r') { line++; start = i + 1; }
+                }
+                return (line, at - start + 1);
+            }
+        }
+
         private static void Run(string group, Action body)
         {
             Console.WriteLine($"--- {group}");
@@ -640,10 +900,10 @@ namespace Surface.Tests
                 "</StackPanel></DataTemplate></ListView.ItemTemplate></ListView>" +
                 "</StackPanel>",
                 rootAttrs: "x:Class=\"App1.MainPage\" xmlns:local=\"using:App1\""), sample: true, types: types);
-            Eq("code-behind interpolation typed", $"Hello, {SamplePlanner.IntByName("Count", 0):N0} orders", Attr(Named(r, "Greeting"), "Text"));
+            Eq("code-behind interpolation typed", $"Hello, {SamplePlanner.IntByName("Count", 0)} orders", Attr(Named(r, "Greeting"), "Text"));
             Check("event-handler assignment skipped", Attr(Named(r, "Status"), "Text") is null, Attr(Named(r, "Status"), "Text"));
             Eq("markup value never overwritten", "Markup wins", Attr(Named(r, "Kept"), "Text"));
-            Eq("int member -> number", SamplePlanner.IntByName("Count", 0).ToString("N0"), Attr(Named(r, "Num"), "Text"));
+            Eq("int member -> number", SamplePlanner.IntByName("Count", 0).ToString(), Attr(Named(r, "Num"), "Text"));
             Eq("DateTime member -> as the app shows it", SamplePlanner.SampleDate(0).ToString(System.Globalization.CultureInfo.CurrentCulture), Attr(Named(r, "When"), "Text"));
             Check("binding to a named element dropped", Attr(Named(r, "Ref"), "Text") is null, Attr(Named(r, "Ref"), "Text"));
             var tag = Attr(Named(r, "List"), "Tag") ?? "";
@@ -1595,6 +1855,25 @@ namespace Surface.Tests
                 "</Style></Page.Resources><Grid />"), sample: true);
             var props = r3.Descendants().Where(e => e.Name.LocalName == "Setter").Select(e => Attr(e, "Property")).ToList();
             Eq("valueless Setter dropped; others kept", "Padding,Template", string.Join(",", props));
+
+            // BB TX4: the same for a conditional-namespace Setter.
+            var r4 = CleanRoot(Doc(
+                "<Page.Resources><Style x:Key=\"S\" TargetType=\"Button\">" +
+                "<c8:Setter Property=\"CornerRadius\" Value=\"{StaticResource Nope}\" />" +
+                "<c8:Setter Property=\"Padding\" Value=\"4\" />" +
+                "</Style></Page.Resources><Grid />",
+                rootAttrs: "xmlns:c8=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation?IsApiContractPresent(Windows.Foundation.UniversalApiContract,8)\""),
+                sample: true);
+            Eq("conditional-namespace valueless Setter dropped", "Padding",
+                string.Join(",", r4.Descendants().Where(e => e.Name.LocalName == "Setter").Select(e => Attr(e, "Property"))));
+
+            // BB TX1: a custom mc:Ignorable prefix's elements and attributes go with mc:Ignorable itself.
+            var r5 = CleanRoot(Doc(
+                "<Grid xmlns:ignore=\"http://example.com/tooling\" mc:Ignorable=\"ignore\" ignore:Hint=\"x\"><ignore:Note /><TextBlock x:Name=\"T\" ignore:Tag=\"y\" Text=\"hi\" /></Grid>"));
+            Check("custom ignorable elements/attributes dropped",
+                !r5.DescendantsAndSelf().Any(e => e.Name.NamespaceName == "http://example.com/tooling" ||
+                    e.Attributes().Any(a => a.Name.NamespaceName == "http://example.com/tooling" || a.Value == "http://example.com/tooling")));
+            Eq("custom ignorable: real content kept", "hi", Attr(Named(r5, "T"), "Text"));
         }
 
         // ------------------------------------------------------------ R7
@@ -1813,9 +2092,89 @@ namespace Surface.Tests
             Eq("number -> sample", "72.5", Attr(Named(r, "Bar"), "Value"));
             Check("converted bool kept", (Attr(Named(r, "Conv"), "Visibility") ?? "{").StartsWith('{') || Attr(Named(r, "Conv"), "Visibility") is null, Attr(Named(r, "Conv"), "Visibility"));
             Eq("explicit DataContext scope kept", "{Binding Name}", Attr(Named(r, "Scoped"), "Text"));
-            Eq("d:DataContext scope kept", "{Binding Name}", Attr(Named(r, "DesignScoped"), "Text"));
+            // SD3: a nested d:DataContext is never applied, so its scope would render blank — it gets samples.
+            Check("nested d:DataContext scope -> sample", Attr(Named(r, "DesignScoped"), "Text") is { Length: > 0 } ds && !ds.StartsWith('{'),
+                Attr(Named(r, "DesignScoped"), "Text"));
             var off = CleanRoot(xaml, sample: false);
             Eq("sample data off -> binding kept", "{Binding Title}", Attr(Named(off, "Title"), "Text"));
+
+            // SD3: a root d:DataContext only suppresses samples when the preview will really construct it.
+            const string body = "<TextBlock x:Name=\"T\" Text=\"{Binding Title}\" />";
+            string RootText(string dc) =>
+                Attr(Named(CleanRoot(Doc(body, rootAttrs: $"xmlns:sys=\"using:System\" d:DataContext=\"{dc}\""), sample: true), "T"), "Text") ?? "";
+            Check("root: unresolvable type -> sample", !RootText("{d:DesignInstance Type=f:NoSuchVm, IsDesignTimeCreatable=True}").StartsWith('{'));
+            Check("root: not IsDesignTimeCreatable -> sample", !RootText("{d:DesignInstance Type=sys:Object}").StartsWith('{'));
+            Check("root: no parameterless ctor -> sample", !RootText("{d:DesignInstance Type=sys:Uri, IsDesignTimeCreatable=True}").StartsWith('{'));
+            Check("root: missing DesignData file -> sample", !RootText("{d:DesignData Source=NoSuchSample.xaml}").StartsWith('{'));
+            Eq("root: creatable type -> binding kept", "{Binding Title}", RootText("{d:DesignInstance Type=sys:Object, IsDesignTimeCreatable=True}"));
+
+            // SD2: a nested d:DataContext the preview can construct is applied, so its bindings stay live.
+            var nested = CleanRoot(Doc(
+                "<StackPanel><StackPanel d:DataContext=\"{d:DesignInstance Type={x:Type sys:Object}, IsDesignTimeCreatable=True}\">" +
+                "<TextBlock x:Name=\"N\" Text=\"{Binding Title}\" /></StackPanel>" +
+                "<TextBlock x:Name=\"Outside\" Text=\"{Binding Title}\" /></StackPanel>",
+                rootAttrs: "xmlns:sys=\"using:System\""), sample: true);
+            Eq("nested creatable d:DataContext -> binding kept", "{Binding Title}", Attr(Named(nested, "N"), "Text"));
+            Check("outside the nested scope -> sample", !(Attr(Named(nested, "Outside"), "Text") ?? "{").StartsWith('{'), Attr(Named(nested, "Outside"), "Text"));
+            var scope = Named(nested, "N")?.Parent;
+            Check("nested scope gets a generated name to apply to", ((string?)scope?.Attribute(XNamespace.Get("http://schemas.microsoft.com/winfx/2006/xaml") + "Name"))?.StartsWith("__wxpDc", StringComparison.Ordinal) == true,
+                scope?.ToString());
+        }
+
+        private static void P2SampleValues()
+        {
+            // SD4: count-like words match whole words only.
+            Check("SD4: Country is not a count", SamplePlanner.TextByName("Country", 0) == "United States", SamplePlanner.TextByName("Country", 0));
+            Check("SD4: Account/Discount are not counts", !SamplePlanner.IsCountName("Account") && !SamplePlanner.IsCountName("Discount"));
+            Check("SD4: ItemCount, TotalPrice, NumberOfSeats are counts",
+                SamplePlanner.IsCountName("ItemCount") && SamplePlanner.IsCountName("TotalPrice") && SamplePlanner.IsCountName("NumberOfSeats"));
+            // SD12
+            Eq("SD12: Serial is an identifier", "DS-1001", SamplePlanner.TextByName("DeviceSerial", 0));
+            // SD10
+            Check("SD10: byte Id fits", SampleObjects.ValueFor(typeof(byte), "Id", 0, 0) is byte b1 && b1 == 1);
+            var ticket = SampleObjects.Create(typeof(Fixtures.Ticket),
+                new Dictionary<string, object> { ["Title"] = "T", ["Count"] = "7", ["Done"] = false, ["Id"] = "1001" }, 0) as Fixtures.Ticket;
+            Check("SD10: record takes the row's typed values", ticket is { Title: "T", Count: 7, Done: false } && ticket.Id <= byte.MaxValue, ticket?.ToString());
+
+            var types = SampleTypeModel.FromSources(
+                "using System; using System.Collections.Generic;\n" +
+                "namespace App1 {\n" +
+                "public sealed partial class P2Page {\n" +
+                "  public byte Id { get; set; }\n" +
+                "  public string PhotoUrl { get; set; }\n" +
+                "  public string Customer { get; set; }\n" +
+                "  public decimal Total { get; set; }\n" +
+                "  public int Count { get; set; }\n" +
+                "  public Dictionary<string, string> Values { get; } = new();\n" +
+                "  public P2Page() { Fmt.Text = $\"{Total:N2} {{x}}\"; Fmt2.Text = string.Format(\"{0:N1}{{\", Total); }\n" +
+                "}\n" +
+                "}");
+            var r = CleanRoot(Doc(
+                "<StackPanel>" +
+                "<TextBlock x:Name=\"IdText\" Text=\"{x:Bind Id}\" />" +
+                "<TextBlock x:Name=\"Photo\" Text=\"{x:Bind PhotoUrl}\" />" +
+                "<TextBlock x:Name=\"Upper\" Text=\"{x:Bind Customer.ToUpper()}\" />" +
+                "<TextBlock x:Name=\"Fmt3\" Text=\"{x:Bind sys:String.Format('{0} items', Customer)}\" />" +
+                "<TextBlock x:Name=\"Idx\" Text=\"{x:Bind Values['Title']}\" />" +
+                "<TextBlock x:Name=\"Fmt\" /><TextBlock x:Name=\"Fmt2\" />" +
+                "<ProgressBar x:Name=\"Small\" Maximum=\"5\" Value=\"{x:Bind Total}\" />" +
+                "<ListView x:Name=\"Rows\" ItemsSource=\"{Binding Things}\"><ListView.ItemTemplate><DataTemplate><StackPanel>" +
+                "<Border Visibility=\"{Binding Note}\" /><TextBlock Text=\"{Binding Note}\" />" +
+                "</StackPanel></DataTemplate></ListView.ItemTemplate></ListView>" +
+                "</StackPanel>",
+                rootAttrs: "x:Class=\"App1.P2Page\" xmlns:local=\"using:App1\" xmlns:sys=\"using:System\""), sample: true, types: types);
+            Eq("SD10: byte Id text fits", "1", Attr(Named(r, "IdText"), "Text"));
+            Eq("SD11: image-like text slot is not a file URI", "image.png", Attr(Named(r, "Photo"), "Text"));
+            Eq("SD7: Name.ToUpper() shows the receiver", "Avery Chen", Attr(Named(r, "Upper"), "Text"));
+            Eq("SD7: String.Format(literal, X) shows X", "Avery Chen", Attr(Named(r, "Fmt3"), "Text"));
+            Eq("SD14: Values['Title'] reads as a Title", "Title", Attr(Named(r, "Idx"), "Text"));
+            var total = SamplePlanner.DoubleByName("Total", 0);
+            Eq("SD6: interpolation honors :N2 and {{ }}", ((decimal)total).ToString("N2") + " {x}", Attr(Named(r, "Fmt"), "Text"));
+            Eq("SD6: string.Format honors :N1 and {{", ((decimal)total).ToString("N1") + "{", Attr(Named(r, "Fmt2"), "Text"));
+            Check("SD13: Value stays within Maximum", double.TryParse(Attr(Named(r, "Small"), "Value"), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var v) && v is > 0 and <= 5, Attr(Named(r, "Small"), "Value"));
+            var rowsTag = Attr(Named(r, "Rows"), "Tag") ?? "";
+            Check("SD14: text slot beats an earlier visibility slot", rowsTag.Contains("\"Note\":\"") && !rowsTag.Contains("\"Note\":true"), rowsTag);
         }
 
         private static void Bb018UnresolvedConverters()
@@ -1881,6 +2240,13 @@ namespace Surface.Tests
             Eq("whitespace around '=' and ','", "My.Vms.Vm", DtdSpec("{d:DesignInstance   Type = f:Vm ,  CreateList = True }")?.TypeFullName);
             Eq("tab after the extension name", "My.Vms.Vm", DtdSpec("{d:DesignInstance\tType=f:Vm}")?.TypeFullName);
             Eq("extension without a prefix", "My.Vms.Vm", DtdSpec("{DesignInstance Type=f:Vm}")?.TypeFullName);
+            Eq("SD8: Type={x:Type f:Vm}", "My.Vms.Vm", DtdSpec("{d:DesignInstance Type={x:Type f:Vm}}")?.TypeFullName);
+            Eq("SD8: positional {x:Type TypeName=f:Vm}", "My.Vms.Vm", DtdSpec("{d:DesignInstance {x:Type TypeName=f:Vm}}")?.TypeFullName);
+            var specs = DesignTimeData.ExtractNestedSpecs(
+                $"<Page {DtdNs}><Grid x:Name=\"Mine\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" d:DataContext=\"{{d:DesignInstance f:A}}\"/>" +
+                "<Grid d:DataContext=\"{d:DesignInstance f:B}\"/></Page>");
+            Eq("SD2: nested specs keep x:Name, else generated", "Mine=My.Vms.A,__wxpDc0=My.Vms.B",
+                string.Join(",", specs.Select(s => $"{s.Name}={s.Spec.TypeFullName}")));
 
             // Named booleans.
             foreach (var (text, want) in new[] { ("True", true), ("true", true), ("TRUE", true), ("1", true), (" True ", true),

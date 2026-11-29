@@ -27,8 +27,8 @@ $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$vs = & $vswhere -latest -prerelease -version "[17.8,19.0)" -requires Microsoft.VisualStudio.Component.CoreEditor -format json | ConvertFrom-Json | Select-Object -First 1
-if (-not $vs) { throw "No Visual Studio 17.8+ found." }
+$vs = & $vswhere -latest -prerelease -version "[17.14,19.0)" -requires Microsoft.VisualStudio.Component.CoreEditor -format json | ConvertFrom-Json | Select-Object -First 1
+if (-not $vs) { throw "No Visual Studio 17.14+ found." }
 $devenv = Join-Path $vs.installationPath "Common7\IDE\devenv.exe"
 
 $productVsix = Join-Path $here "WinUIXamlPreview\bin\Debug\WinUIXamlPreview.vsix"

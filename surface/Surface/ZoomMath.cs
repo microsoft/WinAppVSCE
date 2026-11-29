@@ -27,4 +27,29 @@ internal static class ZoomMath
         double max = Math.Max(0, canvas * newZoom - viewport);
         return Math.Max(0, Math.Min(max, target));
     }
+
+    /// <summary>
+    /// LV2: the selection chip's top-left for a selection at (<paramref name="selLeft"/>, <paramref name="selTop"/>):
+    /// just above it, or inside its top when there's no room above, then clamped so the whole chip
+    /// (<paramref name="chipWidth"/> x <paramref name="chipHeight"/>) stays within the viewport.
+    /// </summary>
+    public static (double Left, double Top) ChipPosition(
+        double selLeft, double selTop, double chipWidth, double chipHeight, double viewportWidth, double viewportHeight)
+    {
+        double top = selTop - chipHeight - 2;
+        if (top < 0)
+        {
+            top = selTop + 2;
+        }
+        double left = selLeft;
+        if (viewportWidth > 0)
+        {
+            left = Math.Min(left, viewportWidth - chipWidth);
+        }
+        if (viewportHeight > 0)
+        {
+            top = Math.Min(top, viewportHeight - chipHeight);
+        }
+        return (Math.Max(0, left), Math.Max(0, top));
+    }
 }

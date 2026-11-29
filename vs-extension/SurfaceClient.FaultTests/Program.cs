@@ -185,6 +185,12 @@ namespace WinUIXamlPreview.FaultTests
                     Thread.Sleep(Timeout.Infinite);
                     return 0;
 
+                case "ready-noread":
+                    // BB PR2: a wedged surface that never reads its input again.
+                    SendReady(writer);
+                    Thread.Sleep(Timeout.Infinite);
+                    return 0;
+
                 case "ready-idle":
                 default:
                     SendReady(writer);
@@ -222,6 +228,7 @@ namespace WinUIXamlPreview.FaultTests
             MidStreamKillRaisesClosedOnce();
             RuntimeFatalErrorEndsLingeringProcess();
             SendAfterCloseIsSwallowed();
+            SendsToAStalledSurfaceNeverBlock();
             IntentionalDisposeSuppressesClosedAndIsIdempotent();
             HelloAdvertisesProtocolRange();
             HelloCarriesTheLaunchToken();
@@ -403,6 +410,33 @@ namespace WinUIXamlPreview.FaultTests
             h.Client.Dispose();
             Assert(name, !r1 && !r2 && !r3 && oneClosed,
                 $"returns={r1}/{r2}/{r3} (expect all false), closed={h.ClosedCount} (expect 1)");
+        }
+
+        private static void SendsToAStalledSurfaceNeverBlock()
+        {
+            const string name = "sends to a surface that stopped reading never block; the backlog faults once (PR2)";
+            using var h = new Harness("ready-noread");
+            try
+            {
+                h.Client.StartAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) { Fail(name, $"expected Ready, got {ex.GetType().Name}: {ex.Message}"); return; }
+
+            var big = "<Grid Tag=\"" + new string('x', 8 * 1024 * 1024) + "\"/>";
+            var sw = Stopwatch.StartNew();
+            var accepted = 0;
+            for (var i = 0; i < 12; i++)
+            {
+                if (h.Client.UpdateXaml(big)) accepted++;
+            }
+            var sendMs = sw.ElapsedMilliseconds;
+            var closed = h.WaitForClosed(1, TimeSpan.FromSeconds(5));
+            var reason = h.ClosedReason ?? "";
+            var refused = !h.Client.UpdateXaml("<Grid/>");
+            h.Client.Dispose();
+            Assert(name,
+                sendMs < 3000 && accepted >= 1 && accepted < 12 && closed && h.ClosedCount == 1 && reason.Contains("stopped reading") && refused,
+                $"sends took {sendMs} ms, accepted={accepted}, closed={h.ClosedCount}, reason='{reason}', refusedAfter={refused}");
         }
 
         private static void IntentionalDisposeSuppressesClosedAndIsIdempotent()

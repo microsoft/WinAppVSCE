@@ -10,53 +10,98 @@ using System.Threading.Tasks;
 namespace WinUIXamlPreview.Protocol
 {
     /// <summary>
-    /// WinAppSDK versions whose matched-host build already failed this VS session. Previews don't retry them
-    /// (no retry loop), and a failed background prebuild counts too. Thread-safe.
+    /// Matched-host builds (WinAppSDK version + owning project) that already failed this VS session. Previews
+    /// don't retry them (no retry loop), and a failed background prebuild counts too. Keyed per project
+    /// (BB PJ12): one project's broken build must not block another project on the same WinAppSDK version.
+    /// Thread-safe.
     /// </summary>
     internal static class FailedHostVersions
     {
-        private static readonly HashSet<string> Versions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> Failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> Retrying = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        public static bool Contains(string? version)
+        private static string? Key(string? version, string? project)
         {
             if (string.IsNullOrEmpty(version))
+            {
+                return null;
+            }
+
+            string path;
+            try { path = string.IsNullOrEmpty(project) ? "" : Path.GetFullPath(project); }
+            catch { path = project ?? ""; }
+            return version + "|" + path;
+        }
+
+        public static bool Contains(string? version, string? project)
+        {
+            var key = Key(version, project);
+            if (key == null)
             {
                 return false;
             }
 
-            lock (Versions)
+            lock (Failed)
             {
-                return Versions.Contains(version!);
+                return Failed.Contains(key);
             }
         }
 
-        public static void Add(string version)
+        public static void Add(string version, string? project)
         {
-            lock (Versions)
-            {
-                Versions.Add(version);
-            }
-        }
-
-        /// <summary>BB-025: forget a failure so the next preview (or an explicit Retry) builds again.</summary>
-        public static void Remove(string? version)
-        {
-            if (string.IsNullOrEmpty(version))
+            var key = Key(version, project);
+            if (key == null)
             {
                 return;
             }
 
-            lock (Versions)
+            lock (Failed)
             {
-                Versions.Remove(version!);
+                Failed.Add(key);
+                Retrying.Remove(key);
+            }
+        }
+
+        /// <summary>BB-025: forget a failure so the next preview (or an explicit Retry) builds again. BB PJ4: that
+        /// next build skips the host cache, so a corrupt cache entry can't fail the same way forever.</summary>
+        public static void Remove(string? version, string? project)
+        {
+            var key = Key(version, project);
+            if (key == null)
+            {
+                return;
+            }
+
+            lock (Failed)
+            {
+                if (Failed.Remove(key))
+                {
+                    Retrying.Add(key);
+                }
+            }
+        }
+
+        /// <summary>True once after <see cref="Remove"/> forgot a failure: the build being started is a retry.</summary>
+        public static bool TakeRetry(string? version, string? project)
+        {
+            var key = Key(version, project);
+            if (key == null)
+            {
+                return false;
+            }
+
+            lock (Failed)
+            {
+                return Retrying.Remove(key);
             }
         }
 
         internal static void ResetForTests()
         {
-            lock (Versions)
+            lock (Failed)
             {
-                Versions.Clear();
+                Failed.Clear();
+                Retrying.Clear();
             }
         }
     }
@@ -73,12 +118,12 @@ namespace WinUIXamlPreview.Protocol
         internal const int MaxProjects = 8;
 
         /// <summary>Whether <paramref name="plan"/> calls for building a matched host ahead of time.</summary>
-        public static bool ShouldPrebuild(HostSelection? plan, bool fullFidelityOn, Func<string, bool> failed) =>
+        public static bool ShouldPrebuild(HostSelection? plan, bool fullFidelityOn, Func<string, string, bool> failed) =>
             fullFidelityOn &&
             plan is { NeedsUpgrade: true, Upgrade: HostUpgradeKind.Build } &&
             !string.IsNullOrEmpty(plan.TargetVersion) &&
             !string.IsNullOrEmpty(plan.TargetProject) &&
-            !failed(plan.TargetVersion!);
+            !failed(plan.TargetVersion!, plan.TargetProject!);
 
         /// <summary>
         /// Prebuild for each of <paramref name="projects"/> in turn (one build at a time). Stops early when
@@ -156,7 +201,7 @@ namespace WinUIXamlPreview.Protocol
                 }
                 else
                 {
-                    FailedHostVersions.Add(version);
+                    FailedHostVersions.Add(version, plan.TargetProject);
                     log($"Prebuild: WinAppSDK {version} preview host build failed ({outcome.Error}); previews stay on the bundled host.");
                 }
             }

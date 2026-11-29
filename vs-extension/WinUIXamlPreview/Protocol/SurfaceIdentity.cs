@@ -1,10 +1,12 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -179,15 +181,37 @@ namespace WinUIXamlPreview.Protocol
 
             // Fast path: ask the OS directly (milliseconds) instead of spawning PowerShell and loading the
             // Appx module (~5 s+) just to learn the package is already registered at this folder.
-            if (!IsExperimental && IsRegisteredAt(surfaceDir))
+            string replace = "*";
+            if (!IsExperimental)
             {
-                lock (Gate)
+                var registered = RegisteredLocationsOverride != null ? RegisteredLocationsOverride() : GetRegisteredLocations();
+                if (registered != null)
                 {
-                    _registeredForDir = surfaceDir;
+                    var decision = Decide(surfaceDir, registered, IsUsableSurfaceDir, LiveSurfacesOverride ?? HasLiveSurfaces, ExtensionVersion, out var other);
+                    if (decision == IdentityDecision.Already)
+                    {
+                        lock (Gate)
+                        {
+                            _registeredForDir = surfaceDir;
+                        }
+                        log($"Identity: sparse package already registered for {surfaceDir} (fast check).");
+                        ReportAttempt("already-fast", null, sw);
+                        return true;
+                    }
+
+                    if (decision == IdentityDecision.Keep)
+                    {
+                        // PR3: another VS instance's (same or newer, or in-use) preview owns the shared identity.
+                        // Replacing it would end that instance's running previews, so leave it alone.
+                        log($"Identity: the preview identity is registered to another installation ({other}) that is " +
+                            "in use or not older than this one; not replacing it. Packaged (MSIX) custom types may not " +
+                            "resolve in this Visual Studio instance.");
+                        ReportAttempt("kept", null, sw);
+                        return false;
+                    }
+
+                    replace = decision == IdentityDecision.Replace ? NormalizeDir(other!) : string.Empty;
                 }
-                log($"Identity: sparse package already registered for {surfaceDir} (fast check).");
-                ReportAttempt("already-fast", null, sw);
-                return true;
             }
 
             string outcome;
@@ -200,7 +224,7 @@ namespace WinUIXamlPreview.Protocol
             }
             else
             {
-                ok = RunRegister(surfaceDir, manifest, log, out outcome, out failure);
+                ok = RunRegister(surfaceDir, manifest, replace, log, out outcome, out failure);
             }
 
             if (ok)
@@ -217,7 +241,7 @@ namespace WinUIXamlPreview.Protocol
 
         /// <summary>
         /// Raised after every real registration attempt (not for an in-process cache hit) with an outcome token
-        /// (no-payload, already-fast, already, registered, failed, timeout, no-powershell, error), the raw failure
+        /// (no-payload, already-fast, already, registered, kept, failed, timeout, no-powershell, error), the raw failure
         /// text when there is one, and the elapsed milliseconds. Any thread; handlers must not throw.
         /// </summary>
         public static event Action<string, string?, long>? RegistrationAttempted;
@@ -238,30 +262,33 @@ namespace WinUIXamlPreview.Protocol
         private static extern int GetPackagePathByFullName(string packageFullName, ref uint pathLength, StringBuilder? path);
 
         /// <summary>
-        /// True when a package of <see cref="FamilyName"/> is registered for the current user with its
-        /// (external) location equal to <paramref name="surfaceDir"/>. Any API failure returns false so the
-        /// caller falls back to the authoritative PowerShell check-then-register.
+        /// The external locations of every registered package of <see cref="FamilyName"/> for the current user
+        /// (empty when none), or null when the OS query fails (the caller then defers to the PowerShell step).
         /// </summary>
-        private static bool IsRegisteredAt(string surfaceDir)
+        private static List<string>? GetRegisteredLocations()
         {
             IntPtr names = IntPtr.Zero, buffer = IntPtr.Zero;
+            var locations = new List<string>();
             try
             {
                 uint count = 0, bufferLength = 0;
                 int rc = GetPackagesByPackageFamily(FamilyName, ref count, IntPtr.Zero, ref bufferLength, IntPtr.Zero);
+                if (rc == 0 && count == 0)
+                {
+                    return locations;
+                }
                 if (rc != ErrorInsufficientBuffer || count == 0)
                 {
-                    return false;
+                    return null;
                 }
 
                 names = Marshal.AllocHGlobal((int)count * IntPtr.Size);
                 buffer = Marshal.AllocHGlobal((int)bufferLength * sizeof(char));
                 if (GetPackagesByPackageFamily(FamilyName, ref count, names, ref bufferLength, buffer) != 0)
                 {
-                    return false;
+                    return null;
                 }
 
-                var want = Path.GetFullPath(surfaceDir).TrimEnd('\\');
                 for (int i = 0; i < count; i++)
                 {
                     var fullName = Marshal.PtrToStringUni(Marshal.ReadIntPtr(names, i * IntPtr.Size));
@@ -273,25 +300,22 @@ namespace WinUIXamlPreview.Protocol
                     uint len = 0;
                     if (GetPackagePathByFullName(fullName, ref len, null) != ErrorInsufficientBuffer || len == 0)
                     {
-                        continue;
+                        return null;
                     }
                     var path = new StringBuilder((int)len);
                     if (GetPackagePathByFullName(fullName, ref len, path) != 0)
                     {
-                        continue;
+                        return null;
                     }
 
-                    if (string.Equals(Path.GetFullPath(path.ToString()).TrimEnd('\\'), want, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return true;
-                    }
+                    locations.Add(path.ToString());
                 }
 
-                return false;
+                return locations;
             }
             catch
             {
-                return false;
+                return null;
             }
             finally
             {
@@ -300,7 +324,176 @@ namespace WinUIXamlPreview.Protocol
             }
         }
 
-        private static bool RunRegister(string surfaceDir, string manifest, Action<string> log, out string outcome, out string? failure)
+        internal enum IdentityDecision { Already, Register, Replace, Keep }
+
+        /// <summary>Test seam: replaces the OS lookup of the registered package's external locations.</summary>
+        internal static Func<IReadOnlyList<string>?>? RegisteredLocationsOverride = null;
+
+        /// <summary>Test seam: replaces the "are surfaces running from this folder" process scan.</summary>
+        internal static Func<string, bool>? LiveSurfacesOverride = null;
+
+        /// <summary>
+        /// PR3: the identity package is shared by every installation of this extension for the user (e.g. two VS
+        /// instances or hives with different extension folders), and replacing it ends the other installation's
+        /// running identity surfaces. Replace it only when its folder is gone/unusable, or it is older than ours
+        /// and nothing is running from it; otherwise keep it, so two installations never fight over it.
+        /// </summary>
+        internal static IdentityDecision Decide(
+            string ourDir,
+            IReadOnlyList<string> registered,
+            Func<string, bool> usable,
+            Func<string, bool> live,
+            Func<string, Version?> version,
+            out string? other)
+        {
+            other = null;
+            var want = NormalizeDir(ourDir);
+            foreach (var r in registered)
+            {
+                if (string.Equals(NormalizeDir(r), want, StringComparison.OrdinalIgnoreCase))
+                {
+                    return IdentityDecision.Already;
+                }
+            }
+
+            if (registered.Count == 0)
+            {
+                return IdentityDecision.Register;
+            }
+
+            other = registered[0];
+            if (!usable(other))
+            {
+                return IdentityDecision.Replace;
+            }
+
+            if (live(other))
+            {
+                return IdentityDecision.Keep;
+            }
+
+            var theirs = version(other);
+            var ours = version(ourDir);
+            return theirs != null && ours != null && theirs < ours ? IdentityDecision.Replace : IdentityDecision.Keep;
+        }
+
+        private static string NormalizeDir(string dir)
+        {
+            try { return Path.GetFullPath(dir).TrimEnd('\\'); }
+            catch { return dir.TrimEnd('\\'); }
+        }
+
+        /// <summary>A surface folder another installation could still launch with identity.</summary>
+        internal static bool IsUsableSurfaceDir(string dir)
+        {
+            try
+            {
+                return Directory.Exists(dir)
+                    && File.Exists(Path.Combine(dir, "Surface.exe"))
+                    && File.Exists(Path.Combine(dir, ManifestFileName));
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// The version of the extension that ships <paramref name="surfaceDir"/> (from the extension.vsixmanifest in
+        /// its parent folder), or null when it can't be read. The package's own version never changes (1.0.0.0).
+        /// </summary>
+        internal static Version? ExtensionVersion(string surfaceDir)
+        {
+            try
+            {
+                var parent = Path.GetDirectoryName(NormalizeDir(surfaceDir));
+                var vsixManifest = parent == null ? null : Path.Combine(parent, "extension.vsixmanifest");
+                if (vsixManifest == null || !File.Exists(vsixManifest))
+                {
+                    return null;
+                }
+
+                var m = Regex.Match(File.ReadAllText(vsixManifest), "<Identity\\b[^>]*\\bVersion\\s*=\\s*\"([^\"]+)\"");
+                return m.Success && Version.TryParse(m.Groups[1].Value, out var v) ? v : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>True when a Surface.exe launched from <paramref name="surfaceDir"/> is running (any session owner).</summary>
+        private static bool HasLiveSurfaces(string surfaceDir)
+        {
+            var want = Path.Combine(NormalizeDir(surfaceDir), "Surface.exe");
+            Process[] procs;
+            try
+            {
+                procs = Process.GetProcessesByName("Surface");
+            }
+            catch
+            {
+                return true; // can't tell: assume in use rather than risk ending another instance's previews
+            }
+
+            bool live = false;
+            foreach (var p in procs)
+            {
+                try
+                {
+                    if (!live && string.Equals(ImagePath(p.Id), want, StringComparison.OrdinalIgnoreCase))
+                    {
+                        live = true;
+                    }
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    p.Dispose();
+                }
+            }
+
+            return live;
+        }
+
+        private const uint ProcessQueryLimitedInformation = 0x1000;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint access, bool inheritHandle, int processId);
+
+        [DllImport("kernel32.dll")]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder exeName, ref int size);
+
+        private static string? ImagePath(int pid)
+        {
+            var h = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+            if (h == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            try
+            {
+                var sb = new StringBuilder(1024);
+                int size = sb.Capacity;
+                return QueryFullProcessImageName(h, 0, sb, ref size) ? sb.ToString(0, size) : null;
+            }
+            finally
+            {
+                CloseHandle(h);
+            }
+        }
+
+        /// <param name="replace">
+        /// The only other external location this step may replace ("" = none, "*" = any, when the OS lookup failed).
+        /// A registration found elsewhere (e.g. another VS instance registered it meanwhile) is kept (WXP:KEPT).
+        /// </param>
+        private static bool RunRegister(string surfaceDir, string manifest, string replace, Action<string> log, out string outcome, out string? failure)
         {
             outcome = "error";
             failure = null;
@@ -314,9 +507,10 @@ namespace WinUIXamlPreview.Protocol
             script += "\ntry { Invoke-ExperimentalSurfaceRegistration -SurfaceDir $env:WXP_EXTLOC -Manifest $env:WXP_MANIFEST; exit 0 } catch { Write-Output ('WXP:ERROR ' + $_.Exception.Message); exit 1 }\n";
 #else
             // Idempotent check-then-register in one Windows PowerShell invocation, printing a status token we
-            // parse. Re-registers when the recorded external location differs from the current one (e.g. after
-            // a VSIX update relocated the extension folder). Paths are passed via environment variables to
-            // avoid any quoting/escaping pitfalls.
+            // parse. Replaces a registration at another external location only when it is the one the caller
+            // decided may be replaced (see Decide: e.g. a VSIX update relocated the extension folder); another
+            // installation's live registration is kept. Paths are passed via environment variables to avoid any
+            // quoting/escaping pitfalls.
             const string script =
                 "$ErrorActionPreference='Stop';" +
                 "$name='" + PackageName + "';" +
@@ -324,7 +518,10 @@ namespace WinUIXamlPreview.Protocol
                 "  $loc=[System.IO.Path]::GetFullPath($env:WXP_EXTLOC).TrimEnd('\\');" +
                 "  $man=[System.IO.Path]::GetFullPath($env:WXP_MANIFEST);" +
                 "  $p=Get-AppxPackage -Name $name -ErrorAction SilentlyContinue;" +
-                "  if($p -and $p.InstallLocation -and ([System.IO.Path]::GetFullPath($p.InstallLocation)).TrimEnd('\\') -ieq $loc){ Write-Output 'WXP:ALREADY'; exit 0 }" +
+                "  $cur='';" +
+                "  if($p -and $p.InstallLocation){ $cur=([System.IO.Path]::GetFullPath($p.InstallLocation)).TrimEnd('\\') }" +
+                "  if($p -and $cur -ieq $loc){ Write-Output 'WXP:ALREADY'; exit 0 }" +
+                "  if($p -and $cur -and $env:WXP_REPLACE -ne '*' -and $cur -ine $env:WXP_REPLACE){ Write-Output 'WXP:KEPT'; exit 0 }" +
                 "  if($p){ Remove-AppxPackage -Package $p.PackageFullName -ErrorAction SilentlyContinue }" +
                 "  Add-AppxPackage -Register $man -ExternalLocation $loc -ErrorAction Stop;" +
                 "  Write-Output 'WXP:REGISTERED'; exit 0" +
@@ -345,6 +542,7 @@ namespace WinUIXamlPreview.Protocol
                 };
                 psi.EnvironmentVariables["WXP_EXTLOC"] = surfaceDir;
                 psi.EnvironmentVariables["WXP_MANIFEST"] = manifest;
+                psi.EnvironmentVariables["WXP_REPLACE"] = replace;
 
                 using (var proc = Process.Start(psi))
                 {
@@ -385,6 +583,14 @@ namespace WinUIXamlPreview.Protocol
                         log($"Identity: sparse package already registered for {surfaceDir}.");
                         outcome = "already";
                         return true;
+                    }
+
+                    if (proc.ExitCode == 0 && outText == "WXP:KEPT")
+                    {
+                        log("Identity: another installation registered the preview identity meanwhile; not replacing it. " +
+                            "Packaged (MSIX) custom types may not resolve in this Visual Studio instance.");
+                        outcome = "kept";
+                        return false;
                     }
 
                     if (proc.ExitCode == 0 && outText == "WXP:REGISTERED")

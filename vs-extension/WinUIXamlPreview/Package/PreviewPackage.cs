@@ -373,6 +373,7 @@ namespace WinUIXamlPreview
                 PreviewPackageState.ShutdownAll();
                 PreviewPackageState.EditorTracker?.Dispose();
                 PreviewPackageState.EditorTracker = null;
+                Log.Flush(1000);
             }
 
             base.Dispose(disposing);

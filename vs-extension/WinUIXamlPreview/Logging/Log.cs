@@ -1,7 +1,10 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
 using System.IO;
+using System.Text;
+using System.Threading;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 using Task = System.Threading.Tasks.Task;
@@ -12,13 +15,13 @@ namespace WinUIXamlPreview.Logging
     /// Lightweight logger that writes to a dedicated Output pane ("WinUI XAML Preview"), to the
     /// debugger, AND to a rolling log file on disk. The file sink is critical for debugging in
     /// constrained environments (VMs / RDP) where reading the Output pane in the live VS UI is
-    /// impractical — the file can be read out-of-band while VS keeps running. All VS-thread work is
-    /// marshaled through the shared JoinableTaskFactory. Safe to call from any thread.
+    /// impractical — the file can be read out-of-band while VS keeps running. <see cref="Write"/> only
+    /// queues: <see cref="LogFileSink"/> writes batches on a background thread, and the Output pane gets one
+    /// JoinableTaskFactory hop per batch. Safe to call from any thread.
     /// </summary>
     internal static class Log
     {
-        private static IVsOutputWindowPane? _pane;
-        private static readonly object Gate = new object();
+        private static volatile IVsOutputWindowPane? _pane;
 
         /// <summary>
         /// Absolute path of the on-disk log. Exposed so the package can echo it at startup, making
@@ -44,49 +47,26 @@ namespace WinUIXamlPreview.Logging
 
         /// <summary>BB-049: cap the log so it can't grow forever (it holds user paths).</summary>
         internal const long MaxLogBytes = 5L * 1024 * 1024;
-        private const int RotateCheckEvery = 500;
-        private static int _writesSinceCheck;
 
-        /// <summary>
-        /// When <paramref name="path"/> exceeds <paramref name="maxBytes"/>, move it to <c>name.1.ext</c>
-        /// (replacing any previous one), so at most two capped files exist. Never throws.
-        /// </summary>
-        internal static void RotateIfLarge(string path, long maxBytes)
+        // SH8/SH9: file I/O happens on one background writer, serialized across VS instances by a named mutex.
+        private static readonly LogFileSink Sink = CreateSink();
+
+        // Output-pane text waiting for the next UI-thread hop; one hop drains everything queued so far.
+        private static readonly ConcurrentQueue<string> PaneQueue = new ConcurrentQueue<string>();
+        private static int _paneHopScheduled;
+
+        private static LogFileSink CreateSink()
         {
-            try
-            {
-                var info = new FileInfo(path);
-                if (!info.Exists || info.Length <= maxBytes)
-                {
-                    return;
-                }
-
-                var backup = Path.Combine(
-                    Path.GetDirectoryName(path) ?? string.Empty,
-                    Path.GetFileNameWithoutExtension(path) + ".1" + Path.GetExtension(path));
-                if (File.Exists(backup))
-                {
-                    File.Delete(backup);
-                }
-
-                File.Move(path, backup);
-            }
-            catch
-            {
-                // another writer holds it; try again later
-            }
+            var sink = new LogFileSink(LogFilePath, MaxLogBytes) { Mirror = MirrorToPane };
+            AppDomain.CurrentDomain.ProcessExit += (_, __) => sink.Flush(1000);
+            return sink;
         }
 
         public static async Task InitializeAsync(IAsyncServiceProvider services)
         {
-            lock (Gate)
-            {
-                RotateIfLarge(LogFilePath, MaxLogBytes);
-            }
-
             // Start every VS session with a clear marker so stale content is never confusing.
-            WriteToFile($"===== WinUI XAML Preview session start (pid {System.Diagnostics.Process.GetCurrentProcess().Id}) =====");
-            WriteToFile($"log file: {LogFilePath}");
+            Sink.Enqueue($"===== WinUI XAML Preview session start (pid {System.Diagnostics.Process.GetCurrentProcess().Id}) =====");
+            Sink.Enqueue($"log file: {LogFilePath}");
 
             try
             {
@@ -95,57 +75,69 @@ namespace WinUIXamlPreview.Logging
                 {
                     var guid = PackageGuids.OutputPaneGuid;
                     outputWindow.CreatePane(ref guid, "WinUI XAML Preview", 1, 1);
-                    outputWindow.GetPane(ref guid, out _pane);
+                    outputWindow.GetPane(ref guid, out var pane);
+                    _pane = pane;
                 }
             }
             catch (Exception ex)
             {
-                WriteToFile("Log init (output pane) failed: " + ex);
+                Sink.Enqueue("Log init (output pane) failed: " + ex);
                 System.Diagnostics.Debug.WriteLine("[WinUIXamlPreview] Log init failed: " + ex);
             }
         }
 
+        /// <summary>Queue a line for the file and Output pane. Never blocks on I/O or the UI thread.</summary>
         public static void Write(string message)
         {
             var line = $"[{DateTime.Now:HH:mm:ss.fff}] {message}";
             System.Diagnostics.Debug.WriteLine("[WinUIXamlPreview] " + line);
-            WriteToFile(line);
+            Sink.Enqueue(line);
+        }
 
+        /// <summary>
+        /// Wait until everything logged so far is on disk (up to <paramref name="timeoutMs"/>). Call before reading
+        /// preview.log in-process and on package dispose.
+        /// </summary>
+        public static bool Flush(int timeoutMs = 2000) => Sink.Flush(timeoutMs);
+
+        // Runs on the log writer thread, once per drained batch.
+        private static void MirrorToPane(string text)
+        {
             var pane = _pane;
             if (pane == null)
             {
                 return;
             }
 
-            _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+            PaneQueue.Enqueue(text);
+            if (Interlocked.Exchange(ref _paneHopScheduled, 1) != 0)
             {
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                lock (Gate)
-                {
-                    pane.OutputStringThreadSafe(line + Environment.NewLine);
-                }
-            });
-        }
+                return;
+            }
 
-        private static void WriteToFile(string line)
-        {
-            try
+            ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
             {
-                lock (Gate)
+                try
                 {
-                    if (++_writesSinceCheck >= RotateCheckEvery)
+                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                    Interlocked.Exchange(ref _paneHopScheduled, 0);
+                    var sb = new StringBuilder();
+                    while (PaneQueue.TryDequeue(out var chunk))
                     {
-                        _writesSinceCheck = 0;
-                        RotateIfLarge(LogFilePath, MaxLogBytes);
+                        sb.Append(chunk);
                     }
 
-                    File.AppendAllText(LogFilePath, line + Environment.NewLine);
+                    if (sb.Length > 0)
+                    {
+                        pane.OutputStringThreadSafe(sb.ToString());
+                    }
                 }
-            }
-            catch
-            {
-                // Never let logging throw into caller paths.
-            }
+                catch
+                {
+                    // VS shutting down; the file still has the lines.
+                    Interlocked.Exchange(ref _paneHopScheduled, 0);
+                }
+            }).FileAndForget("winuixamlpreview/log-pane");
         }
     }
 }

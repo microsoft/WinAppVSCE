@@ -273,14 +273,27 @@ internal static class HostPayload
         path.StartsWith(parent.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     // Only for invocation-owned paths. Never traverse a directory junction/symlink during cleanup.
+    // Read-only entries (copied from TFS/Perforce checkouts) are made writable first; File.Delete refuses them.
     public static void DeleteOwnedDirectory(string path)
     {
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
+        var attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReparsePoint) == 0)
         {
-            foreach (var file in Directory.GetFiles(path)) File.Delete(file);
+            foreach (var file in Directory.GetFiles(path))
+            {
+                ClearReadOnly(file);
+                File.Delete(file);
+            }
             foreach (var child in Directory.GetDirectories(path)) DeleteOwnedDirectory(child);
         }
+        if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
         Directory.Delete(path);
+    }
+
+    public static void ClearReadOnly(string file)
+    {
+        var attributes = File.GetAttributes(file);
+        if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(file, attributes & ~FileAttributes.ReadOnly);
     }
 
     public const string TrashPrefix = ".trash-";

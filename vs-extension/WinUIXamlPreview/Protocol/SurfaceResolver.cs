@@ -12,11 +12,18 @@ namespace WinUIXamlPreview.Protocol
     /// 2. <c>WINUI_SURFACE_EXE</c> environment variable,
     /// 3. the copy bundled inside the installed extension (<c>&lt;extensionDir&gt;\Surface\Surface.exe</c>) —
     ///    this is what makes an installed VSIX "just work" on any project,
-    /// 4. walk up from <paramref name="nearPath"/> (e.g. the active document) looking for a
-    ///    <c>surface\Surface\bin\**\Surface.exe</c> build output, newest wins (dev/F5 convenience).
+    /// 4. Debug builds only: walk up from <paramref name="nearPath"/> (e.g. the active document) looking for a
+    ///    <c>surface\Surface\bin\**\Surface.exe</c> build output, newest wins (dev/F5 convenience). Never in Release:
+    ///    a cloned repository could otherwise supply an executable we would run (BB PR4).
     /// </summary>
     internal static class SurfaceResolver
     {
+#if DEBUG
+        internal static readonly bool SearchesNearDocument = true;
+#else
+        internal static readonly bool SearchesNearDocument = false;
+#endif
+
         public static string? Resolve(string? preferred, string? nearPath, Action<string>? log = null)
         {
             log ??= _ => { };
@@ -39,6 +46,11 @@ namespace WinUIXamlPreview.Protocol
             {
                 log($"Surface resolved from installed extension: {bundled}");
                 return bundled;
+            }
+
+            if (!SearchesNearDocument)
+            {
+                return null;
             }
 
             var found = SearchUpwards(nearPath, log);

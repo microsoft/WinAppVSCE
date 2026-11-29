@@ -78,7 +78,8 @@ internal sealed class UidStrings
 
     internal static IReadOnlyDictionary<string, string> ReadResw(string path)
     {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        // MRT resolves resource names case-insensitively.
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var doc = XDocument.Load(path);
         foreach (var data in doc.Root?.Elements("data") ?? Enumerable.Empty<XElement>())
         {

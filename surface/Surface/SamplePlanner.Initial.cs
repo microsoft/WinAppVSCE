@@ -18,7 +18,8 @@ internal static partial class SamplePlanner
     /// <summary>A proven initial value: a constant (<c>bool</c>, number, string, null) or an enum member name.</summary>
     internal readonly record struct Initial(object? Value, string? EnumMember, bool IsDefault = false);
 
-    private static readonly Dictionary<(SampleTypeModel, ISymbol), Initial?> InitialCache = new();
+    // BB SD9: per model, so a model (and its Roslyn compilation) is collectable once the planner drops it.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SampleTypeModel, Dictionary<ISymbol, Initial?>> InitialCache = new();
 
     /// <summary>The proven initial value of the member a simple page-scope path ends at, or null when unknown.</summary>
     private static Initial? InitialOfPath(Context ctx, string? path)
@@ -49,9 +50,10 @@ internal static partial class SamplePlanner
             return null;
         }
 
-        lock (InitialCache)
+        var cache = InitialCache.GetValue(model, _ => new Dictionary<ISymbol, Initial?>(SymbolEqualityComparer.Default));
+        lock (cache)
         {
-            if (InitialCache.TryGetValue((model, symbol), out var cached))
+            if (cache.TryGetValue(symbol, out var cached))
             {
                 return cached;
             }
@@ -67,13 +69,9 @@ internal static partial class SamplePlanner
             result = null;
         }
 
-        lock (InitialCache)
+        lock (cache)
         {
-            if (InitialCache.Count > 4096)
-            {
-                InitialCache.Clear();
-            }
-            InitialCache[(model, symbol)] = result;
+            cache[symbol] = result;
         }
         return result;
     }
@@ -183,6 +181,10 @@ internal static partial class SamplePlanner
                 {
                     continue;
                 }
+                if (written is null && !UnresolvedWriteTargets(asg, semantic, symbol.ContainingType))
+                {
+                    continue; // BB SD1: an unresolved X = … on some other object (an InfoBar's IsOpen), not this member
+                }
 
                 var method = asg.FirstAncestorOrSelf<BaseMethodDeclarationSyntax>();
                 if (IsEventHandlerCode(asg.Right, method))
@@ -220,6 +222,32 @@ internal static partial class SamplePlanner
 
     private static bool IsLoadMethod(string name) =>
         System.Text.RegularExpressions.Regex.IsMatch(name, "^On(NavigatedTo|Loaded|Launched|Activated)$|Loaded$|^Load|^Initiali[sz]e");
+
+    /// <summary>
+    /// Whether an assignment whose target didn't resolve (a toolkit-generated property the model lacks) writes a member
+    /// of <paramref name="owner"/>: a bare name or <c>this.X</c> inside that type, or <c>expr.X</c> where expr is typed
+    /// as it. A write on another object whose type is unknown (a page's named control) doesn't count.
+    /// </summary>
+    private static bool UnresolvedWriteTargets(AssignmentExpressionSyntax asg, SemanticModel semantic, INamedTypeSymbol owner)
+    {
+        static bool Is(ITypeSymbol? t, INamedTypeSymbol owner)
+        {
+            for (var cur = t; cur is not null; cur = cur.BaseType)
+            {
+                if (SymbolEqualityComparer.Default.Equals(cur.OriginalDefinition, owner.OriginalDefinition)) return true;
+            }
+            return false;
+        }
+
+        var enclosing = asg.FirstAncestorOrSelf<TypeDeclarationSyntax>() is { } td ? semantic.GetDeclaredSymbol(td) : null;
+        return asg.Left switch
+        {
+            IdentifierNameSyntax => Is(enclosing, owner),
+            MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } => Is(enclosing, owner),
+            MemberAccessExpressionSyntax ma => Is(semantic.GetTypeInfo(ma.Expression).Type, owner),
+            _ => false,
+        };
+    }
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SampleTypeModel, Dictionary<string, List<AssignmentExpressionSyntax>>> Assignments = new();
 

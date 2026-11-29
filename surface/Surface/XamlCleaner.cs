@@ -131,8 +131,10 @@ internal static class XamlCleaner
 
     // Rule 7c: a Converter={StaticResource key} / {ThemeResource key} clause inside a binding, with an
     // optional leading and/or trailing comma so it can be excised from any position in the argument list.
+    // The key may itself be a nested markup extension ({StaticResource {x:Null}}); match it whole so the
+    // clause's braces stay balanced when it is stripped (TX14).
     private static readonly Regex ConverterClause =
-        new(@"(?<lead>,\s*)?Converter\s*=\s*\{\s*(?:[\w]+:)?(?:Static|Theme)Resource\s+(?<key>[^}]+?)\s*\}(?<trail>\s*,)?",
+        new(@"(?<lead>,\s*)?Converter\s*=\s*\{\s*(?:[\w]+:)?(?:Static|Theme)Resource\s+(?<key>\{[^{}]*\}|[^{}]+?)\s*\}(?<trail>\s*,)?",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>Entry in <c>forcePlaceholderTypes</c> that placeholders every custom (non-resource) element.</summary>
@@ -232,6 +234,19 @@ internal static class XamlCleaner
             // Sample data is planned on the untouched document: it needs x:Class and x:DataType, which the rules drop.
             var samples = sampleData ? SamplePlanner.Plan(root, sampleTypes) : null;
 
+            // BB SD2: a nested d:DataContext is applied after load by finding its element by name (RenderHost), so
+            // one without a name gets the generated name DesignTimeData computes for the same raw markup.
+            if (designValues)
+            {
+                foreach (var (el, name, generated) in DesignTimeData.NestedContexts(root))
+                {
+                    if (generated)
+                    {
+                        el.SetAttributeValue(Xaml + "Name", name);
+                    }
+                }
+            }
+
             // Rule 1: an x:Class names a compiler-generated partial that does not exist at runtime and
             // is invalid for XamlReader.Load on ANY element. On the root, dropping it makes the root
             // directly constructible; a stray x:Class on a NON-root element (e.g. an inner
@@ -297,6 +312,24 @@ internal static class XamlCleaner
                 el.Remove();
             }
 
+            // Rule 5b (BB TX1): every other mc:Ignorable prefix (e.g. a Blend or tooling namespace). Rule 5 drops
+            // mc:Ignorable itself, so the parser would then reject that namespace's elements and attributes.
+            var ignorable = IgnorableNamespaces(root);
+            if (ignorable.Count > 0)
+            {
+                foreach (var el in root.Descendants().Where(e => ignorable.Contains(e.Name.Namespace)).ToList())
+                {
+                    el.Remove();
+                }
+                foreach (var el in root.DescendantsAndSelf())
+                {
+                    foreach (var a in el.Attributes().Where(a => !a.IsNamespaceDeclaration && ignorable.Contains(a.Name.Namespace)).ToList())
+                    {
+                        a.Remove();
+                    }
+                }
+            }
+
             // Rule 9 (BB-051): a WebView2 would navigate to its real Source (network access from the design surface),
             // so it always previews as a labelled placeholder that keeps its layout.
             foreach (var el in root.Descendants(Pres + "WebView2").ToList())
@@ -351,9 +384,10 @@ internal static class XamlCleaner
             // Rule 8: a Setter whose Value was dropped above (Rule 6/2) is invalid and fails the whole
             // document ("Cannot add instance of type Setter to SetterBaseCollection"); drop the Setter so
             // its Style just lacks that one property.
-            foreach (var setter in root.Descendants(Pres + "Setter").ToList())
+            foreach (var setter in root.Descendants().Where(e => e.Name.LocalName == "Setter" && IsPresentationNs(e.Name.Namespace)).ToList())
             {
-                if (setter.Attribute("Value") is null && setter.Element(Pres + "Setter.Value") is null)
+                // BB TX4: a conditional-namespace <c8:Setter> (presentation?IsApiContractPresent(...)) is a Setter too.
+                if (setter.Attribute("Value") is null && !setter.Elements().Any(c => c.Name.LocalName == "Setter.Value"))
                 {
                     setter.Remove();
                 }
@@ -365,7 +399,8 @@ internal static class XamlCleaner
             {
                 foreach (var decl in el.Attributes()
                              .Where(a => a.IsNamespaceDeclaration &&
-                                         (a.Value == Design.NamespaceName || a.Value == Mc.NamespaceName))
+                                         (a.Value == Design.NamespaceName || a.Value == Mc.NamespaceName ||
+                                          ignorable.Contains(XNamespace.Get(a.Value))))
                              .ToList())
                 {
                     decl.Remove();
@@ -402,6 +437,33 @@ internal static class XamlCleaner
             // Any unexpected transform failure: fall back to the original document.
             return rawXaml;
         }
+    }
+
+    private static bool IsPresentationNs(XNamespace ns) =>
+        ns == Pres || ns.NamespaceName.StartsWith(Pres.NamespaceName + "?", StringComparison.Ordinal);
+
+    /// <summary>Namespaces named by any <c>mc:Ignorable</c> in the document, other than the ones the cleaner
+    /// already handles (d:) or that the page really needs (presentation, x:).</summary>
+    private static HashSet<XNamespace> IgnorableNamespaces(XElement root)
+    {
+        var set = new HashSet<XNamespace>();
+        foreach (var el in root.DescendantsAndSelf())
+        {
+            if (el.Attribute(Mc + "Ignorable")?.Value is not { } list)
+            {
+                continue;
+            }
+            foreach (var prefix in list.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var ns = el.GetNamespaceOfPrefix(prefix);
+                if (ns is null || ns == Design || ns == Mc || ns == Xaml || IsPresentationNs(ns))
+                {
+                    continue;
+                }
+                set.Add(ns);
+            }
+        }
+        return set;
     }
 
     private static void CleanElementAttributes(
@@ -723,17 +785,21 @@ internal static class XamlCleaner
                 continue;
             }
 
+            // Inline text sets only the content property (TX7); other x:Uid properties still apply.
             bool hasText = el.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value));
+            var inlineProp = hasText ? ContentPropertyOf(type) : null;
             var prefix = uid + ".";
             foreach (var entry in strings!)
             {
-                if (!entry.Key.StartsWith(prefix, StringComparison.Ordinal))
+                // MRT matches resource names case-insensitively (TX7).
+                if (!entry.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
                 var prop = entry.Key.Substring(prefix.Length);
-                if (prop.Length == 0 || prop.IndexOfAny(new[] { '.', '[' }) >= 0 || hasText ||
-                    el.Elements().Any(c => c.Name.LocalName.EndsWith("." + prop, StringComparison.Ordinal)))
+                if (prop.Length == 0 || prop.IndexOfAny(new[] { '.', '[' }) >= 0 ||
+                    (hasText && IsInlineContentProperty(prop, inlineProp)) ||
+                    el.Elements().Any(c => c.Name.LocalName.EndsWith("." + prop, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
@@ -741,7 +807,7 @@ internal static class XamlCleaner
                 PropertyInfo? info;
                 try
                 {
-                    info = type.GetProperty(prop, BindingFlags.Public | BindingFlags.Instance);
+                    info = type.GetProperty(prop, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
                 }
                 catch (AmbiguousMatchException)
                 {
@@ -753,9 +819,46 @@ internal static class XamlCleaner
                 }
 
                 // A leading '{' would be read as a markup extension; "{}" escapes it.
-                el.SetAttributeValue(prop, entry.Value.StartsWith("{", StringComparison.Ordinal) ? "{}" + entry.Value : entry.Value);
+                el.SetAttributeValue(info.Name, entry.Value.StartsWith("{", StringComparison.Ordinal) ? "{}" + entry.Value : entry.Value);
             }
         }
+    }
+
+    /// <summary>True when inline text already sets <paramref name="prop"/>: the content property, or Text/Content
+    /// (a TextBlock's inline text fills Inlines, which is what its Text would set).</summary>
+    private static bool IsInlineContentProperty(string prop, string? contentProp) =>
+        string.Equals(prop, contentProp, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(prop, "Text", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(prop, "Content", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The XAML content-property name of <paramref name="t"/> (or a base type), or null.</summary>
+    private static string? ContentPropertyOf(Type t)
+    {
+        try
+        {
+            for (Type? cur = t; cur != null; cur = cur.BaseType)
+            {
+                // By name: some types carry the legacy Windows.UI.Xaml.Markup.ContentPropertyAttribute.
+                foreach (var data in cur.GetCustomAttributesData())
+                {
+                    if (data.AttributeType.Name != "ContentPropertyAttribute")
+                    {
+                        continue;
+                    }
+                    foreach (var arg in data.NamedArguments)
+                    {
+                        if (arg.MemberName == "Name" && arg.TypedValue.Value is string name)
+                        {
+                            return name;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+        return null;
     }
 
     private static readonly Regex XamlIdentifier =
@@ -830,45 +933,62 @@ internal static class XamlCleaner
         try
         {
             // Mask comments and processing instructions so a tag inside one can't be mistaken for the root.
-            var masked = Regex.Replace(raw, @"<!--.*?-->|<\?.*?\?>", m => new string(' ', m.Length), RegexOptions.Singleline);
-            var root = Regex.Match(masked, @"<\s*(?<pfx>[\w.]+:)?(?<name>\w+)(?=[\s/>])");
+            var masked = Regex.Replace(raw, @"<!--.*?-->|<\?.*?\?>", m => new string(' ', m.Length), RegexOptions.Singleline, RegexTimeout);
+            var root = Regex.Match(masked, @"<\s*(?<pfx>[\w.]+:)?(?<name>\w+)(?=[\s/>])", RegexOptions.None, RegexTimeout);
             if (!root.Success || !WindowRootNames.Contains(root.Groups["name"].Value)) return null;
 
             int tagEnd = FindTagEnd(masked, root.Index);
             if (tagEnd < 0) return null;
             var startTag = raw.Substring(root.Index, tagEnd + 1 - root.Index);
-            if (!Regex.IsMatch(startTag, @"\sxmlns\s*=\s*([""'])" + Regex.Escape(Pres.NamespaceName) + @"\1")) return null;
+            if (!Regex.IsMatch(startTag, @"\sxmlns\s*=\s*([""'])" + Regex.Escape(Pres.NamespaceName) + @"\1", RegexOptions.None, RegexTimeout)) return null;
 
             var qname = root.Groups["pfx"].Value + root.Groups["name"].Value;
             var sb = new System.Text.StringBuilder(raw);
 
             // Unprefixed attributes on a window are window properties/events; keep xmlns and x:/d:/mc: ones.
-            foreach (Match a in Regex.Matches(startTag, @"(?<=\s)(?<n>[\w.]+)\s*=\s*(?<q>[""']).*?\k<q>", RegexOptions.Singleline))
+            foreach (Match a in Regex.Matches(startTag, @"(?<=\s)(?<n>[\w.]+)\s*=\s*(?<q>[""']).*?\k<q>", RegexOptions.Singleline, RegexTimeout))
             {
                 if (a.Groups["n"].Value == "xmlns") continue;
                 Blank(sb, root.Index + a.Index, a.Length);
             }
 
             var selfClosing = startTag.EndsWith("/>", StringComparison.Ordinal);
-            var propPattern = @"<" + Regex.Escape(qname) + @"\.(?<p>\w+)\b[^>]*?(?:/>|>.*?</" + Regex.Escape(qname) + @"\.\k<p>\s*>)";
             var renames = new List<(int Index, int Length, string Text)>();
             if (!selfClosing)
             {
-                foreach (Match pe in Regex.Matches(masked, propPattern, RegexOptions.Singleline))
+                // TX13: a linear scan, not a lazy-".*?" regex, which backtracked quadratically over thousands of
+                // unclosed <Window.X> elements. Each property element runs to the first matching close tag after it.
+                var closes = PropertyCloseTags(masked, qname);
+                var open = "<" + qname + ".";
+                int from = tagEnd + 1;
+                while ((from = masked.IndexOf(open, from, StringComparison.Ordinal)) >= 0)
                 {
-                    if (pe.Groups["p"].Value == "Content")
+                    int propStart = from + open.Length, propEnd = propStart;
+                    while (propEnd < masked.Length && IsWordChar(masked[propEnd])) propEnd++;
+                    int gt = propEnd > propStart ? FindTagEnd(masked, propEnd) : -1;
+                    if (gt < 0) { from++; continue; }
+
+                    var prop = masked.Substring(propStart, propEnd - propStart);
+                    int closeAt = -1, closeEnd = gt + 1;
+                    if (masked[gt - 1] != '/')
                     {
-                        renames.Add((pe.Index + 1, qname.Length, "UserControl"));
-                        var close = pe.Value.LastIndexOf("</" + qname, StringComparison.Ordinal);
-                        if (close > 0) renames.Add((pe.Index + close + 2, qname.Length, "UserControl"));
+                        if (!closes.TryGetValue(prop, out var list) || NextClose(list, gt + 1) is not { } close) { from++; continue; }
+                        (closeAt, closeEnd) = close;
+                    }
+
+                    if (prop == "Content")
+                    {
+                        renames.Add((from + 1, qname.Length, "UserControl"));
+                        if (closeAt >= 0) renames.Add((closeAt + 2, qname.Length, "UserControl"));
                     }
                     else
                     {
-                        Blank(sb, pe.Index, pe.Length);
+                        Blank(sb, from, closeEnd - from);
                     }
+                    from = closeEnd;
                 }
 
-                var end = Regex.Matches(masked, @"</\s*(?<n>" + Regex.Escape(qname) + @")\s*>").Cast<Match>().LastOrDefault();
+                var end = Regex.Matches(masked, @"</\s*(?<n>" + Regex.Escape(qname) + @")\s*>", RegexOptions.None, RegexTimeout).Cast<Match>().LastOrDefault();
                 if (end is null) return null;
                 renames.Add((end.Groups["n"].Index, end.Groups["n"].Length, "UserControl"));
             }
@@ -907,7 +1027,46 @@ internal static class XamlCleaner
                 if (sb[i] != '\r' && sb[i] != '\n') sb[i] = ' ';
             }
         }
+
+        // Matches regex \w (letters, decimal digits, nonspacing marks, connector punctuation).
+        static bool IsWordChar(char c) =>
+            char.IsLetterOrDigit(c) || c == '_' ||
+            char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.NonSpacingMark or System.Globalization.UnicodeCategory.ConnectorPunctuation;
+
+        // Every "</qname.Prop\s*>" in one pass, by Prop, as (start, end) in document order.
+        static Dictionary<string, List<(int Start, int End)>> PropertyCloseTags(string s, string qname)
+        {
+            var result = new Dictionary<string, List<(int, int)>>(StringComparer.Ordinal);
+            var close = "</" + qname + ".";
+            for (int at = s.IndexOf(close, StringComparison.Ordinal); at >= 0; at = s.IndexOf(close, at + 1, StringComparison.Ordinal))
+            {
+                int i = at + close.Length, nameStart = i;
+                while (i < s.Length && IsWordChar(s[i])) i++;
+                if (i == nameStart) continue;
+                var prop = s.Substring(nameStart, i - nameStart);
+                while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
+                if (i >= s.Length || s[i] != '>') continue;
+                if (!result.TryGetValue(prop, out var list)) result[prop] = list = new List<(int, int)>();
+                list.Add((at, i + 1));
+            }
+            return result;
+        }
+
+        // The first close tag starting at or after `from`.
+        static (int Start, int End)? NextClose(List<(int Start, int End)> list, int from)
+        {
+            int lo = 0, hi = list.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (list[mid].Start < from) lo = mid + 1; else hi = mid;
+            }
+            return lo < list.Count ? list[lo] : null;
+        }
     }
+
+    // TX13: defense in depth for the window-root rewrite's remaining regexes; a timeout fails the rewrite (null).
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// Parses <c>{x:Bind Path, Name=Value, …}</c> into its path (positional or <c>Path=</c>) and named
@@ -1134,10 +1293,17 @@ internal static class XamlCleaner
         }
 
         var raw = m.Groups["key"].Value.Trim();
-        // Support the explicit "ResourceKey=Foo" form as well as the positional "Foo".
+        // Support the explicit "ResourceKey=Foo" form as well as the positional "Foo"; a quoted 'My Key' is unquoted.
         var eq = raw.IndexOf('=');
-        key = (eq >= 0 ? raw[(eq + 1)..] : raw).Trim();
+        key = UnquoteKey(eq >= 0 ? raw[(eq + 1)..] : raw);
         return key.Length > 0;
+    }
+
+    /// <summary>Trims a markup-extension key and strips one pair of surrounding single quotes (TX8).</summary>
+    private static string UnquoteKey(string key)
+    {
+        key = key.Trim();
+        return key.Length >= 2 && key[0] == '\'' && key[^1] == '\'' ? key[1..^1].Trim() : key;
     }
 
     /// <summary>Extracts KEY from a framework <c>{CustomResource KEY}</c> (no prefix).</summary>
@@ -1775,16 +1941,20 @@ internal static class XamlCleaner
         {
             var key = m.Groups["key"].Value.Trim();
             var eq = key.IndexOf('=');
-            if (eq >= 0)
+            if (eq >= 0 && !key.StartsWith("{", StringComparison.Ordinal))
             {
-                key = key[(eq + 1)..].Trim(); // support "ResourceKey=Foo"
+                key = key[(eq + 1)..]; // support "ResourceKey=Foo"
             }
+            key = UnquoteKey(key);
             if (key.Length == 0 || !shouldStrip(key))
             {
                 return m.Value; // a resolvable converter — leave untouched.
             }
             changed = true;
-            missingKeys?.Add(key);
+            if (!key.StartsWith("{", StringComparison.Ordinal))
+            {
+                missingKeys?.Add(key);
+            }
             // Keep a single separator when the clause sat between two other arguments.
             return m.Groups["lead"].Success && m.Groups["trail"].Success ? ", " : string.Empty;
         });

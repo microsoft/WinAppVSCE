@@ -17,10 +17,10 @@ jobs:
     timeout-minutes: 60
     steps:
     - name: Checkout
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Setup Node.js
-      uses: actions/setup-node@v7
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: '24'
 
@@ -28,7 +28,7 @@ jobs:
       run: npm ci
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@v6
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         dotnet-version: '10.0.x'
 
@@ -44,7 +44,7 @@ jobs:
 
     - name: Upload VSIX
       id: upload
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: WinUIXamlPreview-${{ github.ref_name }}
         path: vs-extension/WinUIXamlPreview/bin/Release/WinUIXamlPreview.vsix
@@ -61,5 +61,5 @@ jobs:
 
         **Download:** $env:ARTIFACT_URL
 
-        Unzip, then double-click ``WinUIXamlPreview.vsix`` (Visual Studio 17.8+). Link expires in 90 days.
+        Unzip, then double-click ``WinUIXamlPreview.vsix`` (Visual Studio 17.14+). Link expires in 90 days.
         "@ | Add-Content $env:GITHUB_STEP_SUMMARY

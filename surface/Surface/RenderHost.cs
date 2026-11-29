@@ -565,7 +565,7 @@ internal sealed class RenderHost
                         {
                             message = chartsHint;
                         }
-                        else if (XamlErrorText.Informative(message, rawXaml) is string useful)
+                        else if (XamlErrorText.Informative(message, rawXaml, xaml) is string useful)
                         {
                             message = useful;
                         }
@@ -574,12 +574,13 @@ internal sealed class RenderHost
                             (message, l, c) = XamlErrorText.Describe(rawXaml, l, c);
                         }
 
+                        message = XamlErrorText.WithDepthHint(message, rawXaml);
                         return (null, "parse", message, l, c);
                     }
 
                     // A non-markup exception means a type resolved but failed to activate.
                     App.Log($"Render activation error: {Flatten(ex)}");
-                    return (null, "activation", Flatten(ex), l, c);
+                    return (null, "activation", XamlErrorText.WithDepthHint(Flatten(ex), rawXaml), l, c);
                 }
                 finally
                 {
@@ -610,6 +611,7 @@ internal sealed class RenderHost
                 if (designValues)
                 {
                     ApplyDesignTimeData(fe, rawXaml);
+                    ApplyNestedDesignTimeData(fe, rawXaml);
                 }
                 if (SampleData && xaml.Contains(SampleListFiller.TagPrefix, StringComparison.Ordinal))
                 {
@@ -749,6 +751,25 @@ internal sealed class RenderHost
         catch (Exception ex)
         {
             App.Log($"DTD: hook failed: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>BB SD2: apply each nested <c>d:DataContext</c> to its element, found by the name the cleaner gave it.</summary>
+    private static void ApplyNestedDesignTimeData(FrameworkElement fe, string rawXaml)
+    {
+        foreach (var (name, spec) in DesignTimeData.ExtractNestedSpecs(rawXaml))
+        {
+            try
+            {
+                if (fe.FindName(name) is FrameworkElement target)
+                {
+                    DesignTimeData.Apply(target, spec, DesignTimeData.BaseDir);
+                }
+            }
+            catch (Exception ex)
+            {
+                App.Log($"DTD: nested '{name}' failed: {ex.GetType().Name}: {ex.Message}");
+            }
         }
     }
 

@@ -51,6 +51,7 @@ namespace WinUIXamlPreview.Protocol
         private bool _connecting;
         private string? _privateRun;
         private readonly string _authToken = NewAuthToken();
+        private readonly string _logNonce = Guid.NewGuid().ToString("N");
 
         private static string NewAuthToken()
         {
@@ -74,7 +75,10 @@ namespace WinUIXamlPreview.Protocol
         private volatile bool _intentionalStop;
 
         /// <summary>Parent of the per-process matched-host run copies.</summary>
-        internal static string RunRoot => Path.Combine(Path.GetTempPath(), "wsr-v2");
+        internal static string RunRoot => RunRootOverride ?? Path.Combine(Path.GetTempPath(), "wsr-v2");
+
+        /// <summary>Test hook: a private run root so a test never shares run copies with a live previewer.</summary>
+        internal static string? RunRootOverride { get; set; }
 
         // Background reap/cleanup tasks started by Dispose. VS outlives them; short-lived hosts (test
         // runners) must wait on them before exiting or the run copies (~140 MB each) are orphaned.
@@ -101,6 +105,7 @@ namespace WinUIXamlPreview.Protocol
             _userPri = userPri;
             _theme = theme;
             _log = log ?? (_ => { });
+            _decoder.OversizedLine = len => _log($"Dropped an oversized message from the surface ({len:N0} bytes; limit {LineDecoder.DefaultMaxLineBytes:N0}).");
         }
 
         public event Action<ReadyMsg>? Ready;
@@ -271,6 +276,7 @@ namespace WinUIXamlPreview.Protocol
             // Only the process holding this secret can drive the surface; it's in the environment, not the
             // command line, so other users can't read it from the process list.
             psi.EnvironmentVariables["SURFACE_AUTH_TOKEN"] = _authToken;
+            psi.EnvironmentVariables["SURFACE_LOG_NONCE"] = _logNonce;
 
             try
             {
@@ -342,27 +348,33 @@ namespace WinUIXamlPreview.Protocol
         {
             if (!string.IsNullOrWhiteSpace(e.Data))
             {
-                _log($"[surface:err] {e.Data}");
-                if (e.Data.IndexOf(IdentityRequiredMarker, StringComparison.Ordinal) >= 0)
+                var own = AppFatal.OwnStderr(e.Data, _logNonce);
+                _log($"[surface:err] {(own == null ? e.Data : "[Surface] " + own)}");
+                if (own == null)
+                {
+                    // BB PR8: text the previewed app printed can't drive host markers. Runtime crash lines come from
+                    // the .NET runtime itself (never tagged), and app code can end its own process regardless.
+                    if (IsRuntimeFatalLine(e.Data))
+                    {
+                        ScheduleCrashKill(e.Data.Trim());
+                    }
+                }
+                else if (own.IndexOf(IdentityRequiredMarker, StringComparison.Ordinal) >= 0)
                 {
                     IdentityRequired?.Invoke();
                 }
-                else if (e.Data.IndexOf(AppCodeFaultContainedMarker, StringComparison.Ordinal) >= 0)
+                else if (own.IndexOf(AppCodeFaultContainedMarker, StringComparison.Ordinal) >= 0)
                 {
                     AppCodeFault?.Invoke(false);
                 }
-                else if (e.Data.IndexOf(AppLayoutFaultMarker, StringComparison.Ordinal) >= 0)
+                else if (own.IndexOf(AppLayoutFaultMarker, StringComparison.Ordinal) >= 0)
                 {
                     MarkAppFatal(AppFatalCause.LayoutCodeThrew);
                     AppCodeFault?.Invoke(true);
                 }
-                else if (AppFatal.FromStderr(e.Data) == AppFatalCause.LayoutCycle)
+                else if (AppFatal.FromStderr(own) == AppFatalCause.LayoutCycle)
                 {
-                    MarkAppFatal(AppFatalCause.LayoutCycle, AppFatal.ControlFromStderr(e.Data));
-                }
-                else if (IsRuntimeFatalLine(e.Data))
-                {
-                    ScheduleCrashKill(e.Data.Trim());
+                    MarkAppFatal(AppFatalCause.LayoutCycle, AppFatal.ControlFromStderr(own));
                 }
             }
         }
@@ -637,31 +649,81 @@ namespace WinUIXamlPreview.Protocol
         }
 
         /// <summary>
-        /// Writes a message to the surface. Returns <c>true</c> when the bytes were handed to the socket,
-        /// <c>false</c> when the client is already torn down or the write failed. A write failure means the
-        /// pipe is broken, so it is funnelled through <see cref="Fault"/> — the UI then sees a single
-        /// disconnected/recovery signal instead of a silently dropped command (T4).
+        /// Queues a message for the surface. Returns <c>true</c> when it was queued, <c>false</c> when the client
+        /// is already torn down or faulted. BB PR2: writes run in order on a background chain so a surface that
+        /// stops reading can't block the caller (typically the VS UI thread). A failed write, a write stalled for
+        /// <see cref="WriteStall"/>, or a backlog over <see cref="MaxPendingBytes"/> means the pipe is broken, so
+        /// it is funnelled through <see cref="Fault"/> — the UI then sees a single disconnected/recovery signal
+        /// instead of a silently dropped command (T4).
         /// </summary>
         private bool Send(object msg)
         {
             var stream = _stream;
-            if (stream == null || _disposed)
+            if (stream == null || _disposed || Volatile.Read(ref _faulted) != 0)
             {
                 return false;
             }
 
+            byte[] bytes;
             try
             {
-                var json = JsonSerializer.Serialize(msg, msg.GetType(), WriteOptions) + "\n";
-                var bytes = Encoding.UTF8.GetBytes(json);
-                stream.Write(bytes, 0, bytes.Length);
-                stream.Flush();
-                return true;
+                bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(msg, msg.GetType(), WriteOptions) + "\n");
             }
             catch (Exception ex)
             {
                 Fault($"Surface send failed: {ex.Message}", ex);
                 return false;
+            }
+
+            if (Interlocked.Add(ref _pendingBytes, bytes.Length) > MaxPendingBytes)
+            {
+                Interlocked.Add(ref _pendingBytes, -bytes.Length);
+                Fault($"Surface send failed: the surface stopped reading ({MaxPendingBytes / (1024 * 1024)} MB queued).");
+                return false;
+            }
+
+            lock (_sendGate)
+            {
+                _sendChain = _sendChain.ContinueWith(_ => WriteAsync(stream, bytes), CancellationToken.None,
+                    TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+            }
+            return true;
+        }
+
+        internal static readonly TimeSpan WriteStall = TimeSpan.FromSeconds(30);
+        internal const long MaxPendingBytes = 64L * 1024 * 1024;
+        private readonly object _sendGate = new object();
+        private Task _sendChain = Task.CompletedTask;
+        private long _pendingBytes;
+
+        private async Task WriteAsync(NetworkStream stream, byte[] bytes)
+        {
+            try
+            {
+                if (_disposed || Volatile.Read(ref _faulted) != 0)
+                {
+                    return;
+                }
+
+                var write = stream.WriteAsync(bytes, 0, bytes.Length);
+                if (await Task.WhenAny(write, Task.Delay(WriteStall)).ConfigureAwait(false) != write)
+                {
+                    _ = write.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+                    Fault($"Surface send failed: the surface stopped reading for {WriteStall.TotalSeconds:0} s.");
+                    return;
+                }
+                await write.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed)
+                {
+                    Fault($"Surface send failed: {ex.Message}", ex);
+                }
+            }
+            finally
+            {
+                Interlocked.Add(ref _pendingBytes, -bytes.Length);
             }
         }
 

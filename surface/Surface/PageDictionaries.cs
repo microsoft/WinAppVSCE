@@ -144,6 +144,12 @@ internal sealed class PageDictionaries
         foreach (var el in doc.Root.DescendantsAndSelf())
         {
             var key = el.Attribute(Xaml + "Key")?.Value;
+            // A resource entry with only an x:Name is keyed by that name (TX9).
+            if (string.IsNullOrWhiteSpace(key) && el.Parent is { } parent &&
+                (parent.Name.LocalName == "ResourceDictionary" || parent.Name.LocalName.EndsWith(".Resources", StringComparison.Ordinal)))
+            {
+                key = el.Attribute(Xaml + "Name")?.Value;
+            }
             if (!string.IsNullOrWhiteSpace(key))
             {
                 keys.Add(key!.Trim());

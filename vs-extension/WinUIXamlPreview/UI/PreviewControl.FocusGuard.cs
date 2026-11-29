@@ -72,6 +72,39 @@ namespace WinUIXamlPreview.UI
         private static bool MouseButtonPressed() =>
             (GetAsyncKeyState(VK_LBUTTON) & 0x8001) != 0 || (GetAsyncKeyState(VK_RBUTTON) & 0x8001) != 0;
 
+        /// <summary>BB VS1: an IDE shortcut typed while the preview had focus. Hand focus back to the editor (or this
+        /// pane's VS window) and replay the key there; Esc only returns focus.</summary>
+        private void OnSurfaceForwardedKey(int vk, bool sysKey)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            StopFocusGuard();
+            if (ReclaimFocus != null)
+            {
+                try { ReclaimFocus(); } catch (Exception ex) { Log.Write("ReclaimFocus failed: " + ex.Message); }
+            }
+
+            var surface = _nativeHost?.SurfaceHwnd ?? IntPtr.Zero;
+            var focus = GetFocus();
+            if (focus == IntPtr.Zero || (surface != IntPtr.Zero && (focus == surface || IsChild(surface, focus))))
+            {
+                if (PresentationSource.FromVisual(this) is System.Windows.Interop.HwndSource source)
+                {
+                    NativeMethods.SetFocus(source.Handle);
+                }
+            }
+
+            if (vk != VK_ESCAPE)
+            {
+                SurfaceHwndHost.ReplayKey(vk, sysKey);
+            }
+        }
+
+        private const int VK_ESCAPE = 0x1B;
+
         private const int VK_LBUTTON = 0x01;
         private const int VK_RBUTTON = 0x02;
 

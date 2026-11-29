@@ -26,9 +26,10 @@ namespace WinUIXamlPreview.UI
         private readonly HashSet<string> _riskyDocs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly RiskyDocStore? _riskyStore;
 
-        public PreviewSessionState(RiskyDocStore? riskyStore = null)
+        public PreviewSessionState(RiskyDocStore? riskyStore = null, Func<DateTime>? clock = null)
         {
             _riskyStore = riskyStore;
+            Restarts = new RestartPolicy(clock: clock);
         }
 
         private bool _themeSwapPending;
@@ -168,7 +169,7 @@ namespace WinUIXamlPreview.UI
         /// <summary>Set while we tear a client down on purpose, so its Closed can't trigger a restart.</summary>
         public bool SuppressAutoRestart { get; private set; }
 
-        public RestartPolicy Restarts { get; } = new RestartPolicy();
+        public RestartPolicy Restarts { get; }
 
         /// <summary>A fresh client is now active (cold start, spare promotion, matched upgrade).</summary>
         public void OnNewActiveClient()
@@ -186,7 +187,7 @@ namespace WinUIXamlPreview.UI
 
         public void OnRenderSucceeded()
         {
-            Restarts.Reset();
+            Restarts.OnRendered();
             ActiveProcessRendered = true;
             PromotedRenderPending = false;
         }

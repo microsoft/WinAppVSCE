@@ -171,7 +171,74 @@ namespace WinUIXamlPreview.UI
             var (x, y) = GetInitialChildOrigin();
             NativeMethods.MoveWindow(_surfaceHwnd, x, y, _pixelW, _pixelH, true);
             NativeMethods.ShowWindow(_surfaceHwnd, NativeMethods.SW_SHOWNA);
+            HookParent(hwndParent.Handle);
             return new HandleRef(this, _surfaceHwnd);
+        }
+
+        // ---- IDE shortcuts typed while the preview has focus (BB VS1) ----------
+        //
+        // Keys pressed while the WinUI window is focused go to the surface process, so VS never sees its shortcuts.
+        // The surface's KeyboardForwarder posts IDE shortcuts to this parent window as ForwardKeyMessageName instead.
+
+        internal const string ForwardKeyMessageName = "WinUIXamlPreview.ForwardKey";
+        internal const int ForwardKeySysFlag = 0x10000;
+        private static readonly uint ForwardKeyMessage = NativeMethods.RegisterWindowMessage(ForwardKeyMessageName);
+
+        /// <summary>Raised on the UI thread with (virtual key, was a WM_SYSKEYDOWN) for a shortcut typed in the preview.</summary>
+        public event Action<int, bool>? ForwardedKey;
+
+        private HwndSource? _hookedSource;
+
+        private void HookParent(IntPtr parent)
+        {
+            if (ForwardKeyMessage == 0 || HwndSource.FromHwnd(parent) is not { } source)
+            {
+                return;
+            }
+
+            _hookedSource = source;
+            source.AddHook(ParentHook);
+        }
+
+        private void UnhookParent()
+        {
+            try { _hookedSource?.RemoveHook(ParentHook); } catch { }
+            _hookedSource = null;
+        }
+
+        private IntPtr ParentHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if ((uint)msg != ForwardKeyMessage || !_surfaceAlive || lParam != _surfaceHwnd)
+            {
+                return IntPtr.Zero;
+            }
+
+            handled = true;
+            var value = wParam.ToInt64();
+            try { ForwardedKey?.Invoke((int)(value & 0xFFFF), (value & ForwardKeySysFlag) != 0); }
+            catch (Exception ex) { Logging.Log.Write("Forwarded key failed: " + ex.Message); }
+            return IntPtr.Zero;
+        }
+
+        /// <summary>Replay a forwarded key to the window that has focus now, through the normal message loop so the
+        /// IDE's accelerators and key bindings see it. Modifiers come from the shared keyboard state.</summary>
+        internal static void ReplayKey(int vk, bool sysKey)
+        {
+            var target = NativeMethods.GetFocus();
+            if (target == IntPtr.Zero)
+            {
+                return;
+            }
+
+            var scan = NativeMethods.MapVirtualKey((uint)vk, 0 /* MAPVK_VK_TO_VSC */);
+            long lParam = 1 | ((long)(scan & 0xFF) << 16);
+            if (sysKey)
+            {
+                lParam |= 1L << 29; // context code: Alt is down
+            }
+
+            NativeMethods.PostMessage(target, sysKey ? NativeMethods.WM_SYSKEYDOWN : NativeMethods.WM_KEYDOWN,
+                new IntPtr(vk), new IntPtr(lParam));
         }
 
         private HandleRef BuildPlaceholder(HandleRef hwndParent, string reason)
@@ -210,6 +277,7 @@ namespace WinUIXamlPreview.UI
         protected override void DestroyWindowCore(HandleRef hwnd)
         {
             LayoutUpdated -= OnLayoutUpdated;
+            UnhookParent();
             if (_placeholderHwnd != IntPtr.Zero)
             {
                 NativeMethods.DestroyWindow(_placeholderHwnd);
@@ -247,6 +315,14 @@ namespace WinUIXamlPreview.UI
         public const long WS_MAXIMIZEBOX = 0x00010000L;
         public const long WS_SYSMENU = 0x00080000L;
         public const int SW_SHOWNA = 8; // show without activating: the editor keeps focus
+        public const uint WM_KEYDOWN = 0x0100;
+        public const uint WM_SYSKEYDOWN = 0x0104;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string lpString);
+        [DllImport("user32.dll")] public static extern IntPtr GetFocus();
+        [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
         public enum DPI_HOSTING_BEHAVIOR { INVALID = -1, DEFAULT = 0, MIXED = 1 }
 

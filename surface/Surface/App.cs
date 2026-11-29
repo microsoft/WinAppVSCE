@@ -72,6 +72,25 @@ public static class Program
     /// </summary>
     internal static string? UserAppXamlPath { get; private set; }
 
+    /// <summary>BB PR8: per-launch secret (env <c>SURFACE_LOG_NONCE</c>) that tags the host's own stderr lines so the
+    /// IDE acts only on markers we wrote, not on look-alike text the previewed app prints. Cleared from the
+    /// environment before any user code loads.</summary>
+    internal static string? LogNonce { get; private set; }
+
+    private static string? TakeLogNonce()
+    {
+        try
+        {
+            var nonce = Environment.GetEnvironmentVariable("SURFACE_LOG_NONCE");
+            Environment.SetEnvironmentVariable("SURFACE_LOG_NONCE", null);
+            return string.IsNullOrWhiteSpace(nonce) ? null : nonce.Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
 #if SURFACE_BENCHMARKS
     /// <summary>True when launched with <c>--benchmark</c>: run the offline latency benchmark (S5 Part 1) instead of the TCP server.</summary>
     internal static bool BenchmarkMode { get; private set; }
@@ -84,12 +103,14 @@ public static class Program
     private static void Main(string[] args)
     {
         UseUtf8StdErr();
+        LogNonce = TakeLogNonce();
         Paths.RotateIfLarge(Paths.LogFile("boot.log"));
         Paths.RotateIfLarge(Paths.LogFile("surface-run.log"));
         Boot("Main: enter");
         RegisterVersionAgnosticAssemblyResolver();
         RegisterAppNativeLibraryResolver();
         UserDllPath = ParseUserDll(args);
+        try { DesignTimeData.BaseDir = string.IsNullOrEmpty(UserDllPath) ? null : System.IO.Path.GetDirectoryName(UserDllPath); } catch { }
         Boot("Main: user-dll = " + (UserDllPath ?? "<default>"));
         UserPriPath = ParseFlag(args, "--user-pri");
         Boot("Main: user-pri = " + (UserPriPath ?? "<none>"));
@@ -446,7 +467,7 @@ public partial class App : Application, IXamlMetadataProvider
         // BB-061: a layout cycle often arrives here with an unrelated message ("ClassFactory cannot supply requested
         // class"); the render that hit it just recorded it. WinUI ends the process either way.
         if (XamlErrorText.IsLayoutCycle(ex) || (e.Message ?? "").Contains("Layout cycle", StringComparison.OrdinalIgnoreCase) ||
-            (userFrame == null && Environment.TickCount64 - Interlocked.Read(ref s_layoutCycleAt) < LayoutCycleWindowMs))
+            (userFrame == null && IsLayoutCycleFollowUp(ex, e.Message)))
         {
             string? control = null;
             try { control = _renderHost?.FindLayoutCycleSuspect(t => IsUserAssembly(t.Assembly)); }
@@ -476,8 +497,35 @@ public partial class App : Application, IXamlMetadataProvider
             (ex != null ? DescribeExceptionChain(ex) + Environment.NewLine + ex.StackTrace : e.Message));
     }
 
-    private const long LayoutCycleWindowMs = 10_000;
+    // BB SF8: the follow-up fatal arrives right after the render that hit the cycle; a wide window (was 10 s) also
+    // swallowed unrelated host crashes as "layout cycle", which suppresses auto-restart.
+    private const long LayoutCycleWindowMs = 3_000;
     private static long s_layoutCycleAt = long.MinValue / 2;
+
+    // CLASS_E_CLASSNOTAVAILABLE ("ClassFactory cannot supply requested class"): how WinUI surfaces a layout cycle here.
+    private const int ClassNotAvailableHResult = unchecked((int)0x80040111);
+
+    /// <summary>
+    /// True when a fatal carrying no layout-cycle code of its own is the one WinUI raises after a render just hit a
+    /// layout cycle: it must arrive within <see cref="LayoutCycleWindowMs"/> AND look like that follow-up.
+    /// </summary>
+    private static bool IsLayoutCycleFollowUp(Exception? ex, string? message)
+    {
+        if (Environment.TickCount64 - Interlocked.Read(ref s_layoutCycleAt) >= LayoutCycleWindowMs)
+        {
+            return false;
+        }
+
+        for (var x = ex; x != null; x = x.InnerException)
+        {
+            if (x.HResult == ClassNotAvailableHResult)
+            {
+                return true;
+            }
+        }
+
+        return (message ?? ex?.Message ?? "").Contains("ClassFactory cannot supply", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Records that a render just failed with a layout cycle (see <see cref="OnUnhandledException"/>).</summary>
     internal static void NoteLayoutCycle() => Interlocked.Exchange(ref s_layoutCycleAt, Environment.TickCount64);
@@ -688,6 +736,8 @@ public partial class App : Application, IXamlMetadataProvider
 
             _server = new FrameServer(_renderHost);
             _server.Start();
+            var renderHost = _renderHost;
+            KeyboardForwarder.Install(() => renderHost.RenderWindowHwnd);
             Program.Boot("StartServer: server started");
         }
         catch (Exception ex)
@@ -1016,9 +1066,12 @@ public partial class App : Application, IXamlMetadataProvider
                 // rather than write through it, so staging never changes the install.
                 if (d.Exists)
                 {
+                    File.SetAttributes(dest, File.GetAttributes(dest) & ~FileAttributes.ReadOnly);
                     File.Delete(dest);
                 }
                 File.Copy(src, dest, overwrite: true);
+                // File.Copy keeps ReadOnly from a source-control checkout, which would make the run copy undeletable.
+                File.SetAttributes(dest, File.GetAttributes(dest) & ~FileAttributes.ReadOnly);
                 RecordStaged(dest);
                 return;
             }
@@ -1709,7 +1762,7 @@ public partial class App : Application, IXamlMetadataProvider
         var line = $"[Surface] {message}";
         // Diagnostics go to STDERR so STDOUT stays reserved for the single clean
         // SURFACE_PORT=<port> handshake line the extension parses.
-        try { Console.Error.WriteLine(line); } catch { }
+        try { Console.Error.WriteLine(Program.LogNonce is { } nonce ? $"[Surface:{nonce}] {message}" : line); } catch { }
         try
         {
             File.AppendAllText(

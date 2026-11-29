@@ -33,7 +33,7 @@ categories. The only type names sent are public WinUI framework types in `NewerT
 | Event | When | Fields |
 |---|---|---|
 | `PreviewOpened` | A preview session starts for a document | `Trigger` (open, rebuild, dpi, theme, fidelity, recover.cold), `SampleData`, `DesignMode`, `Theme`, `FullFidelityAutoBuild`, `PreferNative`, `HasProjectOutput`, `IsPackagedBuild`, `IdentityFallback`, `Fidelity`, `NeedsUpgrade`, `TargetWasdk`, `BundledWasdk` |
-| `SurfaceRegistration` | A sparse-identity registration attempt for a packaged project | `Outcome` (no-payload, already-fast, already, registered, failed, timeout, no-powershell, error), `DurationMs`, `ErrorCode` (HRESULT only), `Experimental` |
+| `SurfaceRegistration` | A sparse-identity registration attempt for a packaged project | `Outcome` (no-payload, already-fast, already, registered, kept, failed, timeout, no-powershell, error), `DurationMs`, `ErrorCode` (HRESULT only), `Experimental` |
 | `FirstFrame` | First paint (or error) after a launch | `Trigger` (open, rebuild, dpi, theme, fidelity, upgrade.swap), `Outcome`, `DurationMs`, `Native`, `Host` (bundled, matched) |
 | `RenderFailed` | The surface couldn't render; once per phase and category per document | `Phase`, `Category`, `NotDesignable`, `OverLastRender`, `HeldForFullFidelity`, `Host` |
 | `SurfaceCrashed` | The active surface process died unexpectedly | `Reason` (hung, exited, start-timeout, …), `ExitCode`, `Action` (recover-spare, recover-cold, protocol-mismatch, exhausted, give-up), `Attempt`, `MaxAttempts`, `HadRender`, `Host` |
