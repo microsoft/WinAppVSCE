@@ -1704,8 +1704,11 @@ public class XamlValidatorTests
     [InlineData("Child.Tuple.Item1", false)]
     [InlineData("Child.Tuple.Item2", false)]
     [InlineData("Child.Tuple.Item3", true)]
+    [InlineData("Child.Tuple.Count", true)]
+    [InlineData("Child.Tuple.Label", true)]
     [InlineData("Child.WideTuple.Item7", false)]
     [InlineData("Child.WideTuple.Item8", true)]
+    [InlineData("Child.WideTuple.Rest.Item1", false)]
     public void BindPath_ResolvesValueTupleElements(string path, bool invalid)
     {
         var diagnostics = Validate(Page($$"""Text="{x:Bind {{path}}}" """));

@@ -1067,6 +1067,7 @@ namespace WinUiXaml.Workspace
                          !contextuallyAccessible &&
                          !rootNonPublic) ||
                         member.IsStatic ||
+                        member is IFieldSymbol { IsExplicitlyNamedTupleElement: true } ||
                         (member.IsImplicitlyDeclared && !IsValueTupleItemField(member)))
                     {
                         continue;
@@ -1091,6 +1092,7 @@ namespace WinUiXaml.Workspace
         }
 
         /// <summary>Roslyn marks tuple ItemN fields implicit; only Item1-Item7 are real ValueTuple fields (later ones sit under Rest).</summary>
+        /// <remarks>Explicit element names (Count) are C#-only, so the WinUI compiler rejects them and they are excluded above.</remarks>
         private static bool IsValueTupleItemField(ISymbol member) =>
             member is IFieldSymbol { ContainingType.IsTupleType: true, Name: "Item1" or "Item2" or "Item3" or "Item4" or "Item5" or "Item6" or "Item7" };
 
