@@ -141,13 +141,53 @@ internal static class XamlErrorText
         return false;
     }
 
+    /// <summary>BB SF8: how long after a render recorded E_LAYOUTCYCLE a CLASS_E_CLASSNOTAVAILABLE fatal is still
+    /// attributed to it. Short (was 10 s), so unrelated host crashes aren't reported as a layout cycle.</summary>
+    internal const long LayoutCycleWindowMs = 3_000;
+
+    // CLASS_E_CLASSNOTAVAILABLE ("ClassFactory cannot supply requested class").
+    private const int ClassNotAvailableHResult = unchecked((int)0x80040111);
+
+    internal const string LayoutCycleFatalEventText = "Windows.ApplicationModel.LimitedAccessFeatures";
+
+    /// <summary>
+    /// BB SF8: true when a fatal UnhandledException with no layout-cycle code of its own is the one WinUI raises
+    /// for a layout cycle. Measured with WinAppSDK 2.2 (ARM64, unpackaged Surface.exe) on a custom panel whose
+    /// ArrangeOverride toggles its Width and on a SizeChanged handler that toggles Width: the cycle never reaches the
+    /// render's try/catch. ~8-15 s after the load WinUI raises UnhandledException with HRESULT 0x80040111, exception
+    /// message "ClassFactory cannot supply requested class" and event message
+    /// "Windows.ApplicationModel.LimitedAccessFeatures", then the process exits with 0xC000027B. The same control
+    /// toggling only 9 times renders normally, and a throwing MeasureOverride doesn't raise it. So this needs
+    /// 0x80040111 AND either that event text or a render that recorded E_LAYOUTCYCLE within
+    /// <see cref="LayoutCycleWindowMs"/> (<paramref name="msSinceLayoutCycle"/>).
+    /// </summary>
+    public static bool IsLayoutCycleFollowUp(Exception? ex, string? eventMessage, long msSinceLayoutCycle)
+    {
+        bool classNotAvailable = false;
+        for (var x = ex; x != null && !classNotAvailable; x = x.InnerException)
+        {
+            classNotAvailable = x.HResult == ClassNotAvailableHResult;
+        }
+
+        return classNotAvailable &&
+               ((msSinceLayoutCycle >= 0 && msSinceLayoutCycle < LayoutCycleWindowMs) ||
+                (eventMessage ?? "").Contains(LayoutCycleFatalEventText, StringComparison.Ordinal));
+    }
+
     /// <summary>True when <see cref="Informative"/> finds nothing useful in the message.</summary>
     public static bool IsOpaque(string? flattened) => Informative(flattened) is null;
 
-    /// <summary>Element nesting depth at which a failed load is attributed to WinUI's parser depth limit (LV1).</summary>
-    internal const int DeepNestingThreshold = 200;
+    /// <summary>
+    /// Element nesting depth at which a failed load may be attributed to WinUI's parser depth limit (LV1).
+    /// Measured (WinAppSDK 2.2): 256 levels parse; 257 fail with E_UNKNOWN_ERROR at a position.
+    /// </summary>
+    internal const int DeepNestingThreshold = 257;
 
-    /// <summary>The deepest element nesting in <paramref name="xaml"/> (root = 1), or 0 when it isn't well-formed.</summary>
+    /// <summary>
+    /// The deepest element nesting in <paramref name="xaml"/> (root = 1), or 0 when it isn't well-formed.
+    /// Property elements (<c>&lt;Border.Child&gt;</c>) count: WinUI's limit is on XML nesting (a 200-object chain
+    /// wrapped in property elements, 399 levels, fails the same way).
+    /// </summary>
     public static int MaxElementDepth(string? xaml)
     {
         if (string.IsNullOrEmpty(xaml))
@@ -174,18 +214,32 @@ internal static class XamlErrorText
         }
     }
 
+    private static readonly Regex DepthFailure = new(
+        @"stack\s*overflow|recursion|recursive|too\s+deep|nest(ed|ing)\s+too|0x800703E9|0xC00000FD",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
     /// <summary>
     /// LV1: WinUI's parser fails on very deep trees with an opaque error (E_UNKNOWN_ERROR at some line/column).
-    /// When <paramref name="xaml"/> is nested at least <see cref="DeepNestingThreshold"/> levels deep, prefixes
-    /// <paramref name="message"/> with that likely cause; otherwise returns it unchanged.
+    /// Prefixes <paramref name="message"/> with that likely cause only when <paramref name="xaml"/> is nested at
+    /// least <see cref="DeepNestingThreshold"/> levels deep AND the raw failure (<paramref name="rawError"/>, the
+    /// flattened exception) looks depth-related: a stack-overflow/recursion/"too deep" failure, or one WinUI
+    /// didn't explain at all. A real, explained error (a typo'd type or property) is returned unchanged.
     /// </summary>
-    public static string WithDepthHint(string message, string? xaml)
+    public static string WithDepthHint(string message, string? xaml, string? rawError)
     {
+        if (!LooksDepthRelated(rawError))
+        {
+            return message;
+        }
         int depth = MaxElementDepth(xaml);
         return depth < DeepNestingThreshold
             ? message
             : $"The XAML is nested {depth} levels deep; WinUI's parser fails on very deep trees. Reduce nesting. ({message})";
     }
+
+    private static bool LooksDepthRelated(string? rawError) =>
+        string.IsNullOrWhiteSpace(rawError) || DepthFailure.IsMatch(rawError) || IsOpaque(rawError) ||
+        Informative(rawError) is { } text && text.Replace("E_UNKNOWN_ERROR", "", StringComparison.Ordinal).Trim().Length == 0;
 
     private static readonly Regex ChartsResourceKey = new(
         @"Name/Key (?<key>Charts\w*)", RegexOptions.Compiled | RegexOptions.CultureInvariant);

@@ -101,13 +101,15 @@ namespace WinUIXamlPreview.Editor
         /// element's owner/prop matches an entry, the walk recurses into it just like a standard content
         /// property. Null/omitted preserves the original behaviour (standard content props only).
         /// </summary>
-        public static XamlSourceMap? Build(string? text, IReadOnlyDictionary<string, string>? contentPropByType = null)
+        public static XamlSourceMap? Build(string? text, IReadOnlyDictionary<string, string>? contentPropByType = null,
+            System.Threading.CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrEmpty(text))
             {
                 return null;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             XDocument doc;
             try
             {
@@ -132,6 +134,7 @@ namespace WinUIXamlPreview.Editor
             // Real element extents (start '<' .. just past the closing tag's '>'), in document order. Null when the
             // light scan disagrees with the parser (e.g. DTD entities that expand to markup); then we fall back to
             // next-sibling-start ends below.
+            cancellationToken.ThrowIfCancellationRequested();
             var extents = ScanElementExtents(text!);
             Dictionary<XElement, int>? ends = null;
             if (extents != null)
@@ -156,8 +159,9 @@ namespace WinUIXamlPreview.Editor
                 }
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             // The XML root maps to surface path "0" (the preview canvas's single child == the page root).
-            Walk(rootEl, "0", lineStarts, text!.Length, pathToSpan, preorder, elements, contentPropByType, ends);
+            Walk(rootEl, "0", lineStarts, text!.Length, pathToSpan, preorder, elements, contentPropByType, ends, cancellationToken);
             if (ends != null)
             {
                 return new XamlSourceMap(pathToSpan, preorder, elements);
@@ -167,6 +171,11 @@ namespace WinUIXamlPreview.Editor
             // entry at depth <= this one), or end-of-text. Closing tags then belong to the last descendant.
             for (int i = 0; i < preorder.Count; i++)
             {
+                if ((i & 1023) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 var (path, start, depth) = preorder[i];
                 int end = text.Length;
                 for (int j = i + 1; j < preorder.Count; j++)
@@ -199,7 +208,8 @@ namespace WinUIXamlPreview.Editor
             List<(string, int, int)> preorder,
             List<(string, XName)> elements,
             IReadOnlyDictionary<string, string>? contentPropByType,
-            Dictionary<XElement, int>? ends)
+            Dictionary<XElement, int>? ends,
+            System.Threading.CancellationToken cancellationToken)
         {
             var stack = new Stack<(XElement Element, string Path, int Depth)>();
             stack.Push((rootElement, rootPath, 0));
@@ -207,6 +217,11 @@ namespace WinUIXamlPreview.Editor
             while (stack.Count > 0)
             {
                 var (element, path, depth) = stack.Pop();
+                if ((preorder.Count & 1023) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 int start = StartOffset(element, lineStarts, textLength);
                 // Real end when known; otherwise provisional, finalized by Build's fallback pass.
                 int end = ends != null && ends.TryGetValue(element, out var e) ? e : textLength;
@@ -220,7 +235,7 @@ namespace WinUIXamlPreview.Editor
                     continue;
                 }
 
-                children.AddRange(AuthoredChildElements(element, contentPropByType));
+                children.AddRange(AuthoredChildElements(element, contentPropByType, cancellationToken));
                 for (int index = children.Count - 1; index >= 0; index--)
                 {
                     stack.Push((children[index], path + "." + index, depth + 1));
@@ -345,7 +360,48 @@ namespace WinUIXamlPreview.Editor
         /// reported via <paramref name="contentPropByType"/> — bug D1); include implicit (no-dot) content
         /// elements directly; skip every other property element.
         /// </summary>
-        private static IEnumerable<XElement> AuthoredChildElements(
+        private static List<XElement> AuthoredChildElements(
+            XElement parent,
+            IReadOnlyDictionary<string, string>? contentPropByType,
+            System.Threading.CancellationToken cancellationToken = default)
+        {
+            // TX3: a nested <Flyout><Flyout.Flyout> chain flattens level after level; doing that with nested
+            // iterators overflowed devenv's 1 MB stack at ~10k levels. An explicit stack of flat iterators keeps the
+            // same order on the heap, so the chain is flattened fully like the surface does.
+            var result = new List<XElement>();
+            var stack = new Stack<IEnumerator<(XElement Element, bool Flatten)>>();
+            stack.Push(DirectAuthoredChildren(parent, contentPropByType).GetEnumerator());
+            while (stack.Count > 0)
+            {
+                var it = stack.Peek();
+                if (!it.MoveNext())
+                {
+                    it.Dispose();
+                    stack.Pop();
+                    continue;
+                }
+
+                var (element, flatten) = it.Current;
+                if (!flatten)
+                {
+                    result.Add(element);
+                }
+                else
+                {
+                    if ((stack.Count & 1023) == 0)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+
+                    stack.Push(DirectAuthoredChildren(element, contentPropByType).GetEnumerator());
+                }
+            }
+
+            return result;
+        }
+
+        // One level of AuthoredChildElements; a Flyout to flatten is yielded with Flatten = true.
+        private static IEnumerable<(XElement Element, bool Flatten)> DirectAuthoredChildren(
             XElement parent,
             IReadOnlyDictionary<string, string>? contentPropByType)
         {
@@ -375,14 +431,14 @@ namespace WinUIXamlPreview.Editor
                         {
                             if (!IsSkippedChild(gc))
                             {
-                                yield return gc;
+                                yield return (gc, false);
                             }
                         }
                     }
                 }
                 else
                 {
-                    yield return child;
+                    yield return (child, false);
                 }
             }
 
@@ -415,17 +471,7 @@ namespace WinUIXamlPreview.Editor
                             continue;
                         }
 
-                        if (extra == "Flyout")
-                        {
-                            foreach (var fc in AuthoredChildElements(gc, contentPropByType))
-                            {
-                                yield return fc;
-                            }
-                        }
-                        else
-                        {
-                            yield return gc;
-                        }
+                        yield return (gc, extra == "Flyout");
                     }
                 }
             }

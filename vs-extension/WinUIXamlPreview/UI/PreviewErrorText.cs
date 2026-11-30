@@ -51,9 +51,9 @@ namespace WinUIXamlPreview.UI
         /// BB-062: detail line for the "Preview disconnected" card, in plain words. The transport reason
         /// ("Surface socket read failed…") only goes to preview.log, where the surface's own error output is too.
         /// </summary>
-        public static string DisconnectedDetail(bool restartsExhausted, int maxRestarts) =>
+        public static string DisconnectedDetail(bool restartsExhausted, int deaths) =>
             restartsExhausted
-                ? $"The preview stopped {maxRestarts} times in a row while rendering this file, so it was not restarted again. " +
+                ? $"The preview stopped {deaths} times in a row while rendering this file, so it was not restarted again. " +
                   "Something on the page (often a control or its code) is probably crashing it. Fix or remove it, then choose Reload preview. " +
                   "Details are in preview.log."
                 : "The preview stopped unexpectedly. Choose Reload preview to start it again. Details are in preview.log.";

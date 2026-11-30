@@ -60,14 +60,28 @@ namespace WinUIXamlPreview.UI
 
             var surface = _nativeHost?.SurfaceHwnd ?? IntPtr.Zero;
             var focus = GetFocus();
-            if (surface == IntPtr.Zero || focus == IntPtr.Zero || (focus != surface && !IsChild(surface, focus)))
+            if (surface != IntPtr.Zero && focus != IntPtr.Zero && (focus == surface || IsChild(surface, focus)))
+            {
+                Log.Write("Surface took keyboard focus without a click; returning it to the editor.");
+            }
+            else if (focus != IntPtr.Zero && FocusStrandedInPane(focus))
+            {
+                // The surface grabbed focus and dropped it between ticks: Win32 focus fell back to the VS window that
+                // hosts this pane, but no WPF element (the editor included) has it any more.
+                Log.Write("Keyboard focus was left on no element after the surface attached; returning it to the editor.");
+            }
+            else
             {
                 return;
             }
 
-            Log.Write("Surface took keyboard focus without a click; returning it to the editor.");
             try { ReclaimFocus?.Invoke(); } catch (Exception ex) { Log.Write("ReclaimFocus failed: " + ex.Message); }
         }
+
+        private bool FocusStrandedInPane(IntPtr focus) =>
+            PresentationSource.FromVisual(this) is System.Windows.Interop.HwndSource source
+            && focus == source.Handle
+            && (System.Windows.Input.Keyboard.FocusedElement == null || System.Windows.Input.Keyboard.FocusedElement is SurfaceHwndHost);
 
         private static bool MouseButtonPressed() =>
             (GetAsyncKeyState(VK_LBUTTON) & 0x8001) != 0 || (GetAsyncKeyState(VK_RBUTTON) & 0x8001) != 0;

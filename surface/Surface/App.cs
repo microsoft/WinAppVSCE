@@ -467,7 +467,7 @@ public partial class App : Application, IXamlMetadataProvider
         // BB-061: a layout cycle often arrives here with an unrelated message ("ClassFactory cannot supply requested
         // class"); the render that hit it just recorded it. WinUI ends the process either way.
         if (XamlErrorText.IsLayoutCycle(ex) || (e.Message ?? "").Contains("Layout cycle", StringComparison.OrdinalIgnoreCase) ||
-            (userFrame == null && IsLayoutCycleFollowUp(ex, e.Message)))
+            (userFrame == null && XamlErrorText.IsLayoutCycleFollowUp(ex, e.Message, MsSinceLayoutCycle())))
         {
             string? control = null;
             try { control = _renderHost?.FindLayoutCycleSuspect(t => IsUserAssembly(t.Assembly)); }
@@ -493,39 +493,15 @@ public partial class App : Application, IXamlMetadataProvider
             LogContained(userFrame, ex!);
             return;
         }
-        Log("FATAL: unhandled exception in the preview host: " +
+        Log("FATAL: unhandled exception in the preview host" +
+            (ex != null ? $" (HRESULT 0x{ex.HResult:X8})" : "") +
+            (!string.IsNullOrEmpty(e.Message) && e.Message != ex?.Message ? $" [{e.Message.Trim()}]" : "") + ": " +
             (ex != null ? DescribeExceptionChain(ex) + Environment.NewLine + ex.StackTrace : e.Message));
     }
 
-    // BB SF8: the follow-up fatal arrives right after the render that hit the cycle; a wide window (was 10 s) also
-    // swallowed unrelated host crashes as "layout cycle", which suppresses auto-restart.
-    private const long LayoutCycleWindowMs = 3_000;
     private static long s_layoutCycleAt = long.MinValue / 2;
 
-    // CLASS_E_CLASSNOTAVAILABLE ("ClassFactory cannot supply requested class"): how WinUI surfaces a layout cycle here.
-    private const int ClassNotAvailableHResult = unchecked((int)0x80040111);
-
-    /// <summary>
-    /// True when a fatal carrying no layout-cycle code of its own is the one WinUI raises after a render just hit a
-    /// layout cycle: it must arrive within <see cref="LayoutCycleWindowMs"/> AND look like that follow-up.
-    /// </summary>
-    private static bool IsLayoutCycleFollowUp(Exception? ex, string? message)
-    {
-        if (Environment.TickCount64 - Interlocked.Read(ref s_layoutCycleAt) >= LayoutCycleWindowMs)
-        {
-            return false;
-        }
-
-        for (var x = ex; x != null; x = x.InnerException)
-        {
-            if (x.HResult == ClassNotAvailableHResult)
-            {
-                return true;
-            }
-        }
-
-        return (message ?? ex?.Message ?? "").Contains("ClassFactory cannot supply", StringComparison.OrdinalIgnoreCase);
-    }
+    private static long MsSinceLayoutCycle() => Environment.TickCount64 - Interlocked.Read(ref s_layoutCycleAt);
 
     /// <summary>Records that a render just failed with a layout cycle (see <see cref="OnUnhandledException"/>).</summary>
     internal static void NoteLayoutCycle() => Interlocked.Exchange(ref s_layoutCycleAt, Environment.TickCount64);

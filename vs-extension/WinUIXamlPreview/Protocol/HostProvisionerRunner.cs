@@ -37,41 +37,102 @@ namespace WinUIXamlPreview.Protocol
 
         internal const int ProvisionerRuntimeMajor = 8;
 
-        /// <summary>Where the x64 dotnet host looks for shared runtimes, in the apphost's order.</summary>
-        internal static List<string> X64DotnetRoots()
+        /// <summary>
+        /// BB PJ1: the dotnet root the x64 provisioner apphost actually starts on — the host takes ONE root and never
+        /// falls back: <c>DOTNET_ROOT_X64</c>, else <c>DOTNET_ROOT</c> (used for x64 only when it holds an x64
+        /// install — an ARM64 install can't host an x64 process; see <see cref="ProvisionerDotnetRootOverride"/>),
+        /// else the registered x64 install location, else the default x64 folder. Null when none is known.
+        /// </summary>
+        internal static string? X64DotnetRoot() => ResolveX64DotnetRoot(
+            Environment.GetEnvironmentVariable, HostArch.IsArm64, RegisteredX64Location(), DefaultX64Location(HostArch.IsArm64), IsX64Install);
+
+        internal static string? ResolveX64DotnetRoot(Func<string, string?> getEnv, bool arm64Os, string? registered, string? defaultRoot,
+            Func<string, bool?> isX64Install)
         {
-            var roots = new List<string>();
-            void Add(string? r)
+            static string? Clean(string? r) => string.IsNullOrWhiteSpace(r) ? null : r!.Trim().TrimEnd('\\');
+
+            var rootX64 = Clean(getEnv("DOTNET_ROOT_X64"));
+            if (rootX64 != null)
             {
-                if (!string.IsNullOrWhiteSpace(r) && !roots.Contains(r!.TrimEnd('\\'), StringComparer.OrdinalIgnoreCase))
+                return rootX64;
+            }
+
+            var root = Clean(getEnv("DOTNET_ROOT"));
+            if (root != null)
+            {
+                // On x64 Windows the host takes DOTNET_ROOT as-is; on ARM64 only an x64 install can serve.
+                var x64 = isX64Install(root);
+                if (x64 == true || (!arm64Os && x64 == null))
                 {
-                    roots.Add(r.TrimEnd('\\'));
+                    return root;
                 }
             }
 
-            var x64Os = RuntimeInformation.OSArchitecture == Architecture.X64;
-            Add(Environment.GetEnvironmentVariable("DOTNET_ROOT_X64"));
-            if (x64Os)
+            return Clean(registered) ?? Clean(defaultRoot);
+        }
+
+        /// <summary>
+        /// The root to pin via <c>DOTNET_ROOT_X64</c> for the provisioner when the host would otherwise pick another
+        /// one (DOTNET_ROOT set to a non-x64 install on ARM64); null when the host's own choice already matches.
+        /// </summary>
+        internal static string? ProvisionerDotnetRootOverride(string? chosen, Func<string, string?> getEnv)
+        {
+            if (chosen == null || !string.IsNullOrWhiteSpace(getEnv("DOTNET_ROOT_X64")))
             {
-                Add(Environment.GetEnvironmentVariable("DOTNET_ROOT"));
+                return null;
             }
+
+            var root = getEnv("DOTNET_ROOT");
+            return string.IsNullOrWhiteSpace(root) || string.Equals(root!.Trim().TrimEnd('\\'), chosen, StringComparison.OrdinalIgnoreCase)
+                ? null
+                : chosen;
+        }
+
+        /// <summary>True/false when the install's <c>dotnet.exe</c> (else a <c>hostfxr.dll</c>) is/isn't x64; null if unknown.</summary>
+        internal static bool? IsX64Install(string root)
+        {
+            try
+            {
+                var probe = Path.Combine(root, "dotnet.exe");
+                if (!File.Exists(probe))
+                {
+                    var fxr = Path.Combine(root, "host", "fxr");
+                    probe = Directory.Exists(fxr)
+                        ? Directory.EnumerateFiles(fxr, "hostfxr.dll", SearchOption.AllDirectories).FirstOrDefault() ?? ""
+                        : "";
+                }
+
+                var machine = probe.Length == 0 ? null : HostArch.ReadMachine(probe);
+                return machine == null ? (bool?)null : machine == HostArch.MachineAmd64;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string? RegisteredX64Location()
+        {
             try
             {
                 using var key = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry32)
                     .OpenSubKey(@"SOFTWARE\dotnet\Setup\InstalledVersions\x64");
-                Add(key?.GetValue("InstallLocation") as string);
+                return key?.GetValue("InstallLocation") as string;
             }
             catch
             {
-                // registry unavailable: fall back to the default locations
+                return null;
             }
-            var programFiles = Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetEnvironmentVariable("ProgramFiles");
-            if (!string.IsNullOrEmpty(programFiles))
-            {
-                Add(Path.Combine(programFiles!, "dotnet", x64Os ? string.Empty : "x64"));
-            }
-            return roots;
         }
+
+        private static string? DefaultX64Location(bool arm64Os)
+        {
+            var programFiles = Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetEnvironmentVariable("ProgramFiles");
+            return string.IsNullOrEmpty(programFiles) ? null : Path.Combine(programFiles!, "dotnet", arm64Os ? "x64" : string.Empty);
+        }
+
+        /// <summary>Set by <see cref="Probe"/>: the root pinned for the provisioner (see <see cref="ProvisionerDotnetRootOverride"/>).</summary>
+        public string? ProvisionerDotnetRoot { get; private set; }
 
         internal static bool HasRuntime(string dotnetRoot, int major)
         {
@@ -123,15 +184,26 @@ namespace WinUIXamlPreview.Protocol
                 {
                     env.Reason = "HostSDK build inputs missing";
                 }
-                else if (File.Exists(env.ProvisionerExe) && !X64DotnetRoots().Any(r => HasRuntime(r, ProvisionerRuntimeMajor)))
+                else if (File.Exists(env.ProvisionerExe) && X64DotnetRoot() is var x64Root && !HasRuntime(x64Root ?? "", ProvisionerRuntimeMajor))
                 {
-                    // BB PJ1: the provisioner is a framework-dependent x64 net8 app; without that runtime it can't start.
-                    env.Reason = $"x64 .NET {ProvisionerRuntimeMajor} runtime not found (checked {string.Join("; ", X64DotnetRoots())})";
+                    // BB PJ1: the provisioner is a framework-dependent x64 net8 app; the apphost uses exactly one dotnet
+                    // root (no fallback), so that root must carry the runtime or it can't start.
+                    env.Reason = $"x64 .NET {ProvisionerRuntimeMajor} runtime not found in {x64Root ?? "(no x64 dotnet root)"}";
                     env.UserHint = $"Install the .NET {ProvisionerRuntimeMajor} x64 runtime";
+                }
+                else if (!File.Exists(env.ProvisionerExe) && !HasRuntime(Path.GetDirectoryName(env.DotnetPath) ?? "", ProvisionerRuntimeMajor))
+                {
+                    // `dotnet SurfaceProvisioner.dll` runs on the muxer's own install.
+                    env.Reason = $".NET {ProvisionerRuntimeMajor} runtime not found next to {env.DotnetPath}";
+                    env.UserHint = $"Install the .NET {ProvisionerRuntimeMajor} runtime";
                 }
                 else
                 {
                     env.CanBuild = true;
+                    if (File.Exists(env.ProvisionerExe))
+                    {
+                        env.ProvisionerDotnetRoot = ProvisionerDotnetRootOverride(X64DotnetRoot(), Environment.GetEnvironmentVariable);
+                    }
                 }
 
                 if (!env.CanBuild)
@@ -442,6 +514,11 @@ namespace WinUIXamlPreview.Protocol
                 psi.RedirectStandardError = true;
                 psi.RedirectStandardInput = true;
                 psi.WorkingDirectory = env.HostSdkDir;
+                if (env.ProvisionerDotnetRoot != null && File.Exists(env.ProvisionerExe))
+                {
+                    // BB PJ1: make the apphost use the root the probe verified (DOTNET_ROOT is a non-x64 install).
+                    psi.Environment["DOTNET_ROOT_X64"] = env.ProvisionerDotnetRoot;
+                }
 
                 log($"Provisioner build starting for {version}…");
                 proc = Process.Start(psi);

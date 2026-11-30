@@ -229,20 +229,18 @@ namespace WinUIXamlPreview.Protocol
         // layout (UseArtifactsOutput → <props dir>\artifacts\bin\<project>\…). Anything computed from other
         // properties falls back to the defaults.
 
-        /// <summary>The output assembly name: a literal &lt;AssemblyName&gt;, else the project file name.</summary>
+        /// <summary>
+        /// The output assembly name: the effective literal &lt;AssemblyName&gt; (see <see cref="EvaluateProperties"/>),
+        /// else the project file name.
+        /// </summary>
         internal static string AssemblyNameFor(string csproj)
         {
             var projectName = Path.GetFileNameWithoutExtension(csproj);
-            foreach (var file in ProjectAndProps(csproj))
-            {
-                var value = ExpandLiteral(ReadProperty(SafeRead(file), "AssemblyName"), csproj);
-                if (!string.IsNullOrWhiteSpace(value) && value!.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
-                {
-                    return value;
-                }
-            }
-
-            return projectName;
+            var prop = EvaluateProperties(csproj, "AssemblyName")["AssemblyName"];
+            var value = ExpandLiteral(prop.Definite ?? prop.Possible.FirstOrDefault(), csproj);
+            return !string.IsNullOrWhiteSpace(value) && value!.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+                ? value.Trim()
+                : projectName;
         }
 
         /// <summary>Folders a build of <paramref name="csproj"/> may write its assembly to (existing or not).</summary>
@@ -258,17 +256,16 @@ namespace WinUIXamlPreview.Protocol
             var dirs = new List<string> { Path.Combine(projectDir, kind) };
 
             var text = SafeRead(csproj);
-            // BB PJ2: OutputPath/BaseOutputPath often live in a Directory.Build.props. A relative value is
-            // relative to the PROJECT (MSBuild evaluates it there); $(MSBuildThisFileDirectory) is the defining file's.
-            foreach (var file in ProjectAndProps(csproj))
+            // BB PJ2: OutputPath/BaseOutputPath often live in a Directory.Build.props, but only the EFFECTIVE value
+            // counts — the csproj is evaluated after the props, so its own definition wins and a stale props folder
+            // is never searched. A relative value is relative to the PROJECT; $(MSBuildThisFileDirectory) is the
+            // defining file's. Values under conditions we can't evaluate stay as extra candidates.
+            var props = EvaluateProperties(csproj, pathProps);
+            foreach (var prop in pathProps)
             {
-                var fileText = SafeRead(file);
-                var thisDir = Path.GetDirectoryName(Path.GetFullPath(file))! + Path.DirectorySeparatorChar;
-                foreach (var prop in pathProps)
+                var p = props[prop];
+                foreach (var raw in (p.Definite != null ? new[] { p.Definite } : new string[0]).Concat(p.Possible))
                 {
-                    var raw = ReadProperty(fileText, prop)?
-                        .Replace("$(MSBuildThisFileDirectory)", thisDir)
-                        .Replace("$(MSBuildThisFileDirectory.TrimEnd('\\'))", thisDir.TrimEnd('\\'));
                     var value = ExpandLiteral(raw, csproj);
                     if (!string.IsNullOrWhiteSpace(value))
                     {
@@ -297,65 +294,198 @@ namespace WinUIXamlPreview.Protocol
             return dirs.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        private static IEnumerable<string> ProjectAndProps(string csproj)
+        /// <summary>What a static read knows about one property after evaluation.</summary>
+        internal sealed class PropertyValue
         {
-            yield return csproj;
-            var dir = new FileInfo(csproj).Directory;
-            for (int i = 0; dir != null && i < 6; i++, dir = dir.Parent)
-            {
-                var props = Path.Combine(dir.FullName, "Directory.Build.props");
-                if (File.Exists(props))
-                {
-                    yield return props;
-                }
-            }
+            /// <summary>The last definition whose conditions all evaluated to true, or null.</summary>
+            public string? Definite;
+
+            /// <summary>Definitions after <see cref="Definite"/> whose conditions couldn't be evaluated (any may win).</summary>
+            public readonly List<string> Possible = new List<string>();
         }
 
+        private static readonly System.Text.RegularExpressions.Regex ThisFileDir = new System.Text.RegularExpressions.Regex(
+            @"\$\(MSBuildThisFileDirectory(\.TrimEnd\(\s*'\\'\s*\))?\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        private static readonly System.Text.RegularExpressions.Regex FileAbove = new System.Text.RegularExpressions.Regex(
+            @"^\s*\$\(\[MSBuild\]::GetPathOfFileAbove\(\s*'([^']+)'\s*,\s*'\$\(MSBuildThisFileDirectory\)\.\.[\\/]?'\s*\)\)\s*$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
         /// <summary>
-        /// The literal value of &lt;<paramref name="name"/>&gt; in an MSBuild file, or null. BB PJ3: parsed as XML
-        /// so commented-out properties are ignored; of several definitions the last whose Condition applies wins
-        /// (as in MSBuild). A Condition that can't be evaluated statically is only a fallback when none applies.
+        /// A cheap static evaluation of <paramref name="names"/> in MSBuild order: the nearest Directory.Build.props,
+        /// the csproj, then the nearest Directory.Build.targets, following simple <c>&lt;Import&gt;</c>s (relative or
+        /// <c>$(MSBuildThisFileDirectory)</c> paths and the <c>GetPathOfFileAbove(…, '$(MSBuildThisFileDirectory)../')</c>
+        /// parent-props idiom) where they appear, and <c>&lt;Choose&gt;/&lt;When&gt;/&lt;Otherwise&gt;</c>. Of several
+        /// definitions the last whose Condition applies wins. SDK imports, property functions and properties set by
+        /// targets aren't evaluated.
         /// </summary>
-        internal static string? ReadProperty(string? text, string name)
+        internal static Dictionary<string, PropertyValue> EvaluateProperties(string csproj, params string[] names)
         {
-            if (string.IsNullOrEmpty(text))
+            var result = new Dictionary<string, PropertyValue>(StringComparer.OrdinalIgnoreCase);
+            foreach (var n in names)
             {
-                return null;
+                result[n] = new PropertyValue();
+            }
+
+            try
+            {
+                var projectDir = Path.GetDirectoryName(Path.GetFullPath(csproj))!;
+                var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var dbp = WinUISurface.Shared.ProjectFiles.FindUpwards(projectDir, "Directory.Build.props");
+                if (dbp != null)
+                {
+                    EvaluateFile(dbp, true, result, visited, 0);
+                }
+
+                EvaluateFile(csproj, true, result, visited, 0);
+                var dbt = WinUISurface.Shared.ProjectFiles.FindUpwards(projectDir, "Directory.Build.targets");
+                if (dbt != null)
+                {
+                    EvaluateFile(dbt, true, result, visited, 0);
+                }
+            }
+            catch { }
+
+            return result;
+        }
+
+        private static void EvaluateFile(string file, bool? applies, Dictionary<string, PropertyValue> props, HashSet<string> visited, int depth)
+        {
+            if (depth > 16 || !visited.Add(Path.GetFullPath(file)))
+            {
+                return;
             }
 
             System.Xml.Linq.XDocument doc;
-            try { doc = System.Xml.Linq.XDocument.Parse(text); }
-            catch { return null; }
-            if (doc.Root == null)
+            try { doc = System.Xml.Linq.XDocument.Parse(SafeRead(file) ?? ""); }
+            catch { return; }
+            if (doc.Root != null)
+            {
+                var thisDir = Path.GetDirectoryName(Path.GetFullPath(file))!;
+                EvaluateElements(doc.Root, thisDir, applies, props, visited, depth);
+            }
+        }
+
+        private static void EvaluateElements(System.Xml.Linq.XElement parent, string thisDir, bool? applies,
+            Dictionary<string, PropertyValue> props, HashSet<string> visited, int depth)
+        {
+            foreach (var el in parent.Elements())
+            {
+                switch (el.Name.LocalName)
+                {
+                    case "Import":
+                    {
+                        var cond = And(applies, EvaluateCondition((string?)el.Attribute("Condition"), "", null));
+                        var imported = cond == false ? null : ResolveImport((string?)el.Attribute("Project"), thisDir);
+                        if (imported != null)
+                        {
+                            EvaluateFile(imported, cond, props, visited, depth + 1);
+                        }
+
+                        break;
+                    }
+                    case "PropertyGroup":
+                        foreach (var p in el.Elements())
+                        {
+                            if (!p.HasElements && props.TryGetValue(p.Name.LocalName, out var state))
+                            {
+                                var name = p.Name.LocalName;
+                                var ok = And(applies, And(EvaluateCondition((string?)el.Attribute("Condition"), name, state.Definite),
+                                                          EvaluateCondition((string?)p.Attribute("Condition"), name, state.Definite)));
+                                if (ok == false)
+                                {
+                                    continue;
+                                }
+
+                                var value = ThisFileDir.Replace(p.Value.Trim(), m =>
+                                    m.Groups[1].Success ? thisDir.TrimEnd('\\') : thisDir + Path.DirectorySeparatorChar);
+                                value = System.Text.RegularExpressions.Regex.Replace(value,
+                                    @"\$\(" + System.Text.RegularExpressions.Regex.Escape(name) + @"\)", (state.Definite ?? "").Replace("$", "$$"),
+                                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                                if (ok == true)
+                                {
+                                    state.Definite = value;
+                                    state.Possible.Clear();
+                                }
+                                else
+                                {
+                                    state.Possible.Add(value);
+                                }
+                            }
+                        }
+
+                        break;
+                    case "Choose":
+                    {
+                        // BB PJ3: the first When whose Condition holds, else Otherwise.
+                        bool? taken = false;
+                        foreach (var branch in el.Elements())
+                        {
+                            bool? branchApplies;
+                            if (branch.Name.LocalName == "When")
+                            {
+                                var c = EvaluateCondition((string?)branch.Attribute("Condition"), "", null);
+                                branchApplies = And(Not(taken), c);
+                                taken = taken == true || c == true ? true : taken == null || c == null ? (bool?)null : false;
+                            }
+                            else if (branch.Name.LocalName == "Otherwise")
+                            {
+                                branchApplies = Not(taken);
+                            }
+                            else
+                            {
+                                continue;
+                            }
+
+                            if (branchApplies != false)
+                            {
+                                EvaluateElements(branch, thisDir, And(applies, branchApplies), props, visited, depth);
+                            }
+
+                            if (taken == true)
+                            {
+                                break;
+                            }
+                        }
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        private static string? ResolveImport(string? project, string thisDir)
+        {
+            if (string.IsNullOrWhiteSpace(project))
             {
                 return null;
             }
 
-            string? value = null, fallback = null;
-            foreach (var group in doc.Root.Elements().Where(e => e.Name.LocalName == "PropertyGroup"))
+            try
             {
-                foreach (var p in group.Elements().Where(e => string.Equals(e.Name.LocalName, name, StringComparison.OrdinalIgnoreCase)))
+                var above = FileAbove.Match(project);
+                if (above.Success)
                 {
-                    if (p.HasElements)
-                    {
-                        continue;
-                    }
-
-                    var applies = And(EvaluateCondition((string?)group.Attribute("Condition"), name, value),
-                                      EvaluateCondition((string?)p.Attribute("Condition"), name, value));
-                    if (applies == true)
-                    {
-                        value = p.Value.Trim();
-                    }
-                    else if (applies == null)
-                    {
-                        fallback ??= p.Value.Trim();
-                    }
+                    var parent = Directory.GetParent(thisDir)?.FullName;
+                    return parent == null ? null : WinUISurface.Shared.ProjectFiles.FindUpwards(parent, above.Groups[1].Value);
                 }
-            }
 
-            return value ?? fallback;
+                var path = ThisFileDir.Replace(project!.Trim(), m =>
+                    m.Groups[1].Success ? thisDir.TrimEnd('\\') : thisDir + Path.DirectorySeparatorChar);
+                if (path.IndexOf('$') >= 0 || path.IndexOf('*') >= 0 || path.IndexOf('?') >= 0)
+                {
+                    return null;
+                }
+
+                var full = Path.IsPathRooted(path) ? path : Path.Combine(thisDir, path);
+                return File.Exists(full) ? Path.GetFullPath(full) : null;
+            }
+            catch
+            {
+                return null;
+            }
         }
+
+        private static bool? Not(bool? a) => a == null ? (bool?)null : !a.Value;
 
         private static bool? And(bool? a, bool? b) => a == false || b == false ? false : a == null || b == null ? (bool?)null : true;
 

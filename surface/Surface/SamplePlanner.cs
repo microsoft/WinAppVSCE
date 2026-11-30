@@ -85,6 +85,7 @@ internal static partial class SamplePlanner
     public static SamplePlan Plan(XElement root, SampleTypeModel? model)
     {
         var plan = new SamplePlan();
+        DesignTimeData.ResetBuilt();
         try
         {
             var rootClass = (string?)root.Attribute(Xaml + "Class");
@@ -128,7 +129,11 @@ internal static partial class SamplePlanner
                     {
                         try
                         {
-                            if (PlanClassicBinding(el, a, DesignContextApplies) is { } literal)
+                            if (TargetKindOf(ctx, el, a.Name.LocalName) == TargetKind.Image && ImageSharesTextPath(ctx, el, a))
+                            {
+                                plan.Binds[a] = new BindSample(SampleImage.Uri, null); // BB SD11, as for {x:Bind}
+                            }
+                            else if (PlanClassicBinding(el, a, DesignContextApplies) is { } literal)
                             {
                                 plan.Binds[a] = new BindSample(literal, null);
                             }
@@ -208,7 +213,7 @@ internal static partial class SamplePlanner
         {
             // Image slots get a local placeholder picture: the app's assets aren't reachable and a word renders nothing.
             // Inside a template the row's own member is set to it (ListRows), so bind the row.
-            if (template is not null && !r.IsFunction && RowBindingPath(path, r) is { } imagePath)
+            if (template is not null && !r.IsFunction && RowBindingPath(path, r) is { } imagePath && !ImageSharesTextPath(ctx, el, a))
             {
                 return new BindSample($"{{Binding {imagePath}}}", null);
             }
@@ -777,6 +782,45 @@ internal static partial class SamplePlanner
 
     // ---- lists --------------------------------------------------------------------------------------------
 
+    /// <summary>The member path a classic <c>{Binding X}</c> reads from its row, or null.</summary>
+    private static string? ClassicRowPath(string value) =>
+        Regex.Match(value, @"^\{\s*Binding\s+(?:Path\s*=\s*)?([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*[,}]") is { Success: true } m ? m.Groups[1].Value : null;
+
+    /// <summary>
+    /// BB SD11: whether a template image's <paramref name="source"/> binding reads a row member that the same template
+    /// also shows as text. One value can't be both a loadable image location (the placeholder's file path) and text a
+    /// reader should see, so the image shows the placeholder directly and the row member gets text ("image.png").
+    /// </summary>
+    private static bool ImageSharesTextPath(Context ctx, XElement image, XAttribute source)
+    {
+        if (NearestTemplate(image) is not { } template)
+        {
+            return false;
+        }
+        string? PathOf(XElement el, XAttribute a) =>
+            IsXBind(el, a.Value) ? (XamlCleaner.TryParseBind(a.Value, out var p, out _) ? p?.Trim() : null) : ClassicRowPath(a.Value);
+        if (PathOf(image, source) is not { Length: > 0 } path || path == ".")
+        {
+            return false;
+        }
+        foreach (var el in template.Descendants())
+        {
+            if (NearestTemplate(el) != template)
+            {
+                continue;
+            }
+            foreach (var a in el.Attributes())
+            {
+                if (!a.IsNamespaceDeclaration && a.Name.Namespace == XNamespace.None && PathOf(el, a) == path &&
+                    TargetKindOf(ctx, el, a.Name.LocalName) == TargetKind.Text && GlyphSample(el, a.Name.LocalName) is null)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /// <summary>Generated rows for a list of <paramref name="itemType"/>, and the type the filler should build them as.</summary>
     private static List<object> ListRows(Context ctx, XElement list, ITypeSymbol? itemType, string label, out string? typeName, SourceRows? source = null)
     {
@@ -801,18 +845,19 @@ internal static partial class SamplePlanner
                     {
                         if (!XamlCleaner.TryParseBind(a.Value, out path, out _)) continue;
                     }
-                    else if (Regex.Match(a.Value, @"^\{\s*Binding\s+(?:Path\s*=\s*)?([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*[,}]") is { Success: true } m)
+                    else if (ClassicRowPath(a.Value) is { } classic)
                     {
-                        path = m.Groups[1].Value; // a classic {Binding} reads the same row
+                        path = classic; // a classic {Binding} reads the same row
                     }
                     else
                     {
                         continue;
                     }
                     var kind = TargetKindOf(ctx, el, a.Name.LocalName);
-                    if (kind is not (TargetKind.Text or TargetKind.Bool or TargetKind.Visibility or TargetKind.Image))
+                    if (kind is not (TargetKind.Text or TargetKind.Bool or TargetKind.Visibility or TargetKind.Image) ||
+                        (kind == TargetKind.Image && ImageSharesTextPath(ctx, el, a)))
                     {
-                        continue;
+                        continue; // BB SD11: that image shows the placeholder directly; the row member is text
                     }
                     var r = Resolve(ctx, el, scope, false, path);
                     if (RowBindingPath(path, r) is { } rowPath && (kind is TargetKind.Text or TargetKind.Image || r.Type is null || IsBoolLike(r.Type)))
@@ -823,10 +868,10 @@ internal static partial class SamplePlanner
                             paths[rowPath] = seen with { glyph = glyph }; // an icon slot wins: text in an icon font is tofu
                         }
                         else if (kind is TargetKind.Text or TargetKind.Image && paths.TryGetValue(rowPath, out var flag) &&
-                                 (flag.kind is TargetKind.Bool or TargetKind.Visibility || (kind == TargetKind.Image && flag.kind == TargetKind.Text && flag.glyph is null)))
+                                 (flag.kind is TargetKind.Bool or TargetKind.Visibility || (kind == TargetKind.Text && flag.kind == TargetKind.Image && glyph is null)))
                         {
-                            // BB SD14: a member shown as text and also gating visibility is text, not True/False;
-                            // one shown as text and as an image must stay a loadable image.
+                            // BB SD14: a member shown as text and also gating visibility is text, not True/False.
+                            // BB SD11: one shown as text anywhere is a file name, never the placeholder's file path.
                             paths[rowPath] = (r.Type, r.Name, kind, r.Owner?.Name, glyph);
                         }
                         paths.TryAdd(rowPath, (r.Type, r.Name, kind, r.Owner?.Name, glyph));
@@ -1524,22 +1569,39 @@ internal static partial class SamplePlanner
     /// BB SD11: what a text slot shows. Image-like names sample as the placeholder's file URI so Image.Source can
     /// bind them; as text, a neutral file name reads better than a machine path.
     /// </summary>
-    internal static string Shown(string text) => text == SampleImage.Uri ? "image.png" : text;
+    internal static string Shown(string text) => text == SampleImage.Uri ? ShownImageName : text;
 
-    /// <summary>BB SD4: Count, ItemCount, TotalPrice, NumberOfSeats — whole words, so Country/Account/Discount aren't.</summary>
+    /// <summary>What an image-like text slot shows instead of the placeholder's file path (BB SD11).</summary>
+    internal const string ShownImageName = "image.png";
+
+    /// <summary>
+    /// BB SD4: Count, ItemCount, itemcount, Subtotal, Totals, TotalPrice, NumberOfSeats — a camelCase word that is, or
+    /// ends with, a count word; Country, Counter, Account and Discount aren't.
+    /// </summary>
     internal static bool IsCountName(string name)
     {
         var words = Regex.Matches(name, "[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\\d+").Select(m => m.Value.ToLowerInvariant()).ToList();
         for (int i = 0; i < words.Count; i++)
         {
-            if (words[i] is "count" or "total" or "qty" or "quantity" or "amount" ||
-                (words[i] == "number" && i + 1 < words.Count && words[i + 1] == "of"))
+            var w = words[i];
+            if (NotCountWords.Contains(w))
+            {
+                continue;
+            }
+            if (Regex.IsMatch(w, "(counts?|totals?|qty|quantity|quantities|amounts?)$|^(total|numberof)") ||
+                (w == "number" && i + 1 < words.Count && words[i + 1] == "of"))
             {
                 return true;
             }
         }
         return false;
     }
+
+    /// <summary>Words that end like a count word but aren't one.</summary>
+    private static readonly HashSet<string> NotCountWords = new(StringComparer.Ordinal)
+    {
+        "account", "accounts", "discount", "discounts", "viscount", "viscounts", "paramount", "totally",
+    };
 
     /// <summary>BB SD10: a sample that fits <paramref name="type"/> (a byte Id of 1001 would overflow).</summary>
     internal static long FitInt(long value, SpecialType type, int index)

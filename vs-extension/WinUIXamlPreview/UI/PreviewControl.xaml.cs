@@ -2813,7 +2813,7 @@ namespace WinUIXamlPreview.UI
                 }
 
                 TelemetrySurfaceCrashed(reason, action, usedSpare: false, hadRender);
-                ShowReconnectBanner(PreviewErrorText.DisconnectedDetail(restarts.Exhausted, restarts.MaxAttempts));
+                ShowReconnectBanner(PreviewErrorText.DisconnectedDetail(restarts.Exhausted, restarts.Deaths));
             });
         }
 

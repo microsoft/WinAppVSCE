@@ -312,14 +312,25 @@ internal static class XamlCleaner
                 el.Remove();
             }
 
-            // Rule 5b (BB TX1): every other mc:Ignorable prefix (e.g. a Blend or tooling namespace). Rule 5 drops
-            // mc:Ignorable itself, so the parser would then reject that namespace's elements and attributes.
+            // Rule 5b (BB TX1): every other mc:Ignorable prefix WinUI can't resolve (e.g. a Blend or tooling URI).
+            // Rule 5 drops mc:Ignorable itself, so the parser would then reject that namespace's elements and
+            // attributes. Namespaces WinUI does resolve (using:, clr-namespace:, its own URIs) stay: their
+            // controls are real. An ignorable element named by mc:ProcessContent is unwrapped: its children stay.
             var ignorable = IgnorableNamespaces(root);
             if (ignorable.Count > 0)
             {
-                foreach (var el in root.Descendants().Where(e => ignorable.Contains(e.Name.Namespace)).ToList())
+                var processContent = ProcessContentNames(root);
+                // Deepest first, so a wrapper is unwrapped after its own (already cleaned) children.
+                foreach (var el in root.Descendants().Where(e => ignorable.Contains(e.Name.Namespace)).Reverse().ToList())
                 {
-                    el.Remove();
+                    if (processContent.Contains(el.Name.ToString()) || processContent.Contains("{" + el.Name.NamespaceName + "}*"))
+                    {
+                        el.ReplaceWith(el.Nodes());
+                    }
+                    else
+                    {
+                        el.Remove();
+                    }
                 }
                 foreach (var el in root.DescendantsAndSelf())
                 {
@@ -456,11 +467,44 @@ internal static class XamlCleaner
             foreach (var prefix in list.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             {
                 var ns = el.GetNamespaceOfPrefix(prefix);
-                if (ns is null || ns == Design || ns == Mc || ns == Xaml || IsPresentationNs(ns))
+                if (ns is null || ns == Design || ns == Mc || ns == Xaml || IsPresentationNs(ns) || WinUiResolves(ns))
                 {
                     continue;
                 }
                 set.Add(ns);
+            }
+        }
+        return set;
+    }
+
+    /// <summary>TX1: namespaces WinUI's XAML parser maps itself, so an mc:Ignorable listing must not strip them.</summary>
+    private static bool WinUiResolves(XNamespace ns)
+    {
+        var name = ns.NamespaceName;
+        return name.StartsWith("using:", StringComparison.OrdinalIgnoreCase) ||
+               name.StartsWith("clr-namespace:", StringComparison.OrdinalIgnoreCase) ||
+               name.StartsWith("http://schemas.microsoft.com/winfx/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Element names (<c>{ns}Local</c>, or <c>{ns}*</c> for a whole namespace) listed by any
+    /// <c>mc:ProcessContent</c> in the document. Strings, since '*' isn't a valid <see cref="XName"/>.</summary>
+    private static HashSet<string> ProcessContentNames(XElement root)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var el in root.DescendantsAndSelf())
+        {
+            if (el.Attribute(Mc + "ProcessContent")?.Value is not { } list)
+            {
+                continue;
+            }
+            foreach (var qname in list.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int colon = qname.IndexOf(':');
+                if (colon <= 0 || colon == qname.Length - 1 || el.GetNamespaceOfPrefix(qname.Substring(0, colon)) is not { } ns)
+                {
+                    continue;
+                }
+                set.Add("{" + ns.NamespaceName + "}" + qname.Substring(colon + 1));
             }
         }
         return set;

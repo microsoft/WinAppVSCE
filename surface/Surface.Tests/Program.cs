@@ -117,7 +117,7 @@ namespace Surface.Tests
     /// <c>Clean</c> and asserts on the re-parsed output. Prints PASS/FAIL per check and a
     /// "===== CLEANER: N passed, M failed =====" summary; exit code 0 only when every check passes.
     /// </summary>
-    internal static class Program
+    internal static partial class Program
     {
         private const string PresNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         private const string XNs = "http://schemas.microsoft.com/winfx/2006/xaml";
@@ -164,6 +164,7 @@ namespace Surface.Tests
             Run("BB-018 unresolvable converters / CustomResource", Bb018UnresolvedConverters);
             Run("BB-023 page-scope {Binding} samples", Bb023ClassicBindingSamples);
             Run("P2 sample-data values", P2SampleValues);
+            Run("Round 2 sample-data fixes (SD1-SD4, SD11)", Round2Samples);
             Run("BB-043 duplicate / invalid x:Name", Bb043NameIssues);
             Run("BB-051 WebView2 placeholder", Bb051WebViewPlaceholder);
             Run("DTD grammar", DtdGrammar);
@@ -175,6 +176,7 @@ namespace Surface.Tests
             Run("Window root previewed as a UserControl", WindowRoot);
             Run("P3Cleaner", P3Cleaner);
             Run("P3TextMapping", P3TextMapping);
+            Run("Round 2 render fixes (TX1, LV1, SF8)", Round2Render);
 
             foreach (var f in s_failures)
             {
@@ -265,11 +267,11 @@ namespace Surface.Tests
             // LV1: very deep trees get a depth hint.
             var deep = Doc(string.Concat(Enumerable.Repeat("<Border>", 400)) + string.Concat(Enumerable.Repeat("</Border>", 400)));
             Eq("LV1 max depth counted", "401", XamlErrorText.MaxElementDepth(deep).ToString());
-            var hinted = XamlErrorText.WithDepthHint("E_UNKNOWN_ERROR", deep);
+            var hinted = XamlErrorText.WithDepthHint("E_UNKNOWN_ERROR", deep, "COMException: E_UNKNOWN_ERROR [Line: 1 Position: 4000]");
             Check("LV1 deep tree gets nesting hint", hinted.Contains("nested 401 levels deep", StringComparison.Ordinal) &&
                 hinted.Contains("Reduce nesting", StringComparison.Ordinal) && hinted.Contains("E_UNKNOWN_ERROR", StringComparison.Ordinal), hinted);
-            Eq("LV1 shallow tree unchanged", "boom", XamlErrorText.WithDepthHint("boom", Doc("<Border />")));
-            Eq("LV1 malformed XML unchanged", "boom", XamlErrorText.WithDepthHint("boom", "<Page><Border></Page>"));
+            Eq("LV1 shallow tree unchanged", "boom", XamlErrorText.WithDepthHint("boom", Doc("<Border />"), null));
+            Eq("LV1 malformed XML unchanged", "boom", XamlErrorText.WithDepthHint("boom", "<Page><Border></Page>", null));
 
             // LV2: the selection chip stays inside the viewport.
             Eq("LV2 right edge clamped", "(740, 28)", ZoomMath.ChipPosition(780, 50, 60, 20, 800, 600).ToString());

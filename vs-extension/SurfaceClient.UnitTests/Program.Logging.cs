@@ -157,6 +157,46 @@ internal static partial class Program
         Check("mutex name is stable and case-insensitive",
             LogFileSink.MutexNameFor(@"C:\X\preview.log") == LogFileSink.MutexNameFor(@"c:\x\PREVIEW.LOG")
             && LogFileSink.MutexNameFor(@"C:\X\preview.log") != LogFileSink.MutexNameFor(@"C:\Y\preview.log"));
+
+        // SH8/SH9: a mutex this process can't open (as when an elevated VS created it) must not make logging throw.
+        {
+            var path = Path.Combine(dir, "nolock.log");
+            LogFileSink? sink = null;
+            Check("mutex factory throws: ctor doesn't",
+                Try(() => sink = new LogFileSink(path, 0, mutexFactory: _ => throw new UnauthorizedAccessException("denied"))));
+            Check("mutex factory throws: uncoordinated", sink != null && !sink.Coordinated);
+            sink?.Enqueue("one");
+            sink?.Enqueue("two");
+            Check("mutex factory throws: flushed", sink?.Flush(10_000) == true);
+            var lines = ReadShared(path);
+            Check("mutex factory throws: lines still written after a note",
+                lines.Count == 3 && lines[0].StartsWith("[log lock unavailable (UnauthorizedAccessException", StringComparison.Ordinal)
+                && lines.Skip(1).SequenceEqual(new[] { "one", "two" }), string.Join(" | ", lines));
+        }
+
+        {
+            var path = Path.Combine(dir, "denied.log");
+            var me = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+            var security = new System.Security.AccessControl.MutexSecurity();
+            security.AddAccessRule(new System.Security.AccessControl.MutexAccessRule(
+                me, System.Security.AccessControl.MutexRights.ReadPermissions, System.Security.AccessControl.AccessControlType.Allow));
+            using var foreign = new Mutex(false, LogFileSink.MutexNameFor(path), out var created, security);
+            Check("denied: test mutex created first", created);
+            LogFileSink? sink = null;
+            Check("denied: ctor doesn't throw on a mutex it can't open", Try(() => sink = new LogFileSink(path, 0)));
+            Check("denied: falls back to uncoordinated", sink != null && !sink.Coordinated);
+            sink?.Enqueue("still logged");
+            Check("denied: flushed", sink?.Flush(10_000) == true);
+            Check("denied: line written", ReadShared(path).LastOrDefault() == "still logged");
+        }
+
+        Check("default: an openable mutex coordinates", new LogFileSink(Path.Combine(dir, "ok.log"), 0).Coordinated);
+    }
+
+    private static bool Try(Action a)
+    {
+        try { a(); return true; }
+        catch (Exception ex) { Console.WriteLine("    threw " + ex.GetType().Name + ": " + ex.Message); return false; }
     }
 
     private static List<string> ReadShared(string path)

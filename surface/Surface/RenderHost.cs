@@ -574,13 +574,13 @@ internal sealed class RenderHost
                             (message, l, c) = XamlErrorText.Describe(rawXaml, l, c);
                         }
 
-                        message = XamlErrorText.WithDepthHint(message, rawXaml);
+                        message = XamlErrorText.WithDepthHint(message, rawXaml, Flatten(ex));
                         return (null, "parse", message, l, c);
                     }
 
                     // A non-markup exception means a type resolved but failed to activate.
                     App.Log($"Render activation error: {Flatten(ex)}");
-                    return (null, "activation", XamlErrorText.WithDepthHint(Flatten(ex), rawXaml), l, c);
+                    return (null, "activation", XamlErrorText.WithDepthHint(Flatten(ex), rawXaml, Flatten(ex)), l, c);
                 }
                 finally
                 {

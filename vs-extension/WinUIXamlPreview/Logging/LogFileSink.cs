@@ -4,7 +4,9 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 
@@ -17,6 +19,8 @@ namespace WinUIXamlPreview.Logging
     /// on the path: writers never interleave or lose each other's lines, and rotation can't race another
     /// process's append. A batch that still can't be written (e.g. a third party holds the file exclusively) stays
     /// queued for the next attempt; the backlog is capped, dropping the oldest lines and leaving a marker.
+    /// If the mutex can't be opened (e.g. an elevated VS created it first), the sink still writes, just without
+    /// cross-process coordination: logging must never throw (SH8/SH9).
     /// </summary>
     internal sealed class LogFileSink : IDisposable
     {
@@ -31,7 +35,8 @@ namespace WinUIXamlPreview.Logging
         private readonly AutoResetEvent _signal = new AutoResetEvent(false);
         private readonly object _flushGate = new object();
         private readonly object _startGate = new object();
-        private readonly Mutex _fileMutex;
+        private readonly Mutex? _fileMutex;
+        private string? _mutexNote;
         private Thread? _writer;
         private volatile bool _disposed;
         private int _queued;
@@ -39,13 +44,23 @@ namespace WinUIXamlPreview.Logging
         private long _enqueuedSeq;
         private long _doneSeq;
 
-        public LogFileSink(string path, long maxBytes, int maxQueued = DefaultMaxQueued)
+        public LogFileSink(string path, long maxBytes, int maxQueued = DefaultMaxQueued, Func<string, Mutex>? mutexFactory = null)
         {
             _path = path;
             _maxBytes = maxBytes;
             _maxQueued = Math.Max(1, maxQueued);
-            _fileMutex = new Mutex(false, MutexNameFor(path));
+            try
+            {
+                _fileMutex = (mutexFactory ?? CreateSharedMutex)(MutexNameFor(path));
+            }
+            catch (Exception ex)
+            {
+                _mutexNote = $"[log lock unavailable ({ex.GetType().Name}: {ex.Message}); writing without cross-process coordination]";
+            }
         }
+
+        /// <summary>False when the cross-process mutex couldn't be opened, so appends are uncoordinated.</summary>
+        public bool Coordinated => _fileMutex != null;
 
         /// <summary>Called on the writer thread with each newly drained batch (newline-terminated lines).</summary>
         public Action<string>? Mirror { get; set; }
@@ -177,6 +192,12 @@ namespace WinUIXamlPreview.Logging
                     {
                         var dropped = Interlocked.Read(ref _dropped);
                         sb.Clear();
+                        var note = _mutexNote;
+                        if (note != null)
+                        {
+                            sb.Append(note).Append(Environment.NewLine);
+                        }
+
                         if (dropped > 0)
                         {
                             sb.Append($"[{dropped} log lines dropped]").Append(Environment.NewLine);
@@ -189,6 +210,7 @@ namespace WinUIXamlPreview.Logging
 
                         if (TryAppend(Utf8.GetBytes(sb.ToString())))
                         {
+                            _mutexNote = null;
                             Interlocked.Add(ref _dropped, -dropped);
                             Interlocked.Add(ref _doneSeq, pending.Count);
                             pending.Clear();
@@ -232,19 +254,22 @@ namespace WinUIXamlPreview.Logging
 
         private bool AppendOnce(byte[] bytes)
         {
-            bool owned;
-            try
+            var owned = false;
+            if (_fileMutex != null)
             {
-                owned = _fileMutex.WaitOne(2000);
-            }
-            catch (AbandonedMutexException)
-            {
-                owned = true; // the other writer died mid-append; the file itself is still consistent
-            }
+                try
+                {
+                    owned = _fileMutex.WaitOne(2000);
+                }
+                catch (AbandonedMutexException)
+                {
+                    owned = true; // the other writer died mid-append; the file itself is still consistent
+                }
 
-            if (!owned)
-            {
-                return false;
+                if (!owned)
+                {
+                    return false;
+                }
             }
 
             try
@@ -271,8 +296,37 @@ namespace WinUIXamlPreview.Logging
             }
             finally
             {
-                _fileMutex.ReleaseMutex();
+                if (owned)
+                {
+                    _fileMutex!.ReleaseMutex();
+                }
             }
+        }
+
+        /// <summary>
+        /// SH8: an elevated VS's default DACL would lock a non-elevated VS of the same user out of the mutex, so
+        /// grant the user (in both tokens) explicitly. A mutex that still can't be opened falls back in the ctor.
+        /// </summary>
+        private static Mutex CreateSharedMutex(string name)
+        {
+            const MutexRights rights = MutexRights.Synchronize | MutexRights.Modify;
+            try
+            {
+                return Mutex.OpenExisting(name, rights); // only the rights we use, not the ctor's MUTEX_ALL_ACCESS
+            }
+            catch (WaitHandleCannotBeOpenedException)
+            {
+            }
+
+            using var identity = WindowsIdentity.GetCurrent();
+            if (identity.User is not SecurityIdentifier user)
+            {
+                return new Mutex(false, name);
+            }
+
+            var security = new MutexSecurity();
+            security.AddAccessRule(new MutexAccessRule(user, rights, AccessControlType.Allow));
+            return new Mutex(false, name, out _, security);
         }
 
         /// <summary>

@@ -403,6 +403,9 @@ internal static partial class Program
         return path;
     }
 
+    private static bool HasDir(IEnumerable<string> dirs, string dir) =>
+        dirs.Any(d => string.Equals(d.TrimEnd('\\'), dir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+
     private static void SetTime(string path, int minutesAgo) =>
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-minutesAgo));
 
@@ -793,6 +796,49 @@ internal static partial class Program
         var relDll = WriteBytes(Path.Combine(relProps, "build", "Gadgets.dll"), Pe(HostArch.Machine));
         Eq("FindUserDll: relative OutputPath in Directory.Build.props resolves from the project", relDll, ProjectDllLocator.FindUserDll(Page(relProj)));
 
+        // PJ2 regression: the project's own OutputPath wins over the props one (the csproj is evaluated later), so a
+        // newer but stale DLL in the props folder isn't picked; the $(MSBuildThisFileDirectory) match is case-insensitive.
+        var ownOut = NewDir("outpath-own");
+        Write(Path.Combine(ownOut, "Directory.Build.props"), "<Project><PropertyGroup><OutputPath>$(msbuildthisfiledirectory)shared\\</OutputPath></PropertyGroup></Project>");
+        var ownProj = Path.Combine(ownOut, "src", "Mine");
+        Csproj(ownProj, "Mine", "<PropertyGroup><OutputPath>mine\\</OutputPath></PropertyGroup>");
+        var ownDll = WriteBytes(Path.Combine(ownProj, "mine", "Mine.dll"), Pe(HostArch.Machine));
+        var staleShared = WriteBytes(Path.Combine(ownOut, "shared", "Mine.dll"), Pe(HostArch.Machine));
+        SetTime(ownDll, 60);
+        Eq("FindUserDll: project OutputPath beats a newer DLL in the props OutputPath", ownDll, ProjectDllLocator.FindUserDll(Page(ownProj)));
+        Check("OutputDirs: overridden props OutputPath isn't searched",
+            !HasDir(ProjectDllLocator.OutputDirs(Path.Combine(ownProj, "Mine.csproj")), Path.GetDirectoryName(staleShared)!));
+        Csproj(ownProj, "Mine");
+        Eq("FindUserDll: lower-case $(msbuildthisfiledirectory) in props resolves", staleShared, ProjectDllLocator.FindUserDll(Page(ownProj)));
+
+        // PJ2: a plain <Import> and the GetPathOfFileAbove parent idiom are followed; an unimported ancestor props isn't.
+        var imp = NewDir("outpath-import");
+        Write(Path.Combine(imp, "Directory.Build.props"), "<Project><PropertyGroup><BaseOutputPath>$(MSBuildThisFileDirectory)root-out\\</BaseOutputPath></PropertyGroup></Project>");
+        var impSub = Path.Combine(imp, "sub");
+        Write(Path.Combine(impSub, "Directory.Build.props"),
+            "<Project><Import Project=\"$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))\" />" +
+            "<Import Project=\"build\\common.props\" /></Project>");
+        Write(Path.Combine(impSub, "build", "common.props"), "<Project><PropertyGroup><OutputPath>$(MSBuildThisFileDirectory)out\\</OutputPath></PropertyGroup></Project>");
+        var impProj = Path.Combine(impSub, "App");
+        Csproj(impProj, "App");
+        var impDirs = ProjectDllLocator.OutputDirs(Path.Combine(impProj, "App.csproj"));
+        Check("OutputDirs: OutputPath from a relative <Import> of a .props", HasDir(impDirs, Path.Combine(impSub, "build", "out")));
+        Check("OutputDirs: BaseOutputPath from the parent props via GetPathOfFileAbove", HasDir(impDirs, Path.Combine(imp, "root-out")));
+        Write(Path.Combine(impSub, "Directory.Build.props"), "<Project />");
+        Check("OutputDirs: unimported ancestor Directory.Build.props doesn't apply",
+            !HasDir(ProjectDllLocator.OutputDirs(Path.Combine(impProj, "App.csproj")), Path.Combine(imp, "root-out")));
+
+        // PJ3 regression: AssemblyName inside <Choose>: the first applying When, else Otherwise; never null.
+        Write(asmCsproj, "<Project><Choose><When Condition=\"'$(Configuration)' == 'Release'\"><PropertyGroup><AssemblyName>RelChoice</AssemblyName></PropertyGroup></When>" +
+            "<When Condition=\"'$(Configuration)' == 'Debug'\"><PropertyGroup><AssemblyName>DebugChoice</AssemblyName></PropertyGroup></When>" +
+            "<Otherwise><PropertyGroup><AssemblyName>OtherChoice</AssemblyName></PropertyGroup></Otherwise></Choose></Project>");
+        Eq("AssemblyNameFor: Choose/When picks the applying When", "DebugChoice", ProjectDllLocator.AssemblyNameFor(asmCsproj));
+        Write(asmCsproj, "<Project><Choose><When Condition=\"'$(Configuration)' == 'Release'\"><PropertyGroup><AssemblyName>RelChoice</AssemblyName></PropertyGroup></When>" +
+            "<Otherwise><PropertyGroup><AssemblyName>OtherChoice</AssemblyName></PropertyGroup></Otherwise></Choose></Project>");
+        Eq("AssemblyNameFor: Choose falls to Otherwise", "OtherChoice", ProjectDllLocator.AssemblyNameFor(asmCsproj));
+        Write(asmCsproj, "<Project><Choose><When Condition=\"'$(Configuration)' == 'Release'\"><PropertyGroup><AssemblyName>RelChoice</AssemblyName></PropertyGroup></When></Choose></Project>");
+        Eq("AssemblyNameFor: no applying branch -> project name", "Real", ProjectDllLocator.AssemblyNameFor(asmCsproj));
+
         var moved = NewDir("appxaml-moved");
         Csproj(moved, "MyApp", "<ItemGroup><ApplicationDefinition Include=\"Application\\App.xaml\" /></ItemGroup>");
         var movedApp = Write(Path.Combine(moved, "Application", "App.xaml"), "<Application/>");
@@ -1057,6 +1103,27 @@ internal static partial class Program
             Directory.CreateDirectory(Path.Combine(rt, "shared", "Microsoft.NETCore.App", "8.0.34"));
             Check("HasRuntime: 8.0.34 -> .NET 8", HostBuildEnvironment.HasRuntime(rt, 8));
             Check("HasRuntime: missing root -> false", !HostBuildEnvironment.HasRuntime(Path.Combine(rt, "nope"), 8));
+
+            // PJ1: the apphost uses exactly one root; DOTNET_ROOT(_X64) pointing at a .NET-10-only folder must not pass
+            // because some other root has .NET 8. On ARM64, DOTNET_ROOT serves x64 only when it's an x64 install.
+            Func<string, string?> Env(string? rootX64, string? root) => n => n == "DOTNET_ROOT_X64" ? rootX64 : n == "DOTNET_ROOT" ? root : null;
+            bool? X64(string r) => r == "x64root" ? true : r == "armroot" ? false : (bool?)null;
+            Eq("X64 root: DOTNET_ROOT_X64 wins", "net10only", HostBuildEnvironment.ResolveX64DotnetRoot(Env("net10only\\", "x64root"), false, "reg", "def", X64));
+            Eq("X64 root: DOTNET_ROOT on x64 OS", "net10only", HostBuildEnvironment.ResolveX64DotnetRoot(Env(null, "net10only"), false, "reg", "def", X64));
+            Eq("X64 root: ARM64 OS honors an x64 DOTNET_ROOT", "x64root", HostBuildEnvironment.ResolveX64DotnetRoot(Env(null, "x64root"), true, "reg", "def", X64));
+            Eq("X64 root: ARM64 OS skips an arm64 DOTNET_ROOT -> registered", "reg", HostBuildEnvironment.ResolveX64DotnetRoot(Env(null, "armroot"), true, "reg", "def", X64));
+            Eq("X64 root: ARM64 OS skips unknown-arch DOTNET_ROOT", "def", HostBuildEnvironment.ResolveX64DotnetRoot(Env(null, "unknown"), true, null, "def", X64));
+            Eq("X64 root: nothing set -> registered", "reg", HostBuildEnvironment.ResolveX64DotnetRoot(Env(null, null), false, "reg", "def", X64));
+            Eq("Override: pins the registered root past an arm64 DOTNET_ROOT", "reg", HostBuildEnvironment.ProvisionerDotnetRootOverride("reg", Env(null, "armroot")));
+            Eq("Override: none when DOTNET_ROOT is the chosen root", (string?)null, HostBuildEnvironment.ProvisionerDotnetRootOverride("x64root", Env(null, "x64root\\")));
+            Eq("Override: none when DOTNET_ROOT_X64 is set", (string?)null, HostBuildEnvironment.ProvisionerDotnetRootOverride("a", Env("a", "b")));
+            var x64Install = NewDir("pj1-x64");
+            WriteBytes(Path.Combine(x64Install, "dotnet.exe"), Pe(HostArch.MachineAmd64));
+            var armInstall = NewDir("pj1-arm");
+            WriteBytes(Path.Combine(armInstall, "host", "fxr", "8.0.0", "hostfxr.dll"), Pe(HostArch.MachineArm64));
+            Check("IsX64Install: x64 dotnet.exe", HostBuildEnvironment.IsX64Install(x64Install) == true);
+            Check("IsX64Install: arm64 hostfxr", HostBuildEnvironment.IsX64Install(armInstall) == false);
+            Check("IsX64Install: empty folder unknown", HostBuildEnvironment.IsX64Install(rt) == null);
 
             // BB PJ11: the where.exe lookup runs once per session, not on every preview open.
             var firstDotnet = HostBuildEnvironment.FindDotnet();

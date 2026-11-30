@@ -236,6 +236,38 @@ internal static partial class Program
         Check("10000-level nesting builds on a 1 MB stack; caret maps to the deepest mapped ancestor",
             deepPath != null && deepPath.Split('.').Length == XamlSourceMap.MaxMappedDepth + 1);
 
+        // TX3: a nested <Flyout><Flyout.Flyout> chain is flattened (Flyout content joins the owner's children); that
+        // flattening recursed through nested iterators and overflowed the 1 MB stack at ~10k levels.
+        const int flyoutDepth = 10000;
+        var fly = new System.Text.StringBuilder("<Page " + Pns + "><Button><Button.Flyout><Flyout>");
+        for (int i = 0; i < flyoutDepth; i++) fly.Append("<Flyout.Flyout><Flyout>");
+        fly.Append("<TextBlock/>");
+        for (int i = 0; i < flyoutDepth; i++) fly.Append("</Flyout></Flyout.Flyout>");
+        fly.Append("</Flyout></Button.Flyout></Button></Page>");
+        var flyText = fly.ToString();
+        XamlSourceMap? flyMap = null;
+        Exception? flyError = null;
+        var flyThread = new System.Threading.Thread(() =>
+        {
+            try { flyMap = XamlSourceMap.Build(flyText); }
+            catch (Exception ex) { flyError = ex; }
+        }, 1024 * 1024);
+        flyThread.Start();
+        flyThread.Join();
+        Check("10000-level Flyout chain builds on a 1 MB stack", flyMap != null && flyError == null, flyError?.Message);
+        Eq("Flyout chain: TextBlock flattened into the Button", "0.0.0",
+            flyMap?.PathForOffset(flyText.IndexOf("<TextBlock", StringComparison.Ordinal) + 2));
+
+        // TX3: a stale build is abandoned when its token is cancelled.
+        using (var cancelled = new System.Threading.CancellationTokenSource())
+        {
+            cancelled.Cancel();
+            var threw = false;
+            try { XamlSourceMap.Build(deepText, null, cancelled.Token); }
+            catch (OperationCanceledException) { threw = true; }
+            Check("Build honours a cancelled token", threw);
+        }
+
         // Custom content property (bug D1): only the reported property is walked; CommandBar.Content is not.
         var cb =
             "<Page " + Pns + "><CommandBar>" +

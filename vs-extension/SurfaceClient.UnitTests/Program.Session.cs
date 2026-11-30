@@ -219,8 +219,9 @@ internal static partial class Program
             Eq("death: recover 3", ActiveDeathAction.Recover, s.OnActiveDied(@"C:\a\Page.xaml", false, false));
             Eq("death: budget spent → give up", ActiveDeathAction.GiveUp, s.OnActiveDied(@"C:\a\Page.xaml", false, false));
             Check("death: exhausted", s.Restarts.Exhausted);
+            Eq("death: give-up counts every death in a row", 4, s.Restarts.Deaths);
             Eq("disconnected detail: gave up", true,
-                PreviewErrorText.DisconnectedDetail(s.Restarts.Exhausted, s.Restarts.MaxAttempts).StartsWith("The preview stopped 3 times in a row"));
+                PreviewErrorText.DisconnectedDetail(s.Restarts.Exhausted, s.Restarts.Deaths).StartsWith("The preview stopped 4 times in a row"));
             s.OnUserReload();
             Eq("reload refunds the budget", 0, s.Restarts.Attempts);
             Eq("death: recovers again after reload", ActiveDeathAction.Recover, s.OnActiveDied(@"C:\a\Page.xaml", false, false));
@@ -248,10 +249,28 @@ internal static partial class Program
             s.OnActiveDied("p", false, false);
             s.OnRenderSucceeded();
             Eq("a render alone doesn't refund the budget", 2, s.Restarts.Attempts);
-            now += RestartPolicy.StableUptime;
+            now += RestartPolicy.StableUptime - TimeSpan.FromSeconds(1);
             s.OnRenderSucceeded();
+            Eq("uptime counts from the first frame, not later ones", 2, s.Restarts.Attempts);
+            now += TimeSpan.FromSeconds(1);
+            Eq("a surface up for StableUptime refunds the budget without another crash", 0, s.Restarts.Attempts);
+            Check("refunded: not exhausted", !s.Restarts.Exhausted && s.Restarts.Deaths == 0);
             s.OnActiveDied("p", false, false);
-            Eq("a surface that stayed up past StableUptime refunds the budget", 1, s.Restarts.Attempts);
+            Eq("a death after the refund spends from a fresh budget", 1, s.Restarts.Attempts);
+        }
+
+        {
+            var s = new PreviewSessionState();
+            for (int i = 0; i <= RestartPolicy.DefaultMaxAttempts; i++)
+            {
+                s.OnActiveDied(@"C:\a\Crashy.xaml", false, false);
+            }
+
+            Check("BB PC2: one document exhausts its budget", s.Restarts.Exhausted);
+            Eq("BB PC2: another document still auto-restarts", ActiveDeathAction.Recover, s.OnActiveDied(@"C:\a\Other.xaml", false, false));
+            Eq("BB PC2: ...on a fresh budget", 1, s.Restarts.Attempts);
+            Eq("BB PC2: same document in another case shares its budget", ActiveDeathAction.Recover, s.OnActiveDied(@"c:\A\other.XAML", false, false));
+            Eq("BB PC2: ...and keeps spending it", 2, s.Restarts.Attempts);
         }
 
         {
@@ -274,7 +293,7 @@ internal static partial class Program
             Check("protocol mismatch: not marked risky", !s.IsRisky("p"));
             Eq("no document: give up", ActiveDeathAction.GiveUp, s.OnActiveDied(null, false, false));
             Eq("no document: budget untouched", 0, s.Restarts.Attempts);
-            Check("disconnected detail: no transport jargon", !PreviewErrorText.DisconnectedDetail(s.Restarts.Exhausted, s.Restarts.MaxAttempts).Contains("socket"));
+            Check("disconnected detail: no transport jargon", !PreviewErrorText.DisconnectedDetail(s.Restarts.Exhausted, s.Restarts.Deaths).Contains("socket"));
         }
 
         // ---- risky docs persist across sessions (RiskyDocStore) ----

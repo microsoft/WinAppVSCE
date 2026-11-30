@@ -19,6 +19,28 @@ namespace WinUIXamlPreview.IntegrationTests
         internal static int EditRenders(long mark) =>
             Regex.Matches(LogSince(mark), @"PERF edit\.[a-z.]+\.paint").Count;
 
+        /// <summary>
+        /// ResetState rewrites the fixture pages on disk between groups. VS can apply that to a buffer it kept cached
+        /// only after the margin has attached, and that reload is a real (debounced) live-edit render. Wait until the
+        /// preview has been quiet for longer than the debounce before timing an edit of our own.
+        /// </summary>
+        internal static void SettleEdits(string path)
+        {
+            for (var i = 0; i < 10; i++)
+            {
+                var mark = LogMark();
+                Thread.Sleep(800);
+                if (!LogSince(mark).Contains("Reload requested by OnEditDebounceTick") && EditRenders(mark) == 0)
+                {
+                    return;
+                }
+                Log("      the buffer changed after it opened (fixture reload); waiting for that render first");
+                WaitFor("settling edit render", _ => EditRenders(mark) >= 1, 30_000);
+                WaitFor("rendered", x => Rendered(Preview(x, path)), 30_000);
+            }
+            Assert(false, "the preview kept re-rendering without edits");
+        }
+
         /// <summary>Unsaved-buffer live edit: debounce, coalescing, collapse gating, error banner, recovery.</summary>
         private static void Group_Edit()
         {
@@ -26,6 +48,7 @@ namespace WinUIXamlPreview.IntegrationTests
             {
                 Fresh();
                 OpenRendered(_fx.MainPage);
+                SettleEdits(_fx.MainPage);
                 // The debounce clock starts when VS applies the edit, but the replace round-trip can stall on a
                 // loaded runner (seen on ARM) so "250ms after it returned" may already be past 500ms. Time from
                 // before the call and only judge an attempt whose check really landed inside the window.

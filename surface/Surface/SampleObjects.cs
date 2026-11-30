@@ -196,6 +196,8 @@ internal static class SampleObjects
         {
             string s when type == typeof(string) || type == typeof(object) => s,
             string s when type == typeof(Uri) && System.Uri.TryCreate(s, UriKind.Absolute, out var uri) => uri,
+            // BB SD11: an image member the template also shows as text reads as a neutral file name, not the user's path.
+            string s when type == typeof(Uri) && s == SamplePlanner.ShownImageName => new Uri(s, UriKind.Relative),
             string s when IsImageSource(type) && s == SampleImage.Uri => NewBitmap(s),
             // BB SD10: a record's primary constructor takes the row's typed values, not fresh ones.
             bool b when target == typeof(bool) => b,

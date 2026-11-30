@@ -263,7 +263,7 @@ namespace WinUIXamlPreview.UI
                 MarkRisky(path!);
             }
 
-            return Restarts.TryBeginRestart() ? ActiveDeathAction.Recover : ActiveDeathAction.GiveUp;
+            return Restarts.TryBeginRestart(path) ? ActiveDeathAction.Recover : ActiveDeathAction.GiveUp;
         }
 
         /// <summary>The user clicked Reload: a fresh restart budget and restarts allowed again.</summary>

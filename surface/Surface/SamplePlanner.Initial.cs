@@ -239,6 +239,20 @@ internal static partial class SamplePlanner
             return false;
         }
 
+        // BB SD1: new StatusInfo { IsOpen = false } (or a with / nested member initializer) writes the new object.
+        if (asg.Parent is InitializerExpressionSyntax init &&
+            init.Kind() is SyntaxKind.ObjectInitializerExpression or SyntaxKind.WithInitializerExpression)
+        {
+            var created = init.Parent switch
+            {
+                BaseObjectCreationExpressionSyntax creation => semantic.GetTypeInfo(creation).Type,
+                WithExpressionSyntax with => semantic.GetTypeInfo(with.Expression).Type,
+                AssignmentExpressionSyntax outer => semantic.GetTypeInfo(outer.Left).Type,
+                _ => null,
+            };
+            return Is(created, owner);
+        }
+
         var enclosing = asg.FirstAncestorOrSelf<TypeDeclarationSyntax>() is { } td ? semantic.GetDeclaredSymbol(td) : null;
         return asg.Left switch
         {

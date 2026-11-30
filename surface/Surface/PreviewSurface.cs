@@ -986,7 +986,7 @@ internal sealed class PreviewSurface
             // Results are front-to-back, so the first authored element is the deepest one under the point.
             // Skip anything not user-visible: includeAllElements would otherwise surface Collapsed/Hidden nodes
             // a real click could never hit, which must not become selectable (anti-regression for the D3 fix).
-            if (el is FrameworkElement fe && fe.Visibility == Visibility.Visible && authored.Contains(fe))
+            if (el is FrameworkElement fe && fe.Visibility == Visibility.Visible && authored.Contains(fe) && !IsPopupHost(fe))
             {
                 deep = fe;
                 break;
@@ -1001,7 +1001,7 @@ internal sealed class PreviewSurface
         DependencyObject? node = deep;
         while (node != null && !ReferenceEquals(node, _contentHost))
         {
-            if (node is FrameworkElement fe && authored.Contains(fe))
+            if (node is FrameworkElement fe && authored.Contains(fe) && !IsPopupHost(fe))
             {
                 chain.Add(fe);
             }
@@ -1012,6 +1012,15 @@ internal sealed class PreviewSurface
         chain.Reverse(); // root-first
         return chain;
     }
+
+    /// <summary>
+    /// BB SF5: elements that take a layout slot in the page but draw nothing there — their visible content lives in
+    /// the window's popup layer (TeachingTip, Popup) or only appears when shown (an inline ContentDialog). With
+    /// includeAllElements the hit test still returns them by bounds, so a full-cell TeachingTip would win every click
+    /// over the controls under it. They stay selectable from the editor (SelectByPath), just never by clicking.
+    /// </summary>
+    private static bool IsPopupHost(FrameworkElement fe) =>
+        fe is TeachingTip or Microsoft.UI.Xaml.Controls.Primitives.Popup or ContentDialog;
 
     // The authored (logical) element set — every element reachable through AuthoredChildren from the content
     // host. A control's template internals are never returned by AuthoredChildren, so they're excluded by
@@ -1160,23 +1169,42 @@ internal sealed class PreviewSurface
 
         // BB-021: selectable non-content slots, appended after content children in a fixed order the client's
         // XamlSourceMap.ExtraChildProps mirrors. A Flyout is flattened: its content/items become the owner's children.
-        foreach (var extra in ExtraChildProps)
+        // TX3: a Flyout's own Flyout chain is followed in a loop (not by recursion), so a very deep authored chain
+        // can't overflow the stack; "Flyout" is last in ExtraChildProps, so the order is unchanged.
+        foreach (var fe in NonFlyoutSlots(obj, cp))
         {
-            if (extra == cp)
+            yield return fe;
+        }
+
+        var seen = new HashSet<DependencyObject>(ReferenceEqualityComparer.Instance) { obj };
+        DependencyObject owner = obj;
+        while (cp != "Flyout" &&
+               ReadProperty(owner, "Flyout") is Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout && seen.Add(flyout))
+        {
+            cp = ContentPropertyName(flyout.GetType());
+            if (cp != null)
             {
-                continue;
+                foreach (var fe in PropertyChildren(flyout, cp))
+                {
+                    yield return fe;
+                }
             }
 
-            if (extra == "Flyout")
+            foreach (var fe in NonFlyoutSlots(flyout, cp))
             {
-                if (ReadProperty(obj, extra) is Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase flyout)
-                {
-                    foreach (var fe in AuthoredChildren(flyout))
-                    {
-                        yield return fe;
-                    }
-                }
+                yield return fe;
+            }
 
+            owner = flyout;
+        }
+    }
+
+    private IEnumerable<FrameworkElement> NonFlyoutSlots(DependencyObject obj, string? cp)
+    {
+        foreach (var extra in ExtraChildProps)
+        {
+            if (extra == cp || extra == "Flyout")
+            {
                 continue;
             }
 

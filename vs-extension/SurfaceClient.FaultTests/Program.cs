@@ -191,6 +191,28 @@ namespace WinUIXamlPreview.FaultTests
                     Thread.Sleep(Timeout.Infinite);
                     return 0;
 
+                case "ready-read-late":
+                    // PR1: a surface paused (as in a debugger) for a while, then reading again. Reports each marked
+                    // message it receives so the suite can tell which sends were dropped.
+                    SendReady(writer);
+                    Thread.Sleep(5000);
+                    try
+                    {
+                        string? line;
+                        while ((line = reader.ReadLine()) != null)
+                        {
+                            var at = line.IndexOf("wxp-mark-", StringComparison.Ordinal);
+                            if (at >= 0)
+                            {
+                                var end = line.IndexOf('-', at + "wxp-mark-".Length);
+                                stdout.WriteLine("FAKE_SAW=" + line.Substring(at + "wxp-mark-".Length, end - at - "wxp-mark-".Length));
+                                stdout.Flush();
+                            }
+                        }
+                    }
+                    catch { }
+                    return 0;
+
                 case "ready-idle":
                 default:
                     SendReady(writer);
@@ -229,6 +251,8 @@ namespace WinUIXamlPreview.FaultTests
             RuntimeFatalErrorEndsLingeringProcess();
             SendAfterCloseIsSwallowed();
             SendsToAStalledSurfaceNeverBlock();
+            StalledWritesWaitForASurfaceInTheDebugger();
+            BacklogPastTheCapWhileDebuggedDropsAndResendsTheNewestDocument();
             IntentionalDisposeSuppressesClosedAndIsIdempotent();
             HelloAdvertisesProtocolRange();
             HelloCarriesTheLaunchToken();
@@ -437,6 +461,80 @@ namespace WinUIXamlPreview.FaultTests
             Assert(name,
                 sendMs < 3000 && accepted >= 1 && accepted < 12 && closed && h.ClosedCount == 1 && reason.Contains("stopped reading") && refused,
                 $"sends took {sendMs} ms, accepted={accepted}, closed={h.ClosedCount}, reason='{reason}', refusedAfter={refused}");
+        }
+
+        private static void StalledWritesWaitForASurfaceInTheDebugger()
+        {
+            const string name = "a stalled write doesn't fault while the surface is in the debugger, and does once it leaves (PR1)";
+            var saved = SurfaceClient.WriteStall;
+            SurfaceClient.WriteStall = TimeSpan.FromSeconds(1);
+            try
+            {
+                using var h = new Harness("ready-noread");
+                var debugged = true;
+                h.Client.DebuggedCheckOverride = () => Volatile.Read(ref debugged);
+                try
+                {
+                    h.Client.StartAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                }
+                catch (Exception ex) { Fail(name, $"expected Ready, got {ex.GetType().Name}: {ex.Message}"); return; }
+
+                // Seven 8 MB sends: more than loopback buffering absorbs, still under the 64 MB cap.
+                var big = "<Grid Tag=\"" + new string('x', 8 * 1024 * 1024) + "\"/>";
+                var accepted = true;
+                for (var i = 0; i < 7; i++) accepted &= h.Client.UpdateXaml(big);
+                var survivedPause = !h.WaitForClosed(1, TimeSpan.FromSeconds(3.5));
+                Volatile.Write(ref debugged, false);
+                var closed = h.WaitForClosed(1, TimeSpan.FromSeconds(5));
+                var reason = h.ClosedReason ?? "";
+                h.Client.Dispose();
+                Assert(name, accepted && survivedPause && closed && h.ClosedCount == 1 && reason.Contains("stopped reading for"),
+                    $"accepted={accepted}, survivedPause={survivedPause}, closed={h.ClosedCount}, reason='{reason}'");
+            }
+            finally
+            {
+                SurfaceClient.WriteStall = saved;
+            }
+        }
+
+        private static void BacklogPastTheCapWhileDebuggedDropsAndResendsTheNewestDocument()
+        {
+            const string name = "past the backlog cap a debugged surface isn't killed: sends drop and the newest document is resent (PR1)";
+            var saved = SurfaceClient.WriteStall;
+            SurfaceClient.WriteStall = TimeSpan.FromSeconds(1);
+            try
+            {
+                using var h = new Harness("ready-read-late");
+                h.Client.DebuggedCheckOverride = () => true;
+                try
+                {
+                    h.Client.StartAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+                }
+                catch (Exception ex) { Fail(name, $"expected Ready, got {ex.GetType().Name}: {ex.Message}"); return; }
+
+                // 7 MB each: nine fit under the 64 MB cap, the rest arrive while it's full.
+                const int sends = 12;
+                var payload = new string('x', 7 * 1024 * 1024);
+                var accepted = 0;
+                for (var i = 0; i < sends; i++)
+                {
+                    if (h.Client.UpdateXaml($"<Grid Tag=\"wxp-mark-{i}-{payload}\"/>")) accepted++;
+                }
+
+                var deadline = DateTime.UtcNow.AddSeconds(30);
+                while (!h.Saw.ContainsKey((sends - 1).ToString()) && h.ClosedCount == 0 && DateTime.UtcNow < deadline) Thread.Sleep(100);
+                var newest = h.Saw.ContainsKey((sends - 1).ToString());
+                var dropped = !h.Saw.ContainsKey((sends - 2).ToString());
+                var first = h.Saw.ContainsKey("0");
+                var notClosed = h.ClosedCount == 0;
+                h.Client.Dispose();
+                Assert(name, accepted == sends && notClosed && first && newest && dropped,
+                    $"accepted={accepted}/{sends}, closed={h.ClosedCount} ('{h.ClosedReason}'), saw=[{string.Join(",", h.Saw.Keys)}]");
+            }
+            finally
+            {
+                SurfaceClient.WriteStall = saved;
+            }
         }
 
         private static void IntentionalDisposeSuppressesClosedAndIsIdempotent()
@@ -668,6 +766,7 @@ namespace WinUIXamlPreview.FaultTests
             public int FakePid { get; private set; }
             public string? ClosedReason { get; private set; }
             public int ErrorCount => Volatile.Read(ref _errors);
+            public System.Collections.Concurrent.ConcurrentDictionary<string, bool> Saw { get; } = new();
 
             private int _closed;
             private int _errors;
@@ -690,6 +789,13 @@ namespace WinUIXamlPreview.FaultTests
 
             private void Log(string line)
             {
+                var sawAt = line.IndexOf("FAKE_SAW=", StringComparison.Ordinal);
+                if (sawAt >= 0)
+                {
+                    Saw[line.Substring(sawAt + "FAKE_SAW=".Length).Trim()] = true;
+                    return;
+                }
+
                 var matchAt = line.IndexOf("FAKE_TOKEN_MATCH=", StringComparison.Ordinal);
                 if (matchAt >= 0)
                 {

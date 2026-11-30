@@ -654,7 +654,8 @@ namespace WinUIXamlPreview.Protocol
         /// stops reading can't block the caller (typically the VS UI thread). A failed write, a write stalled for
         /// <see cref="WriteStall"/>, or a backlog over <see cref="MaxPendingBytes"/> means the pipe is broken, so
         /// it is funnelled through <see cref="Fault"/> — the UI then sees a single disconnected/recovery signal
-        /// instead of a silently dropped command (T4).
+        /// instead of a silently dropped command (T4). PR1: a surface stopped in a debugger is never faulted for
+        /// this: the stall clock restarts, and sends past the cap are dropped, keeping the newest document to resend.
         /// </summary>
         private bool Send(object msg)
         {
@@ -678,23 +679,67 @@ namespace WinUIXamlPreview.Protocol
             if (Interlocked.Add(ref _pendingBytes, bytes.Length) > MaxPendingBytes)
             {
                 Interlocked.Add(ref _pendingBytes, -bytes.Length);
+                // PR1: a surface stopped in the debugger isn't broken. Drop instead of killing it, but keep the
+                // newest document so the preview catches up once it reads again.
+                if (IsSurfaceDebugged())
+                {
+                    if (msg is LoadXamlMsg || msg is UpdateXamlMsg || msg is EnterNativeMsg)
+                    {
+                        Volatile.Write(ref _parkedDoc, bytes);
+                    }
+
+                    if (Interlocked.Exchange(ref _droppingWhilePaused, 1) == 0)
+                    {
+                        _log("Surface is paused in the debugger; dropping sends past the backlog cap (the newest document is resent when it resumes).");
+                    }
+
+                    return true;
+                }
+
                 Fault($"Surface send failed: the surface stopped reading ({MaxPendingBytes / (1024 * 1024)} MB queued).");
                 return false;
             }
 
+            if (msg is LoadXamlMsg || msg is UpdateXamlMsg || msg is EnterNativeMsg)
+            {
+                Volatile.Write(ref _parkedDoc, null); // this newer document supersedes one dropped while paused
+            }
+
+            Enqueue(stream, bytes);
+            return true;
+        }
+
+        private void Enqueue(NetworkStream stream, byte[] bytes)
+        {
             lock (_sendGate)
             {
                 _sendChain = _sendChain.ContinueWith(_ => WriteAsync(stream, bytes), CancellationToken.None,
                     TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
             }
-            return true;
         }
 
-        internal static readonly TimeSpan WriteStall = TimeSpan.FromSeconds(30);
+        /// <summary>A write blocked this long means the surface stopped reading (unless it's in the debugger).</summary>
+        internal static TimeSpan WriteStall { get; set; } = TimeSpan.FromSeconds(30);
         internal const long MaxPendingBytes = 64L * 1024 * 1024;
         private readonly object _sendGate = new object();
         private Task _sendChain = Task.CompletedTask;
         private long _pendingBytes;
+        private byte[]? _parkedDoc;
+        private int _droppingWhilePaused;
+
+        /// <summary>PR1: test seam for "is the surface process stopped in a debugger?".</summary>
+        internal Func<bool>? DebuggedCheckOverride { get; set; }
+
+        private bool IsSurfaceDebugged()
+        {
+            var check = DebuggedCheckOverride;
+            if (check != null)
+            {
+                return check();
+            }
+
+            return ProcessId is int pid && SurfaceHangWatchdog.IsProcessDebugged(pid);
+        }
 
         private async Task WriteAsync(NetworkStream stream, byte[] bytes)
         {
@@ -706,11 +751,19 @@ namespace WinUIXamlPreview.Protocol
                 }
 
                 var write = stream.WriteAsync(bytes, 0, bytes.Length);
-                if (await Task.WhenAny(write, Task.Delay(WriteStall)).ConfigureAwait(false) != write)
+                // PR1: while the surface is stopped in the debugger the stall clock restarts instead of faulting.
+                while (await Task.WhenAny(write, Task.Delay(WriteStall)).ConfigureAwait(false) != write)
                 {
-                    _ = write.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
-                    Fault($"Surface send failed: the surface stopped reading for {WriteStall.TotalSeconds:0} s.");
-                    return;
+                    if (_disposed || Volatile.Read(ref _faulted) != 0 || !IsSurfaceDebugged())
+                    {
+                        _ = write.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+                        if (!_disposed)
+                        {
+                            Fault($"Surface send failed: the surface stopped reading for {WriteStall.TotalSeconds:0} s.");
+                        }
+
+                        return;
+                    }
                 }
                 await write.ConfigureAwait(false);
             }
@@ -723,8 +776,31 @@ namespace WinUIXamlPreview.Protocol
             }
             finally
             {
-                Interlocked.Add(ref _pendingBytes, -bytes.Length);
+                if (Interlocked.Add(ref _pendingBytes, -bytes.Length) <= MaxPendingBytes / 2)
+                {
+                    ResendParkedDoc(stream);
+                }
             }
+        }
+
+        // The backlog drained after drops while paused: queue the newest dropped document behind it.
+        private void ResendParkedDoc(NetworkStream stream)
+        {
+            Volatile.Write(ref _droppingWhilePaused, 0);
+            if (Volatile.Read(ref _parkedDoc) == null)
+            {
+                return;
+            }
+
+            var parked = Interlocked.Exchange(ref _parkedDoc, null);
+            if (parked == null || _disposed || Volatile.Read(ref _faulted) != 0)
+            {
+                return;
+            }
+
+            Interlocked.Add(ref _pendingBytes, parked.Length);
+            _log("Surface resumed reading; resending the newest document dropped while it was paused.");
+            Enqueue(stream, parked);
         }
 
         /// <summary>

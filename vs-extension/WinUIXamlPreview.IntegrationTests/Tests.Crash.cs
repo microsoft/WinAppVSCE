@@ -18,8 +18,9 @@ namespace WinUIXamlPreview.IntegrationTests
         private static int Pid(JsonObject preview, string field) => (int?)preview[field] ?? 0;
 
         /// <summary>
-        /// Kills every surface and spare MainPage gets until the budget runs out. A good render resets the budget,
-        /// so each replacement dies before it can render. The last death can land mid-startup, which ends on the
+        /// Kills every surface and spare MainPage gets until the budget runs out. Only a surface that stays up 30 s
+        /// after its first frame refunds the budget, so killing each replacement as soon as it appears exhausts it.
+        /// The last death can land mid-startup, which ends on the
         /// "Could not start" card rather than the reconnect banner; both offer Reload.
         /// </summary>
         private static (JsonObject preview, int killed) ExhaustRestarts()
@@ -53,7 +54,11 @@ namespace WinUIXamlPreview.IntegrationTests
                                                  && Rendered(p), 60_000);
                 var pv = Preview(s, _fx.MainPage)!;
                 Eq(true, pv["isRisky"]!.GetValue<bool>(), "document learned as risky");
-                Eq(0, (int)pv["restartAttempts"]!, "restart budget reset after a good render");
+                // BB PC2: the recovery spends one restart, and a render alone doesn't refund it (a page that crashes
+                // shortly after every paint must still exhaust the budget). The refund comes once the surface has
+                // stayed up RestartPolicy.StableUptime (30 s) after its first frame, covered by the unit tests.
+                Eq(1, (int)pv["restartAttempts"]!, "the recovery spent one restart, not yet refunded");
+                Eq(false, pv["restartsExhausted"]!.GetValue<bool>(), "restarts exhausted");
                 Eq(false, pv["reconnectShown"]!.GetValue<bool>(), "reconnect banner");
             });
 
@@ -85,6 +90,8 @@ namespace WinUIXamlPreview.IntegrationTests
                 Eq("Preview disconnected", (string?)pv["statusText"], "terminal status");
                 Eq(true, pv["reconnectShown"]!.GetValue<bool>(), "reconnect card shown");
                 Eq(false, pv["statusSpinner"]!.GetValue<bool>(), "spinner stopped");
+                Assert(((string?)pv["statusDetail"])?.StartsWith("The preview stopped 4 times in a row") == true,
+                    $"card counts every death (3 restarts + the one that gave up): {(string?)pv["statusDetail"]}");
                 Assert(killed >= 4, $"only {killed} surfaces were killed");
             });
 

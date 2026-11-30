@@ -96,12 +96,20 @@ internal static class DesignTimeData
     {
         try
         {
-            object? context = spec.Kind switch
+            object? context;
+            if (spec.Kind == SpecKind.DesignInstance && TakeBuilt(spec, out var built))
             {
-                SpecKind.DesignInstance => BuildDesignInstance(spec),
-                SpecKind.DesignData => LoadDesignData(spec, baseDir),
-                _ => null,
-            };
+                context = built; // BB SD3: ContextApplies already ran the constructor for this render
+            }
+            else
+            {
+                context = spec.Kind switch
+                {
+                    SpecKind.DesignInstance => BuildDesignInstance(spec),
+                    SpecKind.DesignData => LoadDesignData(spec, baseDir),
+                    _ => null,
+                };
+            }
 
             if (context is null)
             {
@@ -398,11 +406,12 @@ internal static class DesignTimeData
     internal static string? BaseDir { get; set; }
 
     /// <summary>
-    /// BB SD3: whether <paramref name="el"/>'s <c>d:DataContext</c> is one <see cref="Apply"/> can actually produce — a
-    /// creatable, resolvable type with a parameterless constructor, or a DesignData file that exists — and (BB SD2)
-    /// that it is applied at all: the root's, or a nested one <see cref="NestedContexts"/> covers. When it isn't, its
-    /// scope's classic bindings have no context at design time and get generated samples instead of rendering blank.
-    /// Doesn't construct anything. Never throws.
+    /// BB SD3: whether <paramref name="el"/>'s <c>d:DataContext</c> is one <see cref="Apply"/> will actually produce — a
+    /// DesignInstance whose construction succeeds, or a DesignData file that exists — and (BB SD2) that it is applied
+    /// at all: the root's, or a nested one <see cref="NestedContexts"/> covers. When it isn't, its scope's classic
+    /// bindings have no context at design time and get generated samples instead of rendering blank. A DesignInstance
+    /// is really constructed here (a public constructor can still throw); the result is handed to the next
+    /// <see cref="Apply"/> of the same spec so the user's constructor runs once. Never throws.
     /// </summary>
     internal static bool ContextApplies(XElement el)
     {
@@ -419,13 +428,56 @@ internal static class DesignTimeData
                 return ResolveSourcePath(spec.Source!, BaseDir) is not null;
             }
 
-            return spec.IsDesignTimeCreatable && ResolveType(spec.TypeFullName!) is { IsAbstract: false } t &&
-                   !t.ContainsGenericParameters && (t.IsValueType || t.GetConstructor(Type.EmptyTypes) is not null);
+            if (!spec.IsDesignTimeCreatable || ResolveType(spec.TypeFullName!) is not { IsAbstract: false } t ||
+                t.ContainsGenericParameters || !(t.IsValueType || t.GetConstructor(Type.EmptyTypes) is not null))
+            {
+                return false;
+            }
+
+            var built = BuildDesignInstance(spec);
+            lock (Built)
+            {
+                var key = BuiltKey(spec);
+                if (!Built.TryGetValue(key, out var queue))
+                {
+                    Built[key] = queue = new Queue<object?>();
+                }
+                queue.Enqueue(built);
+            }
+            return built is not null;
         }
         catch
         {
             return false;
         }
+    }
+
+    /// <summary>Instances <see cref="ContextApplies"/> built (null: construction failed), waiting for <see cref="Apply"/>.</summary>
+    private static readonly Dictionary<string, Queue<object?>> Built = new(StringComparer.Ordinal);
+
+    private static string BuiltKey(Spec spec) => $"{spec.TypeFullName}|{spec.CreateList}";
+
+    /// <summary>Drops instances a previous render built but never applied (it failed before load).</summary>
+    internal static void ResetBuilt()
+    {
+        lock (Built)
+        {
+            Built.Clear();
+        }
+    }
+
+    private static bool TakeBuilt(Spec spec, out object? built)
+    {
+        lock (Built)
+        {
+            if (Built.TryGetValue(BuiltKey(spec), out var queue) && queue.Count > 0)
+            {
+                built = queue.Dequeue();
+                return true;
+            }
+        }
+        built = null;
+        return false;
     }
 
     private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
@@ -452,6 +504,11 @@ internal static class DesignTimeData
     internal static List<(XElement Element, string Name, bool Generated)> NestedContexts(XElement root)
     {
         var list = new List<(XElement, string, bool)>();
+        // BB SD2: a generated name skips every name the document already uses, so it can't collide with one.
+        var taken = new HashSet<string>(
+            root.DescendantsAndSelf().Select(e => (e.Attribute(XamlNs + "Name") ?? e.Attribute("Name"))?.Value.Trim())
+                .Where(s => !string.IsNullOrEmpty(s))!,
+            StringComparer.Ordinal);
         int n = 0;
         foreach (var el in root.Descendants())
         {
@@ -460,7 +517,20 @@ internal static class DesignTimeData
                 continue;
             }
             var name = (el.Attribute(XamlNs + "Name") ?? el.Attribute("Name"))?.Value.Trim();
-            list.Add(string.IsNullOrEmpty(name) ? (el, NestedNamePrefix + n++, true) : (el, name, false));
+            if (string.IsNullOrEmpty(name))
+            {
+                string generated;
+                do
+                {
+                    generated = NestedNamePrefix + n++;
+                }
+                while (!taken.Add(generated));
+                list.Add((el, generated, true));
+            }
+            else
+            {
+                list.Add((el, name, false));
+            }
         }
         return list;
     }

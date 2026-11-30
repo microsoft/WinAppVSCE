@@ -109,6 +109,13 @@ namespace WinUIXamlPreview.Editor
         // authored-tree paths; it's rebuilt lazily from the current buffer snapshot when marked dirty (on edit).
         private XamlSourceMap? _sourceMap;
         private bool _sourceMapDirty = true;
+        // TX3: a large document's map is built off the UI thread (a 100k-deep file took ~18 s). The version bumps on
+        // every change so a stale build is cancelled/ignored; callers waiting on it are kept per kind (latest wins).
+        private int _sourceMapVersion;
+        private int _sourceMapBuildingVersion = -1;
+        private System.Threading.CancellationTokenSource? _sourceMapCts;
+        private readonly Dictionary<string, Action<XamlSourceMap>> _sourceMapWaiters = new Dictionary<string, Action<XamlSourceMap>>(StringComparer.Ordinal);
+        internal const int SyncSourceMapMaxChars = 32 * 1024;
         // Echo guard: moving the caret in #1 fires PositionChanged (#2) synchronously; this suppresses that
         // re-entrant hop so the two directions can't loop. The async echo (#2 -> surface -> Selected -> #1) is
         // additionally broken by the "caret already inside the element's span" check in #1.
@@ -553,7 +560,7 @@ namespace WinUIXamlPreview.Editor
             }
 
             // The text changed, so the cached path<->span map is stale; rebuild it lazily on next use.
-            _sourceMapDirty = true;
+            MarkSourceMapDirty();
 
             // Don't spend renders on a hidden preview; it refreshes once when it's reopened.
             if (!_liveEdit.OnTextChanged(IsHidden))
@@ -583,35 +590,124 @@ namespace WinUIXamlPreview.Editor
         /// so path resolution recurses into explicit property elements (e.g. ControlExample.Example).</summary>
         private void OnContentPropMapChanged()
         {
-            _sourceMapDirty = true;
+            MarkSourceMapDirty();
         }
 
-        /// <summary>Rebuilds the path&lt;-&gt;span map from the current buffer snapshot if it's stale. Keeps the
-        /// last good map when the (mid-edit) text isn't well-formed, so sync degrades to slightly-stale offsets
-        /// rather than breaking.</summary>
-        private XamlSourceMap? EnsureSourceMap()
+        private void MarkSourceMapDirty()
+        {
+            _sourceMapDirty = true;
+            unchecked { _sourceMapVersion++; }
+        }
+
+        /// <summary>
+        /// Runs <paramref name="use"/> with an up-to-date path&lt;-&gt;span map. A small document's map is rebuilt
+        /// inline; a large one's on a background thread (TX3), and <paramref name="use"/> then runs on the UI thread
+        /// when it's ready (only the latest request per <paramref name="kind"/>; a newer edit cancels the build).
+        /// Keeps the last good map when the (mid-edit) text isn't well-formed, so sync degrades to slightly-stale
+        /// offsets rather than breaking.
+        /// </summary>
+        private void WithSourceMap(string kind, Action<XamlSourceMap> use)
         {
             if (!_sourceMapDirty && _sourceMap != null)
             {
-                return _sourceMap;
+                use(_sourceMap);
+                return;
             }
 
-            try
+            var snapshot = _buffer?.CurrentSnapshot ?? _textView.TextSnapshot;
+            if (snapshot == null || snapshot.Length <= SyncSourceMapMaxChars)
             {
-                var text = _buffer?.CurrentSnapshot?.GetText() ?? _textView.TextSnapshot?.GetText();
-                var built = XamlSourceMap.Build(text, _preview.ContentPropMap);
-                if (built != null && built.HasContent)
+                try
                 {
-                    _sourceMap = built;
-                    _sourceMapDirty = false;
+                    var built = XamlSourceMap.Build(snapshot?.GetText(), _preview.ContentPropMap);
+                    if (built != null && built.HasContent)
+                    {
+                        _sourceMap = built;
+                        _sourceMapDirty = false;
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                Log.Write("Source map rebuild failed: " + ex.Message);
+                catch (Exception ex)
+                {
+                    Log.Write("Source map rebuild failed: " + ex.Message);
+                }
+
+                if (_sourceMap != null)
+                {
+                    use(_sourceMap);
+                }
+
+                return;
             }
 
-            return _sourceMap;
+            _sourceMapWaiters[kind] = use;
+            if (_sourceMapBuildingVersion == _sourceMapVersion)
+            {
+                return; // this text is already being mapped
+            }
+
+            _sourceMapCts?.Cancel();
+            _sourceMapCts?.Dispose();
+            var cts = new System.Threading.CancellationTokenSource();
+            _sourceMapCts = cts;
+            var version = _sourceMapVersion;
+            _sourceMapBuildingVersion = version;
+            var contentProps = _preview.ContentPropMap;
+            var token = cts.Token;
+            _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+            {
+                XamlSourceMap? built = null;
+                Exception? error = null;
+                try
+                {
+                    built = await System.Threading.Tasks.Task.Run(
+                        () => XamlSourceMap.Build(snapshot.GetText(), contentProps, token), token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                }
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                OnSourceMapBuilt(version, built, error);
+            });
+        }
+
+        private void OnSourceMapBuilt(int version, XamlSourceMap? built, Exception? error)
+        {
+            if (_disposed || version != _sourceMapBuildingVersion)
+            {
+                return; // superseded; the newer build delivers to the waiters
+            }
+
+            _sourceMapBuildingVersion = -1;
+            if (error != null)
+            {
+                Log.Write("Source map rebuild failed: " + error.Message);
+            }
+
+            if (built != null && built.HasContent)
+            {
+                _sourceMap = built;
+                _sourceMapDirty = version != _sourceMapVersion;
+            }
+
+            var waiters = _sourceMapWaiters.Values.ToList();
+            _sourceMapWaiters.Clear();
+            var map = _sourceMap;
+            if (map == null)
+            {
+                return;
+            }
+
+            foreach (var use in waiters)
+            {
+                try { use(map); }
+                catch (Exception ex) { Log.Write("Source map consumer failed: " + ex.Message); }
+            }
         }
 
         /// <summary>#1 — the previewer selected an element; move the editor caret to its source span.</summary>
@@ -622,8 +718,12 @@ namespace WinUIXamlPreview.Editor
                 return;
             }
 
-            var map = EnsureSourceMap();
-            if (map == null || !map.TryGetSpan(sel!.Path, out int start, out int end))
+            WithSourceMap("selected", map => RevealSelection(sel!, map));
+        }
+
+        private void RevealSelection(SelectedMsg sel, XamlSourceMap map)
+        {
+            if (_disposed || !map.TryGetSpan(sel.Path, out int start, out int end))
             {
                 return;
             }
@@ -686,22 +786,29 @@ namespace WinUIXamlPreview.Editor
                 return;
             }
 
-            try
+            WithSourceMap("rerendered", map =>
             {
-                var map = EnsureSourceMap();
-                var path = map?.PathForOffset(_textView.Caret.Position.BufferPosition.Position);
-                if (path == null)
+                if (_disposed || !_caretSync.TracksCaret(PreviewOptions.DesignMode))
                 {
                     return;
                 }
 
-                _caretSync.CaretMovedTo(path);
-                _preview.SelectByPath(path);
-            }
-            catch (Exception ex)
-            {
-                Log.Write("Re-render reselection failed: " + ex.Message);
-            }
+                try
+                {
+                    var path = map.PathForOffset(_textView.Caret.Position.BufferPosition.Position);
+                    if (path == null)
+                    {
+                        return;
+                    }
+
+                    _caretSync.CaretMovedTo(path);
+                    _preview.SelectByPath(path);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Re-render reselection failed: " + ex.Message);
+                }
+            });
         }
 
         /// <summary>#2 — the editor caret moved; select the innermost enclosing element in the previewer.</summary>
@@ -712,27 +819,31 @@ namespace WinUIXamlPreview.Editor
                 return;
             }
 
-            try
+            // When the map is ready this runs now, at e.NewPosition; after a background build, at the caret's
+            // position by then.
+            WithSourceMap("caret", map =>
             {
-                var map = EnsureSourceMap();
-                if (map == null)
+                if (_disposed || !_caretSync.TracksCaret(PreviewOptions.DesignMode))
                 {
                     return;
                 }
 
-                int caret = e.NewPosition.BufferPosition.Position;
-                string? path = _caretSync.OnCaretMoved(map.PathForOffset(caret), PreviewOptions.DesignMode);
-                if (path == null)
+                try
                 {
-                    return; // outside any element, or the caret is still in the same element
-                }
+                    int caret = _textView.Caret.Position.BufferPosition.Position;
+                    string? path = _caretSync.OnCaretMoved(map.PathForOffset(caret), PreviewOptions.DesignMode);
+                    if (path == null)
+                    {
+                        return; // outside any element, or the caret is still in the same element
+                    }
 
-                _preview.SelectByPath(path);
-            }
-            catch (Exception ex)
-            {
-                Log.Write("Editor->previewer selection sync failed: " + ex.Message);
-            }
+                    _preview.SelectByPath(path);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Editor->previewer selection sync failed: " + ex.Message);
+                }
+            });
         }
 
         /// <summary>Offset just past the '&gt;' that closes the start tag beginning at <paramref name="start"/>,
@@ -1050,6 +1161,14 @@ namespace WinUIXamlPreview.Editor
             }
 
             _disposed = true;
+            try
+            {
+                _sourceMapCts?.Cancel();
+                _sourceMapCts?.Dispose();
+                _sourceMapCts = null;
+                _sourceMapWaiters.Clear();
+            }
+            catch (Exception ex) { Log.Write("Margin teardown (source map) failed: " + ex.Message); }
             Testing.TestHooks.UnregisterMargin(this);
             if (ReferenceEquals(s_lastFocused, this))
             {

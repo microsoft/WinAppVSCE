@@ -41,7 +41,8 @@ namespace WinUIXamlPreview.Logging
             }
             catch
             {
-                return Path.Combine(Path.GetTempPath(), "WinUIXamlPreview.preview.log");
+                try { return Path.Combine(Path.GetTempPath(), "WinUIXamlPreview.preview.log"); }
+                catch { return "WinUIXamlPreview.preview.log"; }
             }
         }
 
@@ -55,10 +56,22 @@ namespace WinUIXamlPreview.Logging
         private static readonly ConcurrentQueue<string> PaneQueue = new ConcurrentQueue<string>();
         private static int _paneHopScheduled;
 
+        // SH8/SH9: a static initializer that throws would make every Log call throw TypeInitializationException, so
+        // nothing here may throw. LogFileSink already falls back to uncoordinated writes when its mutex is unusable.
         private static LogFileSink CreateSink()
         {
-            var sink = new LogFileSink(LogFilePath, MaxLogBytes) { Mirror = MirrorToPane };
-            AppDomain.CurrentDomain.ProcessExit += (_, __) => sink.Flush(1000);
+            LogFileSink sink;
+            try
+            {
+                sink = new LogFileSink(LogFilePath, MaxLogBytes) { Mirror = MirrorToPane };
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("[WinUIXamlPreview] Log sink failed; writing uncoordinated: " + ex);
+                sink = new LogFileSink(LogFilePath, MaxLogBytes, mutexFactory: _ => throw ex) { Mirror = MirrorToPane };
+            }
+
+            try { AppDomain.CurrentDomain.ProcessExit += (_, __) => sink.Flush(1000); } catch { }
             return sink;
         }
 
