@@ -11,7 +11,6 @@ import * as crypto from 'crypto';
 import { DevToolsClient, DevToolsError } from './devtools-client';
 import { getDevToolsWebviewContent } from './webview-content';
 import {
-    CommentPayload,
     ExtensionToWebviewMessage,
     PropertiesPayload,
     SourceLocation,
@@ -40,6 +39,7 @@ import { annotateReactorTree, mergeReactorFacts, reactorAnnotationsOf, reactorCo
 import { diagnoseBinding, resolveResource, restoreBinding } from './binding-handlers';
 import { highlightTarget } from './overlay';
 import { DevToolsCli } from './devtools-cli';
+import { PanelComments } from './panel-comments';
 import { findTreeNode, replaceSubtree, subtreeRoot } from './tree-model';
 
 /**
@@ -55,16 +55,6 @@ const DEFAULT_TREE_DEPTH = 12;
 const TREE_REFRESH_DEBOUNCE_MS = 300;
 /** A burst of Reactor renders reloads the Component section once. */
 const REACTOR_REFRESH_DEBOUNCE_MS = 250;
-
-/**
- * How often to re-read the comment list while the Comments tab is visible.
- * The protocol has no change event for comments, so this is the only way a
- * comment added from the overlay reaches the panel.
- */
-const COMMENT_POLL_MS = 1500;
-
-/** The protocol has no comment events, so the badge is refreshed this often while the tree tab is up. */
-const COMMENT_BACKGROUND_POLL_MS = 6000;
 
 /** New windows raise no protocol event, so the window list is re-read this often. */
 const SURFACE_POLL_MS = 3000;
@@ -88,21 +78,6 @@ const ENGINE_NOT_FOUND = -32009;
  * Shapes of the parity-domain results we consume. These mirror the bundled
  * schema's `$defs`; only the fields the panel renders are declared.
  */
-interface CommentListResult {
-    comments?: {
-        id: string;
-        text: string;
-        status?: string;
-        element?: string;
-        handle?: string;
-        file?: string;
-        uri?: string;
-        line?: number;
-        anchor?: string;
-        placed?: boolean;
-    }[];
-}
-
 interface VisualTreePreviewResult {
     previews?: {
         handle: string;
@@ -156,12 +131,9 @@ export class DevToolsPanel {
     private focusTracking = false;
     private layoutOn = false;
     private disposed = false;
-    private commentPoll: NodeJS.Timeout | undefined;
     private propertyPoll: NodeJS.Timeout | undefined;
     private propertyPollBusy = false;
     private lastPropsKey: string | undefined;
-    private commentsVisible = false;
-    private lastCommentsJson = '';
     private lastTree: VisualNode[] = [];
     private readonly cli: DevToolsCli;
     private connected = false;
@@ -169,7 +141,6 @@ export class DevToolsPanel {
     private ended = false;
     private treeRevision = 0;
     private readonly expanding = new Set<string>();
-    private refreshingComments = false;
     private readonly bindingInspections = new Map<string, Promise<ExtensionToWebviewMessage>>();
     /** The engine's undo steps back to each edited property's original value, keyed like bindingInspections. */
     private readonly editUndo = new Map<string, EditUndoStep[]>();
@@ -184,11 +155,7 @@ export class DevToolsPanel {
     private readonly windowTitles = new Map<string, string>();
     private windowTitlesAt = 0;
     private lastSurfacesJson = '';
-    private commentTicks = 0;
-    /** CLI view of each comment (current line, placement reason), keyed by id. */
-    private commentDetails = new Map<string, CommentPayload>();
-    private commentDetailsStale = true;
-    private lastLiveCommentsJson = '';
+    private readonly comments: PanelComments;
     private lastLayoutJson = '';
 
     /** Shared across panels so protocol noise lands in one place. */
@@ -208,6 +175,16 @@ export class DevToolsPanel {
         private readonly sourceRoot: string,
     ) {
         this.cli = new DevToolsCli(extensionUri.fsPath, message => this.log(message));
+        this.comments = new PanelComments({
+            cli: this.cli, sourceRoot, processId,
+            client: () => this.client,
+            connected: () => this.connected,
+            disposed: () => this.disposed,
+            panelVisible: () => this.panel.visible,
+            post: message => this.post(message),
+            log: message => this.log(message),
+            reportError: error => this.reportError(error),
+        });
         this.panel.webview.html = getDevToolsWebviewContent(
             this.panel.webview,
             crypto.randomBytes(16).toString('hex'),
@@ -221,10 +198,7 @@ export class DevToolsPanel {
         );
         // Editing XAML moves declarations, so comment lines are re-resolved on the next read.
         vscode.workspace.onDidSaveTextDocument(document => {
-            if (/\.xaml$/i.test(document.fileName)) {
-                this.commentDetailsStale = true;
-                if (this.commentsVisible) { void this.refreshComments(true).catch(error => this.reportError(error)); }
-            }
+            if (/\.xaml$/i.test(document.fileName)) { this.comments.sourceSaved(); }
         }, null, this.disposables);
     }
 
@@ -292,7 +266,7 @@ export class DevToolsPanel {
         if (existing && !existing.disposed) {
             existing.panel.reveal(undefined, false);
             existing.post({ type: 'showComments' });
-            await existing.refreshComments();
+            await existing.comments.refresh();
             return existing;
         }
         const panel = vscode.window.createWebviewPanel(
@@ -328,9 +302,7 @@ export class DevToolsPanel {
         this.lastTree = [];
         this.selectedHandle = undefined;
         this.post({ type: 'status', status: { state: 'disconnected', message: 'App disconnected. Saved comments remain available.' } });
-        if (this.commentsVisible) {
-            void this.refreshComments().catch(error => this.reportError(error));
-        }
+        if (this.comments.visible) { this.comments.refreshQuietly(); }
     }
 
     private reportError(error: unknown): void {
@@ -347,7 +319,7 @@ export class DevToolsPanel {
         if (this.processId === undefined || this.ended) {
             this.post({ type: 'status', status: { state: 'disconnected', message: 'Saved workspace comments - no running app required.' } });
             this.post({ type: 'showComments' });
-            await this.refreshComments();
+            await this.comments.refresh();
             return;
         }
         this.connecting = true;
@@ -412,11 +384,11 @@ export class DevToolsPanel {
         }
         this.startPropertyPoll();
         this.startSurfacePoll();
-        this.startCommentPoll();
+        this.comments.startPoll();
 
         await this.refreshTree();
         await this.refreshSurfaces();
-        await this.refreshComments();
+        await this.comments.refresh();
     }
 
     /**
@@ -463,7 +435,7 @@ export class DevToolsPanel {
             this.panel.reveal(this.panel.viewColumn, false);
             if (request.view === 'comments') {
                 this.post({ type: 'showComments' });
-                void this.refreshComments().catch(error => this.reportError(error));
+                this.comments.refreshQuietly();
             } else if (request.handle) {
                 void this.revealPickedElement(request.handle).catch(error => this.reportError(error));
             } else {
@@ -579,58 +551,6 @@ export class DevToolsPanel {
         }
     }
 
-    /** A stale handle must not silently retarget a draft to a reused name. */
-    private async addComment(
-        client: DevToolsClient,
-        handle: string,
-        text: string,
-    ): Promise<string | undefined> {
-        if (!client.supports('Comment.add')) {
-            return 'This app\u2019s DevTools engine does not support UI comments.';
-        }
-
-        try {
-            await client.send('Comment.add', { handle, text });
-            return undefined;
-        } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
-            // The engine's failure is generic; the store itself says why (read-only, corrupt).
-            const problem = await this.cli.commentStoreProblem(this.sourceRoot).catch(() => undefined);
-            return problem ? `${problem} The comment was not saved.` : message;
-        }
-    }
-
-    /**
-     * The protocol cannot replace a comment, so Edit uses the CLI writer, as the window does. With --app the CLI
-     * writes to the app's own project store, where Comment.add wrote it; the workspace may be another folder.
-     */
-    private async editComment(handle: string, id: string, text: string): Promise<string | undefined> {
-        if (this.processId === undefined) { return 'Not connected to the app, so the comment cannot be anchored.'; }
-        try {
-            await this.cli.run(['devtools', 'comments', 'add', '--from-element', handle, '--app', String(this.processId),
-                '-t', text, '--id', id], this.sourceRoot);
-            return undefined;
-        } catch (err) {
-            return err instanceof Error ? err.message : String(err);
-        }
-    }
-
-    /**
-     * The protocol has no `Comment.changed` event, so a comment added from the
-     * overlay would never reach the panel. The list is polled quickly while the
-     * Comments tab is on screen and slowly otherwise, so the tab badge stays current.
-     */
-    private startCommentPoll(): void {
-        if (this.commentPoll) { return; }
-        const slowEvery = Math.max(1, Math.round(COMMENT_BACKGROUND_POLL_MS / COMMENT_POLL_MS));
-        this.commentPoll = setInterval(() => {
-            // Offline, the list comes from a CLI process; it is re-read on open, tab switch, edits and XAML saves instead.
-            if (this.disposed || !this.panel.visible || !this.connected) { return; }
-            if (!this.commentsVisible && ++this.commentTicks % slowEvery !== 0) { return; }
-            void this.refreshComments(false).catch(error => this.reportError(error));
-        }, COMMENT_POLL_MS);
-    }
-
     private startPropertyPoll(): void {
         if (this.propertyPoll) { return; }
         this.propertyPoll = setInterval(() => {
@@ -659,87 +579,6 @@ export class DevToolsPanel {
         if (!this.propertyPoll) { return; }
         clearInterval(this.propertyPoll);
         this.propertyPoll = undefined;
-    }
-
-    private stopCommentPoll(): void {
-        if (!this.commentPoll) { return; }
-        clearInterval(this.commentPoll);
-        this.commentPoll = undefined;
-    }
-
-    /**
-     * UI comments live in the repo, not in the app, so the list is pulled on
-     * demand rather than mirrored; a second DevTools client may have changed it.
-     */
-    private async refreshComments(force = true): Promise<void> {
-        const client = this.client;
-        if (this.disposed || this.refreshingComments) { return; }
-        this.refreshingComments = true;
-        try {
-            let comments: CommentPayload[];
-            let storeError: string | undefined;
-            if (client && this.connected) {
-                comments = (await client.send<CommentListResult>('Comment.list', {})).comments?.map(row => ({
-                    id: row.id,
-                    text: row.text,
-                    status: row.status,
-                    element: row.element,
-                    // An off-screen comment's handle is "0", which selects nothing.
-                    handle: row.placed && row.handle && row.handle !== '0' ? row.handle : undefined,
-                    anchored: !!row.anchor,
-                    file: row.file || row.uri,
-                    line: row.line,
-                })) ?? [];
-                if (!this.connected) { return; }
-                const changed = JSON.stringify(comments) !== this.lastLiveCommentsJson;
-                this.lastLiveCommentsJson = JSON.stringify(comments);
-                if (force || changed || this.commentDetailsStale) {
-                    await this.loadCommentDetails();
-                }
-                // The engine reports where a comment was made; the CLI knows where that element is now.
-                comments = comments.map(comment => {
-                    const detail = this.commentDetails.get(comment.id);
-                    return detail ? {
-                        ...comment,
-                        file: detail.file ?? comment.file,
-                        line: detail.line ?? comment.line,
-                        requiresConfirmation: detail.requiresConfirmation,
-                        diagnostic: !comment.handle || detail.requiresConfirmation ? detail.diagnostic : undefined,
-                    } : comment;
-                });
-            } else {
-                try {
-                    comments = await this.cli.comments(this.sourceRoot);
-                } catch (error) {
-                    comments = [];
-                    storeError = error instanceof Error ? error.message : String(error);
-                }
-            }
-            // Ignore a live response that raced the disconnect. The next read
-            // must come from disk and must not resurrect process-local handles.
-            if (client && !this.connected) { return; }
-            if (storeError) { comments = []; }
-            const json = JSON.stringify([comments, storeError]);
-            if (!force && json === this.lastCommentsJson) { return; }
-            this.lastCommentsJson = json;
-            this.post({ type: 'comments', comments, storeError });
-        } finally {
-            this.refreshingComments = false;
-        }
-    }
-
-    /**
-     * Re-reads the CLI's view of the store (current lines, placement notes). The
-     * engine's list stays authoritative while connected, so a failed read only keeps the old details.
-     */
-    private async loadCommentDetails(): Promise<void> {
-        this.commentDetailsStale = false;
-        try {
-            const details = await this.cli.comments(this.sourceRoot);
-            this.commentDetails = new Map(details.map(detail => [detail.id, detail]));
-        } catch (error) {
-            this.log(`Reading saved comment details failed: ${error instanceof Error ? error.message : String(error)}`);
-        }
     }
 
     /**
@@ -1012,6 +851,7 @@ export class DevToolsPanel {
 
     private async dispatchMessage(message: WebviewToExtensionMessage): Promise<void> {
         const client = this.client;
+        if (PanelComments.handles(message)) { return this.comments.handleMessage(message); }
 
         switch (message.type) {
             case 'ready':
@@ -1116,65 +956,6 @@ export class DevToolsPanel {
 
             case 'requestPreviews':
                 await this.sendPreviews(message.handles ?? []);
-                return;
-
-            case 'loadComments':
-                this.commentsVisible = true;
-                this.startCommentPoll();
-                await this.refreshComments(true);
-                return;
-
-            case 'commentsHidden':
-                this.commentsVisible = false;
-                return;
-
-            case 'addComment': {
-                if (!client) {
-                    this.post({ type: 'commentError', requestId: message.requestId, message: 'Not connected to the app, so the comment cannot be anchored.' });
-                    return;
-                }
-                const failure = message.id
-                    ? await this.editComment(message.handle, message.id, message.text)
-                    : await this.addComment(client, message.handle, message.text);
-                if (failure) {
-                    this.log(`Comment.add failed: ${failure}`);
-                    this.post({ type: 'commentError', requestId: message.requestId, message: failure });
-                } else {
-                    this.post({ type: 'commentAdded', requestId: message.requestId });
-                }
-                await this.refreshComments(true);
-                return;
-            }
-
-            case 'resolveComment':
-                try {
-                    if (client && this.connected) {
-                        await client.send('Comment.resolve', { id: message.id });
-                    } else {
-                        await this.cli.changeComment(this.sourceRoot, message.id, 'resolve');
-                    }
-                    this.post({ type: 'commentResolved', id: message.id });
-                } catch (err) {
-                    const text = err instanceof Error ? err.message : String(err);
-                    this.log(`Comment.resolve failed: ${text}`);
-                    this.post({ type: 'commentError', message: text });
-                }
-                await this.refreshComments(true);
-                return;
-
-            case 'deleteComment':
-                try {
-                    if (client && this.connected) {
-                        await client.send('Comment.delete', { id: message.id });
-                    } else {
-                        await this.cli.changeComment(this.sourceRoot, message.id, 'delete');
-                    }
-                } catch (err) {
-                    const text = err instanceof Error ? err.message : String(err);
-                    this.log(`Comment.delete failed: ${text}`);
-                    this.post({ type: 'commentError', message: text });
-                }
-                await this.refreshComments(true);
                 return;
 
             case 'diagnoseBinding': {
@@ -1345,7 +1126,7 @@ export class DevToolsPanel {
             this.reactorRefreshTimer = undefined;
         }
 
-        this.stopCommentPoll();
+        this.comments.stopPoll();
         this.stopPropertyPoll();
         this.stopSurfacePoll();
         if (this.client) {

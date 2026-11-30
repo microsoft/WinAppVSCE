@@ -25,6 +25,7 @@
 import { CORE_FRAGMENT } from './webview-script-core';
 import { TREE_FRAGMENT } from './webview-script-tree';
 import { PROPERTIES_FRAGMENT } from './webview-script-properties';
+import { SECTIONS_FRAGMENT } from './webview-script-sections';
 import { EDITORS_FRAGMENT } from './webview-script-editors';
 import { CONTROLS_FRAGMENT } from './webview-script-controls';
 import { COMMENTS_FRAGMENT } from './webview-script-comments';
@@ -34,6 +35,7 @@ const FRAGMENTS = [
     CORE_FRAGMENT,
     TREE_FRAGMENT,
     PROPERTIES_FRAGMENT,
+    SECTIONS_FRAGMENT,
     EDITORS_FRAGMENT,
     CONTROLS_FRAGMENT,
     COMMENTS_FRAGMENT,

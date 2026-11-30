@@ -407,19 +407,7 @@ export const TREE_FRAGMENT = `    // ──────────────�
 
     function revealHandle(handle) {
         // Open every ancestor so the row exists before scrolling to it.
-        const path = [];
-        function find(node, trail) {
-            if (node.handle === handle) { path.push.apply(path, trail); return true; }
-            const children = node.children || [];
-            for (const child of children) {
-                if (find(child, trail.concat(node.handle))) { return true; }
-            }
-            return false;
-        }
-        for (const root of state.roots) {
-            if (find(root, [])) { break; }
-        }
-        for (const ancestor of path) { state.expanded.add(ancestor); }
+        for (const ancestor of ancestorPath(handle)) { state.expanded.add(ancestor.handle); }
 
         rebuildRows();
         const index = indexOfHandle(handle);

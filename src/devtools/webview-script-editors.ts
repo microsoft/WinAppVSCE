@@ -709,6 +709,24 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         renderProperties();
     }
 
+    /** Enter in the box applies, and so does the primary button under it. */
+    function applyControls(box, apply, label, ariaLabel, disabled) {
+        box.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') { event.preventDefault(); apply(); }
+        });
+        const actions = document.createElement('div');
+        actions.className = 'prow-actions';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'pbtn primary';
+        button.textContent = label;
+        button.setAttribute('aria-label', ariaLabel);
+        button.disabled = disabled;
+        button.addEventListener('click', apply);
+        actions.appendChild(button);
+        return actions;
+    }
+
     function resourceEditor(prop, payload) {
         const host = document.createElement('div');
         const key = editKey(payload.handle, prop.name);
@@ -765,20 +783,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             state.applied[prop.name] = 'resource';
             applyEdit(payload.handle, prop, 'assignResource', { key: value, theme: theme }, previous);
         };
-        input.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter') { event.preventDefault(); apply(); }
-        });
-        const actions = document.createElement('div');
-        actions.className = 'prow-actions';
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'pbtn primary';
-        button.textContent = 'Apply key';
-        button.setAttribute('aria-label', 'Apply resource key to ' + prop.name);
-        button.disabled = !!state.editsInFlight[key];
-        button.addEventListener('click', apply);
-        actions.appendChild(button);
-        host.appendChild(actions);
+        host.appendChild(applyControls(input, apply, 'Apply key', 'Apply resource key to ' + prop.name, !!state.editsInFlight[key]));
 
         host.appendChild(note('Applied to the running app only. Your .xaml is not changed.'));
         return host;
@@ -879,21 +884,9 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             state.applied[prop.name] = 'binding';
             applyEdit(payload.handle, prop, 'installBinding', { path: value, mode: mode }, state.assigned[verdictKey]);
         };
-        path.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter') { event.preventDefault(); apply(); }
-        });
-        const actions = document.createElement('div');
-        actions.className = 'prow-actions';
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'pbtn primary';
         // A path that does not resolve is a warning, not a refusal: the window still lets it apply.
-        button.textContent = unresolved ? 'Apply anyway' : 'Apply binding';
-        button.setAttribute('aria-label', 'Apply binding to ' + prop.name);
-        button.disabled = !!state.editsInFlight[verdictKey];
-        button.addEventListener('click', apply);
-        actions.appendChild(button);
-        host.appendChild(actions);
+        host.appendChild(applyControls(path, apply, unresolved ? 'Apply anyway' : 'Apply binding',
+            'Apply binding to ' + prop.name, !!state.editsInFlight[verdictKey]));
 
         if (seed !== undefined && !unresolved) {
             host.appendChild(note('An x:Bind path starts at the page; a {Binding} path starts at the DataContext.'));

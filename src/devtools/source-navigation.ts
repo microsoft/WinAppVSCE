@@ -82,22 +82,16 @@ export async function findSourceFile(reference: string, sourceRoot?: string): Pr
 
     for (const candidate of sourceCandidates(reference)) {
         const pattern = `**/${candidate.replace(/\\/g, '/')}`;
-        if (sourceRoot) {
-            const scoped = await vscode.workspace.findFiles(
-                new vscode.RelativePattern(sourceRoot, pattern), '**/{bin,obj,node_modules}/**', 2);
-            if (scoped.length === 1) { return scoped[0]; }
-            if (scoped.length > 1) {
-                return vscode.window.showQuickPick(scoped.map(uri => ({
+        // The app's own project first, then the whole workspace.
+        const scopes = sourceRoot ? [new vscode.RelativePattern(sourceRoot, pattern), pattern] : [pattern];
+        for (const scope of scopes) {
+            const matches = await vscode.workspace.findFiles(scope, '**/{bin,obj,node_modules}/**', 2);
+            if (matches.length === 1) { return matches[0]; }
+            if (matches.length > 1) {
+                return vscode.window.showQuickPick(matches.map(uri => ({
                     label: vscode.workspace.asRelativePath(uri), uri,
                 })), { placeHolder: 'Select the control source file' }).then(picked => picked?.uri);
             }
-        }
-        const matches = await vscode.workspace.findFiles(pattern, '**/{bin,obj,node_modules}/**', 2);
-        if (matches.length === 1) { return matches[0]; }
-        if (matches.length > 1) {
-            return vscode.window.showQuickPick(matches.map(uri => ({
-                label: vscode.workspace.asRelativePath(uri), uri,
-            })), { placeHolder: 'Select the control source file' }).then(picked => picked?.uri);
         }
     }
     return undefined;
