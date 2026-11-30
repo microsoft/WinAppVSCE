@@ -4,82 +4,76 @@ import { execFile } from 'child_process';
 import { createDotnetChildEnvironment, resolveDotnetCommand } from '../xaml/dotnetRuntime';
 import { walkDirectoryTree } from '../directory-walk';
 import {
-    classifyOfferableProjects, NATIVE_PROJECT_FILE_EXTENSIONS, PROJECT_FILE_EXTENSIONS, readDirectoryProjectPaths,
-    readDirectorySolutionPaths, readSolutionProjectPaths,
+    classifyOfferableProjects, readDirectoryProjectPaths, readDirectorySolutionPaths, readSolutionProjectPaths,
 } from '../run-target';
 
 /**
- * Whether a run target is a WinUI 3 app, checked before launch so an explicit DevTools
- * request for any other app starts it without DevTools. `unknown` leaves the call to the
- * CLI; it is returned whenever this check can't be as sure as the CLI would be.
+ * The CLI's answer to an explicit DevTools request, worked out before launch so a non-WinUI app
+ * starts without DevTools instead of failing. `other` only where the CLI refuses; else `unknown`.
  */
 export type AppFrameworkCheck =
-    | { kind: 'winui' }
     | { kind: 'other'; description: string }
     | { kind: 'unknown' };
 
-export interface UiFrameworkProperties { UseWinUI?: string; UseWPF?: string; UseWindowsForms?: string }
-export type PropertyEvaluator = (projectFile: string) => Promise<UiFrameworkProperties | undefined>;
+/** What the CLI reads from MSBuild to decide whether a project is WPF or Windows Forms only. */
+export interface ProjectFacts {
+    properties: Record<string, string | undefined>;
+    items: Record<string, { FrameworkReferenceName?: string }[] | undefined>;
+}
+export type ProjectEvaluator = (projectFile: string) => Promise<ProjectFacts | undefined>;
 
 const UNKNOWN: AppFrameworkCheck = { kind: 'unknown' };
-const PROJECT_EXTENSIONS = ['.csproj', '.vcxproj', '.cs'];
-const isTrueText = (text: string, property: string) =>
-    new RegExp(`<${property}(?:\\s[^>]*)?>\\s*true\\s*</${property}>`, 'i').test(text);
 const isTrue = (value: string | undefined) => value?.trim().toLowerCase() === 'true';
+const FRAMEWORK_REFERENCES = new Set([
+    'Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App',
+    'Microsoft.WindowsDesktop.App.WPF', 'Microsoft.WindowsDesktop.App.WindowsForms',
+]);
 
-async function readText(file: string): Promise<string | undefined> {
-    try { return await fsp.readFile(file, 'utf8'); } catch { return undefined; }
-}
-
-/** The same MSBuild evaluation the CLI uses, so imports and Directory.Build.props count. */
-export const evaluateWithMsBuild: PropertyEvaluator = projectFile => new Promise(resolve => {
+/** The same MSBuild properties and items the CLI evaluates (ProjectRunService.ReadDevToolsUnsupportedFramework). */
+export const evaluateWithMsBuild: ProjectEvaluator = projectFile => new Promise(resolve => {
     // The same absolute dotnet the XAML language service uses, never one found relative to the project.
     const dotnet = resolveDotnetCommand();
     if (!dotnet) { resolve(undefined); return; }
     execFile(dotnet, ['msbuild', projectFile, '-nologo',
-        '-getProperty:UseWinUI', '-getProperty:UseWPF', '-getProperty:UseWindowsForms'],
+        '-getProperty:UseWinUI', '-getProperty:UseWPF', '-getProperty:UseWindowsForms',
+        '-getProperty:MicrosoftWindowsAppSDKPackageDir',
+        '-getItem:PackageReference', '-getItem:ProjectReference', '-getItem:Reference'],
     { windowsHide: true, timeout: 60_000, env: createDotnetChildEnvironment(dotnet) }, (error, stdout) => {
-        try { resolve(error ? undefined : JSON.parse(stdout).Properties); } catch { resolve(undefined); }
+        try {
+            const json = JSON.parse(stdout);
+            resolve(error ? undefined : { properties: json.Properties ?? {}, items: json.Items ?? {} });
+        } catch { resolve(undefined); }
     });
 });
 
-export async function checkProjectFramework(projectFile: string, evaluate: PropertyEvaluator): Promise<AppFrameworkCheck> {
-    const name = path.basename(projectFile);
-    const extension = path.extname(projectFile).toLowerCase();
-    const content = await readText(projectFile);
-    if (content === undefined) { return UNKNOWN; }
-
-    if (extension === '.cs') { return checkFileBasedApp(projectFile, name, content); }
-    if (extension === '.vcxproj') {
-        if (/Include="[^"]+\.xaml"/i.test(content)) { return { kind: 'winui' }; }
-        // XAML pages can come from a shared items project; the CLI can tell, so let it decide.
-        if (/\.vcxitems"/i.test(content)) { return UNKNOWN; }
-        return { kind: 'other', description: `'${name}' has no XAML pages` };
+/**
+ * The CLI refuses a project only when it is WPF or Windows Forms and nothing in it could bring in
+ * WinUI: no UseWinUI, no Windows App SDK, and no package, project or non-framework references.
+ */
+export function unsupportedFramework(facts: ProjectFacts): 'WPF' | 'Windows Forms' | undefined {
+    const { properties, items } = facts;
+    if (isTrue(properties.UseWinUI) || (properties.MicrosoftWindowsAppSDKPackageDir ?? '').trim()) { return undefined; }
+    for (const name of ['PackageReference', 'ProjectReference', 'Reference']) {
+        const list = items[name];
+        if (!list) { return undefined; }
+        const counted = name === 'Reference'
+            ? list.filter(item => !FRAMEWORK_REFERENCES.has(item.FrameworkReferenceName ?? ''))
+            : list;
+        if (counted.length > 0) { return undefined; }
     }
-    if (isTrueText(content, 'UseWinUI')) { return { kind: 'winui' }; }
-
-    const properties = await evaluate(projectFile) ?? {
-        UseWPF: isTrueText(content, 'UseWPF') ? 'true' : '',
-        UseWindowsForms: isTrueText(content, 'UseWindowsForms') ? 'true' : '',
-    };
-    if (isTrue(properties.UseWinUI)) { return { kind: 'winui' }; }
-    if (isTrue(properties.UseWPF)) { return { kind: 'other', description: `'${name}' is a WPF project` }; }
-    if (isTrue(properties.UseWindowsForms)) { return { kind: 'other', description: `'${name}' is a Windows Forms project` }; }
-    return { kind: 'other', description: `'${name}' isn't a WinUI 3 project` };
+    if (isTrue(properties.UseWPF)) { return 'WPF'; }
+    if (isTrue(properties.UseWindowsForms)) { return 'Windows Forms'; }
+    return undefined;
 }
 
-/**
- * A .cs file-based app is WinUI 3 when it sets UseWinUI, in the file or a Directory.Build.props
- * above it. Reactor's single-file template does this with `#:property UseWinUI=true`.
- */
-async function checkFileBasedApp(file: string, name: string, content: string): Promise<AppFrameworkCheck> {
-    if (/^#:property\s+UseWinUI\s*=\s*true\s*$/im.test(content)) { return { kind: 'winui' }; }
-    for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
-        const props = await readText(path.join(dir, 'Directory.Build.props'));
-        if (props !== undefined && isTrueText(props, 'UseWinUI')) { return { kind: 'winui' }; }
-        if (path.dirname(dir) === dir) { break; }
-    }
-    return { kind: 'other', description: `'${name}' is a .NET file-based app that doesn't use WinUI 3` };
+async function checkProject(projectFile: string, evaluate: ProjectEvaluator): Promise<AppFrameworkCheck> {
+    // The CLI never refuses C++ projects or file-based apps.
+    if (path.extname(projectFile).toLowerCase() !== '.csproj') { return UNKNOWN; }
+    const facts = await evaluate(projectFile);
+    const framework = facts && unsupportedFramework(facts);
+    return framework
+        ? { kind: 'other', description: `'${path.basename(projectFile)}' is a ${framework}-only project` }
+        : UNKNOWN;
 }
 
 /** Upper bound on folders searched in a build output, so a huge tree defers to the CLI instead of stalling F5. */
@@ -87,14 +81,13 @@ const OUTPUT_SEARCH_MAX_FOLDERS = 2000;
 
 /**
  * The CLI's own test for a build output folder (WinUIOutputDetector): a build recipe or resource
- * index at the top, or WinUI binaries or compiled XAML anywhere inside. Native apps can keep
- * their XAML in resources.pri. A search that can't finish leaves the decision to the CLI.
+ * index at the top, or WinUI binaries or compiled XAML anywhere inside. A search that can't
+ * finish leaves the decision to the CLI, which treats an incomplete scan as possibly WinUI.
  */
 export async function checkOutputFolder(folder: string): Promise<AppFrameworkCheck> {
-    const name = path.basename(folder);
     let entries: string[];
     try { entries = await fsp.readdir(folder); } catch { return UNKNOWN; }
-    if (entries.some(entry => /\.build\.appxrecipe$/i.test(entry) || /\.pri$/i.test(entry))) { return { kind: 'winui' }; }
+    if (entries.some(entry => /\.build\.appxrecipe$/i.test(entry) || /\.pri$/i.test(entry))) { return UNKNOWN; }
     let found = false;
     let folders = 0;
     let unfinished = false;
@@ -104,60 +97,45 @@ export async function checkOutputFolder(folder: string): Promise<AppFrameworkChe
             && (/^microsoft\.(winui|ui\.xaml|windowsappruntime\.bootstrap)\.dll$/i.test(entry.name) || /\.xbf$/i.test(entry.name)));
         return found ? 'stop' : 'descend';
     });
-    if (found) { return { kind: 'winui' }; }
-    return unfinished ? UNKNOWN : { kind: 'other', description: `'${name}' doesn't contain a WinUI 3 app` };
+    return found || unfinished
+        ? UNKNOWN
+        : { kind: 'other', description: `'${path.basename(folder)}' doesn't contain a WinUI 3 app` };
 }
 
 /**
- * The project `winapp run` will build: the chosen one, or the solution's single app. A chosen
- * project is matched the way the CLI does, from the solution's folder; one that matches no
- * member is the CLI's to resolve, so nothing is checked.
+ * The .csproj the CLI will build: the chosen one, matched from the solution's folder as the CLI
+ * does, or the only runnable app. Anything less certain is the CLI's to resolve.
  */
-async function projectsToCheck(members: string[], project: string | undefined, baseDir: string): Promise<string[]> {
+async function projectToCheck(members: string[], project: string | undefined, baseDir: string): Promise<string | undefined> {
     if (project) {
         const wanted = project.replace(/[\\/]/g, path.sep).toLowerCase();
         const full = path.resolve(baseDir, wanted).toLowerCase();
-        const match = members.find(member => {
+        return members.find(member => {
             const candidate = member.toLowerCase();
             return candidate === full
                 || candidate.endsWith(path.sep + wanted)
                 || path.basename(candidate) === wanted
                 || path.parse(candidate).name === wanted;
         });
-        return match ? [match] : [];
     }
-    if (members.length <= 1) { return members; }
-    const offerable = await classifyOfferableProjects(members);
-    const apps = offerable.filter(entry => entry.runnability === 'app');
-    return (apps.length === 1 ? apps : offerable).map(entry => entry.path);
+    const apps = (await classifyOfferableProjects(members)).filter(entry => entry.runnability === 'app');
+    return apps.length === 1 ? apps[0].path : undefined;
 }
 
-async function checkMembers(container: string, baseDir: string, members: string[], project: string | undefined,
-    evaluate: PropertyEvaluator): Promise<AppFrameworkCheck> {
-    const candidates = await projectsToCheck(members, project, baseDir);
-    // Nothing this check can read is the CLI's to judge, not proof the app isn't WinUI 3.
-    if (candidates.length === 0) { return UNKNOWN; }
-    const checks = await Promise.all(candidates.map(candidate => checkProjectFramework(candidate, evaluate)));
-    // With several possible apps, any WinUI 3 one may be the app the CLI runs.
-    if (checks.some(check => check.kind !== 'other')) { return checks.find(check => check.kind === 'winui') ?? UNKNOWN; }
-    return candidates.length === 1 ? checks[0] : { kind: 'other', description: `'${container}' has no WinUI 3 app` };
-}
-
-/** Every app project in a solution, C++ included; the run picker reads only .NET members. */
-function solutionMembers(solution: string): Promise<string[]> {
-    return readSolutionProjectPaths(solution, [...PROJECT_FILE_EXTENSIONS, ...NATIVE_PROJECT_FILE_EXTENSIONS]);
+async function checkMembers(members: string[], project: string | undefined, baseDir: string,
+    evaluate: ProjectEvaluator): Promise<AppFrameworkCheck> {
+    const chosen = await projectToCheck(members, project, baseDir);
+    return chosen ? checkProject(chosen, evaluate) : UNKNOWN;
 }
 
 export async function checkAppFramework(
-    input: string, project?: string, evaluate: PropertyEvaluator = evaluateWithMsBuild,
+    input: string, project?: string, evaluate: ProjectEvaluator = evaluateWithMsBuild,
 ): Promise<AppFrameworkCheck> {
-    if (project && PROJECT_EXTENSIONS.includes(path.extname(project).toLowerCase()) && path.isAbsolute(project)) {
-        return checkProjectFramework(project, evaluate);
-    }
+    if (project && path.isAbsolute(project)) { return checkProject(project, evaluate); }
     const extension = path.extname(input).toLowerCase();
-    if (PROJECT_EXTENSIONS.includes(extension)) { return checkProjectFramework(input, evaluate); }
+    if (['.csproj', '.vcxproj', '.cs'].includes(extension)) { return checkProject(input, evaluate); }
     if (extension === '.sln' || extension === '.slnx') {
-        return checkMembers(path.basename(input), path.dirname(input), await solutionMembers(input), project, evaluate);
+        return checkMembers(await readSolutionProjectPaths(input), project, path.dirname(input), evaluate);
     }
 
     let entries: string[];
@@ -166,12 +144,11 @@ export async function checkAppFramework(
     // Several solutions (such as App.sln beside App.slnx mid-migration) are the CLI's to choose between.
     if (solutions.length > 1) { return UNKNOWN; }
     if (solutions.length === 1) {
-        return checkMembers(path.basename(solutions[0]), input, await solutionMembers(solutions[0]), project, evaluate);
+        return checkMembers(await readSolutionProjectPaths(solutions[0]), project, input, evaluate);
     }
-    const projects = [
-        ...await readDirectoryProjectPaths(input),
-        ...entries.filter(entry => /\.vcxproj$/i.test(entry)).map(entry => path.join(input, entry)),
-    ];
-    if (projects.length > 0) { return checkMembers(path.basename(input), input, projects, project, evaluate); }
+    const projects = await readDirectoryProjectPaths(input);
+    if (projects.length > 0) { return checkMembers(projects, project, input, evaluate); }
+    // A C++ project folder is project mode too, which the CLI never refuses.
+    if (entries.some(entry => /\.vcxproj$/i.test(entry))) { return UNKNOWN; }
     return checkOutputFolder(input);
 }

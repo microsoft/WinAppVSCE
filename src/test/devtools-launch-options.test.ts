@@ -4,9 +4,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-    devToolsSpawnArgs, requestsDevTools, shouldAttachDebugger, shouldUseDevTools,
+    devToolsSpawnArgs, requestsDevTools, shouldAttachDebugger, shouldUseDevTools, unsupportedAppTypeReason, withDevToolsOff,
 } from '../devtools/launch-options';
-import { checkAppFramework, type PropertyEvaluator } from '../devtools/app-framework';
+import { checkAppFramework, unsupportedFramework, type ProjectEvaluator, type ProjectFacts } from '../devtools/app-framework';
 
 test('an omitted devTools leaves the choice to the CLI default', () => {
     for (const config of [undefined, {}, { noDebug: true }]) {
@@ -49,59 +49,50 @@ function tempTree(files: Record<string, string>): string {
     return root;
 }
 
-// Stands in for `dotnet msbuild -getProperty`, keyed by project file name.
-const evaluated = (byName: Record<string, Record<string, string>>): PropertyEvaluator =>
+const wpfOnly: ProjectFacts = {
+    properties: { UseWPF: 'true' },
+    items: { PackageReference: [], ProjectReference: [], Reference: [] },
+};
+
+// Stands in for `dotnet msbuild -getProperty/-getItem`, keyed by project file name.
+const evaluated = (byName: Record<string, ProjectFacts>): ProjectEvaluator =>
     async file => byName[path.basename(file)];
 
-test('the pre-launch check recognizes WinUI 3 the way the CLI does', async t => {
+test('a project is refused only when the CLI would refuse it: WPF or Windows Forms with nothing that could bring in WinUI', () => {
+    assert.strictEqual(unsupportedFramework(wpfOnly), 'WPF');
+    assert.strictEqual(unsupportedFramework({ ...wpfOnly, properties: { UseWindowsForms: 'true' } }), 'Windows Forms');
+    assert.strictEqual(unsupportedFramework({ ...wpfOnly, properties: { UseWPF: 'true', UseWinUI: 'true' } }), undefined);
+    assert.strictEqual(unsupportedFramework({ ...wpfOnly, properties: { UseWPF: 'true', MicrosoftWindowsAppSDKPackageDir: 'C:\\pkg\\' } }), undefined);
+    for (const name of ['PackageReference', 'ProjectReference', 'Reference']) {
+        assert.strictEqual(unsupportedFramework({ ...wpfOnly, items: { ...wpfOnly.items, [name]: [{}] } }), undefined, `a ${name} can host WinUI`);
+    }
+    assert.strictEqual(unsupportedFramework({ ...wpfOnly, items: { ...wpfOnly.items, Reference: [{ FrameworkReferenceName: 'Microsoft.WindowsDesktop.App.WPF' }] } }),
+        'WPF', 'a framework reference is not a WinUI host');
+    assert.strictEqual(unsupportedFramework({ ...wpfOnly, items: { PackageReference: [], ProjectReference: [] } }), undefined, 'missing reference data is not proof');
+    assert.strictEqual(unsupportedFramework({ properties: {}, items: wpfOnly.items }), undefined, 'a console app is not refused');
+});
+
+test('the pre-launch check names a WPF-only app and leaves everything else to the CLI', async t => {
     const root = tempTree({
-        'WinUi/WinUi.csproj': '<Project><PropertyGroup><UseWinUI>true</UseWinUI></PropertyGroup></Project>',
-        'Imported/Imported.csproj': '<Project><Import Project="..\\shared.props" /></Project>',
-        'Native/Native.vcxproj': '<Project><ItemGroup><Page Include="MainWindow.xaml" /></ItemGroup></Project>',
-        'Output/App.exe': '', 'Output/MainWindow.xbf': '',
+        'Wpf/Wpf.csproj': '<Project />',
+        'Hosting/Hosting.csproj': '<Project />',
+        'Broken/Broken.csproj': '<Project />',
+        'Native/App.vcxproj': '<Project><PropertyGroup><UseWinUI>true</UseWinUI></PropertyGroup></Project>',
+        'Single/App.cs': 'Console.WriteLine();',
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const evaluate = evaluated({ 'Imported.csproj': { UseWinUI: 'true' } });
-    for (const input of ['WinUi/WinUi.csproj', 'WinUi', 'Imported/Imported.csproj', 'Native/Native.vcxproj', 'Output']) {
-        assert.deepStrictEqual(await checkAppFramework(path.join(root, input), undefined, evaluate), { kind: 'winui' }, input);
+    const evaluate = evaluated({
+        'Wpf.csproj': wpfOnly,
+        'Hosting.csproj': { ...wpfOnly, items: { ...wpfOnly.items, PackageReference: [{}] } },
+    });
+    assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Wpf', 'Wpf.csproj'), undefined, evaluate),
+        { kind: 'other', description: "'Wpf.csproj' is a WPF-only project" });
+    for (const input of ['Hosting/Hosting.csproj', 'Broken/Broken.csproj', 'Native/App.vcxproj', 'Native', 'Single/App.cs']) {
+        assert.deepStrictEqual(await checkAppFramework(path.join(root, input), undefined, evaluate), { kind: 'unknown' }, input);
     }
 });
 
-test('the pre-launch check names every app that is not WinUI 3', async t => {
-    const root = tempTree({
-        'Wpf/Wpf.csproj': '<Project><PropertyGroup><UseWPF>true</UseWPF></PropertyGroup></Project>',
-        'Inherited/Inherited.csproj': '<Project></Project>',
-        'Console/Console.csproj': '<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>',
-        'Win32/Win32.vcxproj': '<Project><ItemGroup><ClCompile Include="main.cpp" /></ItemGroup></Project>',
-        'electron/electron.exe': '', 'electron/resources/app.asar': '',
-    });
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const evaluate = evaluated({ 'Inherited.csproj': { UseWindowsForms: 'true' }, 'Console.csproj': {} });
-    const description = async (input: string) => {
-        const result = await checkAppFramework(path.join(root, input), undefined, evaluate);
-        return result.kind === 'other' ? result.description : result.kind;
-    };
-    assert.strictEqual(await description('Wpf/Wpf.csproj'), "'Wpf.csproj' is a WPF project");
-    assert.strictEqual(await description('Inherited'), "'Inherited.csproj' is a Windows Forms project");
-    assert.strictEqual(await description('Console/Console.csproj'), "'Console.csproj' isn't a WinUI 3 project");
-    assert.strictEqual(await description('Win32/Win32.vcxproj'), "'Win32.vcxproj' has no XAML pages");
-    assert.strictEqual(await description('electron'), "'electron' doesn't contain a WinUI 3 app");
-});
-
-test('a file-based app is WinUI 3 when it sets UseWinUI, as Reactor single-file apps do', async t => {
-    const root = tempTree({
-        'Reactor/App.cs': '#:sdk Microsoft.NET.Sdk\n#:property UseWinUI=true\nReactorApp.Run<App>();',
-        'Inherited/Directory.Build.props': '<Project><PropertyGroup><UseWinUI>true</UseWinUI></PropertyGroup></Project>',
-        'Inherited/App.cs': 'Run();',
-        'Console/Tool.cs': 'Console.WriteLine("hi");',
-    });
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Reactor', 'App.cs'), undefined, evaluated({})), { kind: 'winui' });
-    assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Inherited', 'App.cs'), undefined, evaluated({})), { kind: 'winui' });
-    assert.strictEqual((await checkAppFramework(path.join(root, 'Console', 'Tool.cs'), undefined, evaluated({}))).kind, 'other');
-});
-
-test('a build output folder is judged by the same markers the CLI uses', async t => {
+test('a build output folder is refused only when it has none of the markers the CLI looks for', async t => {
     const root = tempTree({
         'Pri/App.exe': '', 'Pri/resources.pri': '',
         'Recipe/App.exe': '', 'Recipe/App.build.appxrecipe': '',
@@ -111,71 +102,44 @@ test('a build output folder is judged by the same markers the CLI uses', async t
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     for (const folder of ['Pri', 'Recipe', 'Nested', 'Bootstrap']) {
-        assert.deepStrictEqual(await checkAppFramework(path.join(root, folder), undefined, evaluated({})), { kind: 'winui' }, folder);
+        assert.deepStrictEqual(await checkAppFramework(path.join(root, folder), undefined, evaluated({})), { kind: 'unknown' }, folder);
     }
-    assert.strictEqual((await checkAppFramework(path.join(root, 'Wpf'), undefined, evaluated({}))).kind, 'other');
+    assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Wpf'), undefined, evaluated({})),
+        { kind: 'other', description: "'Wpf' doesn't contain a WinUI 3 app" });
 });
 
-test('a chosen project is found from the solution folder, and one that matches nothing is left to the CLI', async t => {
+test('a solution is judged by the one project the CLI will build, chosen or inferred', async t => {
+    const entry = (name: string, member: string) =>
+        `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "${name}", "${member}", "{00000000-0000-0000-0000-000000000000}"\nEndProject`;
+    const app = '<Project><PropertyGroup><OutputType>WinExe</OutputType></PropertyGroup></Project>';
+    const library = '<Project><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>';
     const root = tempTree({
-        'Mixed/App.sln': [
-            'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Wpf", "Wpf\\Wpf.csproj", "{00000000-0000-0000-0000-000000000001}"\nEndProject',
-            'Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "WinUI", "Native\\WinUI.vcxproj", "{00000000-0000-0000-0000-000000000002}"\nEndProject',
-        ].join('\n'),
-        'Mixed/Wpf/Wpf.csproj': '<Project><PropertyGroup><OutputType>WinExe</OutputType><UseWPF>true</UseWPF></PropertyGroup></Project>',
-        'Mixed/Native/WinUI.vcxproj': '<Project><ItemGroup><Page Include="MainWindow.xaml" /></ItemGroup></Project>',
+        'One/App.sln': [entry('Wpf', 'Wpf\\Wpf.csproj'), entry('Lib', 'Lib\\Lib.csproj')].join('\n'),
+        'One/Wpf/Wpf.csproj': app, 'One/Lib/Lib.csproj': library,
+        'Two/App.sln': [entry('Wpf', 'Wpf\\Wpf.csproj'), entry('Other', 'Other\\Other.csproj')].join('\n'),
+        'Two/Wpf/Wpf.csproj': app, 'Two/Other/Other.csproj': app,
+        'Pair/App.sln': entry('Wpf', 'Wpf\\Wpf.csproj'), 'Pair/App.slnx': '<Solution><Project Path="Wpf/Wpf.csproj" /></Solution>',
+        'Pair/Wpf/Wpf.csproj': app,
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const sln = path.join(root, 'Mixed', 'App.sln');
-    assert.deepStrictEqual(await checkAppFramework(sln, 'Native\\WinUI.vcxproj', evaluated({})), { kind: 'winui' });
-    assert.deepStrictEqual(await checkAppFramework(sln, 'Native/WinUI.vcxproj', evaluated({})), { kind: 'winui' });
-    assert.strictEqual((await checkAppFramework(sln, 'Wpf\\Wpf.csproj', evaluated({}))).kind, 'other');
-    assert.deepStrictEqual(await checkAppFramework(sln, 'Missing.csproj', evaluated({})), { kind: 'unknown' });
+    const evaluate = evaluated({ 'Wpf.csproj': wpfOnly, 'Other.csproj': wpfOnly });
+    assert.strictEqual((await checkAppFramework(path.join(root, 'One', 'App.sln'), undefined, evaluate)).kind, 'other');
+    assert.strictEqual((await checkAppFramework(path.join(root, 'One'), undefined, evaluate)).kind, 'other');
+    assert.strictEqual((await checkAppFramework(path.join(root, 'Two', 'App.sln'), undefined, evaluate)).kind, 'unknown', 'two apps: the CLI chooses');
+    assert.strictEqual((await checkAppFramework(path.join(root, 'Two', 'App.sln'), 'Wpf\\Wpf.csproj', evaluate)).kind, 'other');
+    assert.strictEqual((await checkAppFramework(path.join(root, 'Two', 'App.sln'), 'Missing.csproj', evaluate)).kind, 'unknown');
+    assert.strictEqual((await checkAppFramework(path.join(root, 'Pair'), undefined, evaluate)).kind, 'unknown', 'App.sln beside App.slnx');
+    assert.strictEqual((await checkAppFramework(path.join(os.tmpdir(), 'winapp-missing-input'), undefined, evaluate)).kind, 'unknown');
 });
 
-test('a solution is judged by the app the CLI will run', async t => {
-    const sln = (members: string[]) => members.map(member =>
-        `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "${path.parse(member).name}", "${member}", "{00000000-0000-0000-0000-000000000000}"\nEndProject`).join('\n');
-    const wpf = '<Project><PropertyGroup><OutputType>WinExe</OutputType><UseWPF>true</UseWPF></PropertyGroup></Project>';
-    const winui = '<Project><PropertyGroup><OutputType>WinExe</OutputType><UseWinUI>true</UseWinUI></PropertyGroup></Project>';
-    const library = '<Project><PropertyGroup><OutputType>Library</OutputType><UseWinUI>true</UseWinUI></PropertyGroup></Project>';
-    const root = tempTree({
-        'WpfOnly/App.sln': sln(['Wpf\\Wpf.csproj', 'Controls\\Controls.csproj']),
-        'WpfOnly/Wpf/Wpf.csproj': wpf, 'WpfOnly/Controls/Controls.csproj': library,
-        'Mixed/App.sln': sln(['Wpf\\Wpf.csproj', 'WinUi\\WinUi.csproj']),
-        'Mixed/Wpf/Wpf.csproj': wpf, 'Mixed/WinUi/WinUi.csproj': winui,
-    });
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const evaluate = evaluated({});
-    assert.deepStrictEqual(await checkAppFramework(path.join(root, 'WpfOnly', 'App.sln'), undefined, evaluate),
-        { kind: 'other', description: "'Wpf.csproj' is a WPF project" }, 'a WinUI library does not make the app WinUI');
-    assert.strictEqual((await checkAppFramework(path.join(root, 'WpfOnly'), undefined, evaluate)).kind, 'other');
-    assert.strictEqual((await checkAppFramework(path.join(root, 'Mixed', 'App.sln'), 'Wpf', evaluate)).kind, 'other');
-    assert.strictEqual((await checkAppFramework(path.join(root, 'Mixed', 'App.sln'), 'WinUi.csproj', evaluate)).kind, 'winui');
-});
-
-test('an unreadable input, C++ XAML from a shared items project, or several solutions is left to the CLI', async t => {
-    assert.deepStrictEqual(await checkAppFramework(path.join(os.tmpdir(), 'winapp-missing-input'), undefined, evaluated({})),
-        { kind: 'unknown' });
-    const winui = '<Project><PropertyGroup><OutputType>WinExe</OutputType><UseWinUI>true</UseWinUI></PropertyGroup></Project>';
-    const root = tempTree({
-        'Shared/App.vcxproj': '<Project><Import Project="..\\Pages\\Pages.vcxitems" Label="Shared" /></Project>',
-        // Visual Studio leaves both solution files during .slnx migration.
-        'Migrating/App.sln': 'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "App\\App.csproj", "{00000000-0000-0000-0000-000000000000}"\nEndProject',
-        'Migrating/App.slnx': '<Solution><Project Path="App/App.csproj" /></Solution>',
-        'Migrating/App/App.csproj': winui,
-    });
-    const cpp = tempTree({
-        // The C++ WinUI template: a solution around a .vcxproj with XAML pages.
-        'Cpp/App.sln': 'Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "App", "App\\App.vcxproj", "{00000000-0000-0000-0000-000000000000}"\nEndProject',
-        'Cpp/App/App.vcxproj': '<Project><ItemGroup><Page Include="MainWindow.xaml" /></ItemGroup></Project>',
-        'Empty/App.sln': 'Microsoft Visual Studio Solution File, Format Version 12.00',
-    });
-    t.after(() => fs.rmSync(cpp, { recursive: true, force: true }));
-    assert.deepStrictEqual(await checkAppFramework(path.join(cpp, 'Cpp', 'App.sln'), undefined, evaluated({})), { kind: 'winui' });
-    assert.deepStrictEqual(await checkAppFramework(path.join(cpp, 'Cpp'), undefined, evaluated({})), { kind: 'winui' });
-    assert.deepStrictEqual(await checkAppFramework(path.join(cpp, 'Empty', 'App.sln'), undefined, evaluated({})), { kind: 'unknown' });
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Shared', 'App.vcxproj'), undefined, evaluated({})), { kind: 'unknown' });
-    assert.deepStrictEqual(await checkAppFramework(path.join(root, 'Migrating'), undefined, evaluated({})), { kind: 'unknown' });
+test('a CLI refusal for the app type turns DevTools off for one relaunch, and nothing else does', () => {
+    const args = ['run', 'App.csproj', '--devtools', 'on'];
+    assert.strictEqual(unsupportedAppTypeReason(args,
+        "DevTools requires WinUI 3; 'App.csproj' is a WPF-only project. Run with --devtools off to start the app without DevTools."),
+    "'App.csproj' is a WPF-only project");
+    assert.strictEqual(unsupportedAppTypeReason(args, "DevTools requires WinUI 3; 'C:\\out' does not contain a WinUI 3 app. Run with --dev\u2026"),
+        "'C:\\out' does not contain a WinUI 3 app", 'a message cut short still names the reason');
+    assert.strictEqual(unsupportedAppTypeReason(args, 'Build failed.'), undefined);
+    assert.strictEqual(unsupportedAppTypeReason(['run', 'App.csproj', '--devtools', 'off'], 'DevTools requires WinUI 3; x.'), undefined);
+    assert.deepStrictEqual(withDevToolsOff(args), ['run', 'App.csproj', '--devtools', 'off']);
 });

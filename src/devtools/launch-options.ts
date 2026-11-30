@@ -46,3 +46,26 @@ export function devToolsSpawnArgs(config: DevToolsLaunchConfig | undefined): str
     const mode = devToolsMode(config);
     return mode ? ['--devtools', mode] : [];
 }
+
+/**
+ * Why the CLI refused an explicit DevTools request because the app isn't WinUI 3, or undefined.
+ * Catches what the pre-launch check left to the CLI; the CLI names no error code, only this text.
+ */
+export function unsupportedAppTypeReason(spawnArgs: string[], failure: string): string | undefined {
+    const index = spawnArgs.indexOf('--devtools');
+    if (index === -1 || spawnArgs[index + 1] === 'off') { return undefined; }
+    const match = /^DevTools requires WinUI 3;\s*(.+)$/is.exec(failure.trim());
+    if (!match) { return undefined; }
+    // The toast text can be cut short, so the "Run with --devtools off" advice may be partly or wholly missing.
+    const reason = match[1].split(/\.\s+Run with\b/i)[0].replace(/[.\u2026\s]+$/, '');
+    return reason || undefined;
+}
+
+/** The same launch with DevTools turned off. */
+export function withDevToolsOff(spawnArgs: string[]): string[] {
+    const index = spawnArgs.indexOf('--devtools');
+    if (index === -1) { return [...spawnArgs, '--devtools', 'off']; }
+    const next = [...spawnArgs];
+    next[index + 1] = 'off';
+    return next;
+}
