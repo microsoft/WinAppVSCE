@@ -272,13 +272,19 @@ export function updateExtensionField(
         extXml = extXml.substring(0, openEnd) + encodeElementText(extXml.substring(openEnd, closeStart), value) + extXml.substring(closeStart);
     } else {
         const attrName = fieldPath.substring(dotIdx + 1);
-        // Replace the attribute value within the opening tag
-        const attrRegex = new RegExp(`(${escapeRegex(attrName)}\\s*=\\s*)(["'])((?:(?!\\2).)*?)\\2`);
-        const attrMatch = attrRegex.exec(openTag);
+        // Walk the opening tag's attributes in order so a name inside another quoted value can't match.
+        const tagName = /^<[^\s/>]+/.exec(openTag);
+        const attrPattern = /\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/y;
+        attrPattern.lastIndex = tagName ? tagName[0].length : 0;
+        let attrMatch = attrPattern.exec(openTag);
+        while (attrMatch && attrMatch[1] !== attrName && !attrMatch[1].endsWith(`:${attrName}`)) {
+            attrMatch = attrPattern.exec(openTag);
+        }
         if (!attrMatch) { return xmlText; }
 
-        const newElem = openTag.substring(0, attrMatch.index)
-            + attrMatch[1] + attrMatch[2] + escapeXmlAttr(value) + attrMatch[2]
+        const valueStart = attrMatch.index + attrMatch[0].length - attrMatch[2].length;
+        const quote = attrMatch[2][0];
+        const newElem = openTag.substring(0, valueStart) + quote + escapeXmlAttr(value) + quote
             + openTag.substring(attrMatch.index + attrMatch[0].length);
         extXml = extXml.substring(0, openStart) + newElem + extXml.substring(openEnd);
     }

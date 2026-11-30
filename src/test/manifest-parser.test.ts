@@ -1215,6 +1215,17 @@ describe('repeated extension elements (#128, #151)', () => {
         assert.ok(afterFileType.includes('<uap:FileType Hint="a /> b">.markdown</uap:FileType>'));
         assert.ok(parseManifest(afterFileType));
     });
+
+    // The attribute is found by exact name, never inside another attribute's value or longer name.
+    it('edits only the named attribute', () => {
+        const xml = XML_REPEATED.replace('<Extension Category="windows.backgroundTasks" EntryPoint="Tasks.Bg">',
+            '<Extension Category="windows.backgroundTasks" DisplayEntryPoint="keep" Args=\'-EntryPoint="x" &gt; y\' EntryPoint="Tasks.Bg">');
+        for (const elementPath of [[], undefined]) {
+            const result = updateExtensionField(xml, 0, 0, 'Extension.EntryPoint', 'Tasks.New', false, elementPath);
+            assert.ok(result.includes('DisplayEntryPoint="keep" Args=\'-EntryPoint="x" &gt; y\' EntryPoint="Tasks.New"'), String(elementPath));
+            assert.ok(parseManifest(result));
+        }
+    });
 });
 
 describe('CDATA preservation on edit (#152)', () => {
