@@ -559,6 +559,70 @@ test('Comment.changed re-reads the list, so a comment added outside the panel ap
     await until(() => panel.messages.some(m => m.type === 'comments' && m.comments.some(c => c.id === 'c9')));
 });
 
+test('a comment change reported while a read is running gets its own read', async t => {
+    const pid = 870360 + process.pid;
+    const row = { id: 'c9', text: 'mid-read', status: 'open', element: 'Button', file: '', uri: '', anchor: 'a', line: 1, placed: false, handle: '0' };
+    let rows: Record<string, unknown>[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let calls = 0;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: { 'Comment.list': async () => {
+            const snapshot = rows;
+            if (++calls === 1) { await gate; }
+            return { total: snapshot.length, placed: 0, comments: snapshot };
+        } },
+    });
+    t.mock.method(DevToolsCli.prototype, 'comments', async () => []);
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => calls === 1);
+    rows = [row];
+    engine.emit('Comment.changed', { origin: null, reason: 'added', id: 'c9', total: 1 });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    release();
+    await until(() => panel.messages.some(m => m.type === 'comments' && m.comments.some(c => c.id === 'c9')));
+    const posted = panel.messages.filter(m => m.type === 'comments');
+    assert.ok(posted.every(m => m.type === 'comments' && m.comments.length === 1), 'the read that predates the change is not posted');
+});
+
+test('window changes during a title lookup run one lookup and end on the newest list', async t => {
+    const pid = 870370 + process.pid;
+    let surfaces = [{ name: 'main', window: '11', active: true }];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let lookups = 0;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: { 'Surface.list': () => ({ surfaces }) },
+    });
+    t.mock.method(DevToolsCli.prototype, 'windowTitles', async () => {
+        lookups++;
+        await gate;
+        return new Map([['11', 'Main'], ['22', 'Second']]);
+    });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'surfaces'));
+    surfaces = [...surfaces, { name: 'second', window: '22', active: false }];
+    engine.emit('Surface.changed', { origin: null, reason: 'added', surfaceCount: 2, activeSurface: 'main' });
+    await until(() => lookups === 1);
+    surfaces = [surfaces[0]];
+    engine.emit('Surface.changed', { origin: null, reason: 'removed', surfaceCount: 1, activeSurface: 'main' });
+    engine.emit('Surface.changed', { origin: null, reason: 'active', surfaceCount: 1, activeSurface: 'main' });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    release();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(lookups, 1, 'one title lookup at a time');
+    const posted = panel.messages.filter(m => m.type === 'surfaces');
+    assert.ok(posted.every(m => m.type === 'surfaces' && m.surfaces.length === 1), 'the closed window never comes back');
+});
+
 test('a failed comment add explains a read-only store instead of a generic failure', async t => {
     const pid = 870400 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {
@@ -855,6 +919,8 @@ test('a saved-comments panel with no running app does not poll the CLI', async t
     panel.receive({ type: 'ready' });
     panel.receive({ type: 'loadComments' });
     await until(() => reads >= 1);
+    // Opening asks twice (connect and the tab); the second runs once after the first, then reads stop.
+    await new Promise(resolve => setTimeout(resolve, 500));
     const afterOpen = reads;
     await new Promise(resolve => setTimeout(resolve, 3500));
     assert.equal(reads, afterOpen, 'no CLI read per poll tick while offline');

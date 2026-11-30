@@ -43,6 +43,8 @@ export class PanelComments {
     /** Whether the Comments tab is showing. */
     visible = false;
     private refreshing = false;
+    /** A refresh asked for mid-read runs once it ends; true if any asker wanted it forced. */
+    private rerun: boolean | undefined;
     private lastJson = '';
     private lastLiveJson = '';
     /** The CLI's view of each comment (current line, placement note), keyed by id. */
@@ -66,58 +68,69 @@ export class PanelComments {
         void this.refresh(force).catch(error => this.host.reportError(error));
     }
 
-    /** Reads the list from the engine while connected, else from the CLI; posts only changes unless forced. */
+    /** One read at a time; a change reported mid-read gets one more read, so none is lost. */
     async refresh(force = true): Promise<void> {
-        const client = this.host.client();
-        if (this.host.disposed() || this.refreshing) { return; }
+        if (this.host.disposed()) { return; }
+        if (this.refreshing) { this.rerun = this.rerun || force; return; }
         this.refreshing = true;
         try {
-            let comments: CommentPayload[];
-            let storeError: string | undefined;
-            if (client && this.host.connected()) {
-                comments = (await client.send<CommentListResult>('Comment.list', {})).comments?.map(row => ({
-                    id: row.id,
-                    text: row.text,
-                    status: row.status,
-                    element: row.element,
-                    // An off-screen comment's handle is "0", which selects nothing.
-                    handle: row.placed && row.handle && row.handle !== '0' ? row.handle : undefined,
-                    anchored: !!row.anchor,
-                    file: row.file || row.uri,
-                    line: row.line,
-                })) ?? [];
-                if (!this.host.connected()) { return; }
-                const changed = JSON.stringify(comments) !== this.lastLiveJson;
-                this.lastLiveJson = JSON.stringify(comments);
-                if (force || changed || this.detailsStale) { await this.loadDetails(); }
-                // The engine reports where a comment was made; the CLI knows where that element is now.
-                comments = comments.map(comment => {
-                    const detail = this.details.get(comment.id);
-                    return detail ? {
-                        ...comment,
-                        file: detail.file ?? comment.file,
-                        line: detail.line ?? comment.line,
-                        requiresConfirmation: detail.requiresConfirmation,
-                        diagnostic: !comment.handle || detail.requiresConfirmation ? detail.diagnostic : undefined,
-                    } : comment;
-                });
-            } else {
-                try {
-                    comments = await this.host.cli.comments(this.host.sourceRoot);
-                } catch (error) {
-                    comments = [];
-                    storeError = error instanceof Error ? error.message : String(error);
-                }
-            }
-            // A live reply that raced a disconnect must not bring back process-local handles.
-            if (client && !this.host.connected()) { return; }
-            const json = JSON.stringify([comments, storeError]);
-            if (!force && json === this.lastJson) { return; }
-            this.lastJson = json;
-            this.host.post({ type: 'comments', comments, storeError });
+            await this.read(force);
         } finally {
             this.refreshing = false;
+            const again = this.rerun;
+            this.rerun = undefined;
+            if (again !== undefined) { await this.refresh(again); }
         }
+    }
+
+    /** Reads the list from the engine while connected, else from the CLI; posts only changes unless forced. */
+    private async read(force: boolean): Promise<void> {
+        const client = this.host.client();
+        let comments: CommentPayload[];
+        let storeError: string | undefined;
+        if (client && this.host.connected()) {
+            comments = (await client.send<CommentListResult>('Comment.list', {})).comments?.map(row => ({
+                id: row.id,
+                text: row.text,
+                status: row.status,
+                element: row.element,
+                // An off-screen comment's handle is "0", which selects nothing.
+                handle: row.placed && row.handle && row.handle !== '0' ? row.handle : undefined,
+                anchored: !!row.anchor,
+                file: row.file || row.uri,
+                line: row.line,
+            })) ?? [];
+            if (!this.host.connected()) { return; }
+            const changed = JSON.stringify(comments) !== this.lastLiveJson;
+            this.lastLiveJson = JSON.stringify(comments);
+            if (force || changed || this.detailsStale) { await this.loadDetails(); }
+            // The engine reports where a comment was made; the CLI knows where that element is now.
+            comments = comments.map(comment => {
+                const detail = this.details.get(comment.id);
+                return detail ? {
+                    ...comment,
+                    file: detail.file ?? comment.file,
+                    line: detail.line ?? comment.line,
+                    requiresConfirmation: detail.requiresConfirmation,
+                    diagnostic: !comment.handle || detail.requiresConfirmation ? detail.diagnostic : undefined,
+                } : comment;
+            });
+        } else {
+            try {
+                comments = await this.host.cli.comments(this.host.sourceRoot);
+            } catch (error) {
+                comments = [];
+                storeError = error instanceof Error ? error.message : String(error);
+            }
+        }
+        // A live reply that raced a disconnect must not bring back process-local handles.
+        if (client && !this.host.connected()) { return; }
+        // A newer read is queued, so this one may predate the change; let that one post.
+        if (this.rerun !== undefined) { return; }
+        const json = JSON.stringify([comments, storeError]);
+        if (!force && json === this.lastJson) { return; }
+        this.lastJson = json;
+        this.host.post({ type: 'comments', comments, storeError });
     }
 
     /** The engine's list stays authoritative, so a failed CLI read only keeps the old details. */

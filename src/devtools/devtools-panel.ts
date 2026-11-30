@@ -145,6 +145,9 @@ export class DevToolsPanel {
     private captionPoll: NodeJS.Timeout | undefined;
     private readonly windowTitles = new Map<string, string>();
     private lastSurfacesJson = '';
+    private readingSurfaces = false;
+    /** A window change reported mid-read; the read in flight may predate it. */
+    private surfacesStale = false;
     private readonly comments: PanelComments;
     private lastLayoutJson = '';
 
@@ -598,7 +601,21 @@ export class DevToolsPanel {
         this.post({ type: 'previews', previews });
     }
 
+    /** One read at a time, so window-title lookups never pile up; a change mid-read gets one more read. */
     private async refreshSurfaces(): Promise<void> {
+        if (this.readingSurfaces) { this.surfacesStale = true; return; }
+        this.readingSurfaces = true;
+        try {
+            do {
+                this.surfacesStale = false;
+                await this.readSurfaces();
+            } while (this.surfacesStale && !this.disposed);
+        } finally {
+            this.readingSurfaces = false;
+        }
+    }
+
+    private async readSurfaces(): Promise<void> {
         const client = this.client;
         if (!client || this.disposed) { return; }
 
@@ -613,6 +630,7 @@ export class DevToolsPanel {
             }
             if (this.client !== client || this.disposed) { return; }
         }
+        if (this.surfacesStale) { return; }
         const payload = surfaces.map((entry, index) => ({
             id: entry.name,
             title: (entry.window && this.windowTitles.get(entry.window)) || `Window ${index + 1}`,
