@@ -4,7 +4,7 @@
  * Kept free of `vscode` imports so the save path can be unit-tested directly.
  */
 
-import { parseManifest, applyFieldChange, updateExtensionField } from './manifest-parser';
+import { parseManifest, applyFieldChange, updateExtensionField, hideXmlNoise } from './manifest-parser';
 import { FlushedChange } from './manifest-types';
 
 export interface FlushResult {
@@ -40,7 +40,8 @@ export function applyFlushedChanges(text: string, changes: FlushedChange[]): Flu
     const failed: string[] = [];
     if (!documentParses(text)) { return { text, failed }; }
 
-    let result = text;
+    const noise = hideXmlNoise(text);
+    let result = noise.xml;
     for (const change of changes) {
         try {
             result = change.kind === 'extField'
@@ -50,5 +51,5 @@ export function applyFlushedChanges(text: string, changes: FlushedChange[]): Flu
             failed.push(describeChange(change));
         }
     }
-    return { text: result, failed };
+    return { text: noise.restore(result), failed };
 }

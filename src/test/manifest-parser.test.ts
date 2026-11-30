@@ -45,6 +45,7 @@ import {
     removeExtension,
     updateExtensionField,
     setShowNameOnTiles,
+    hideXmlNoise,
 } from '../manifest-editor/manifest-parser';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -1192,55 +1193,65 @@ describe('CDATA preservation on edit (#152)', () => {
   </Properties>
 </Package>`;
 
+    // The editor hides CDATA and comments from its text-search edits (hideXmlNoise), as here.
+    const edit = (xml: string, op: (hidden: string) => string): string => {
+        const noise = hideXmlNoise(xml);
+        return noise.restore(op(noise.xml));
+    };
+    const setDescription = (xml: string, value: string) =>
+        edit(xml, hidden => applyFieldChange(hidden, 'properties', 'description', value));
+
     it('keeps a CDATA section when the description is edited', () => {
-        const result = applyFieldChange(withDescription('<![CDATA[Old & <b>]]>'), 'properties', 'description', 'New & <i>');
-        assert.ok(result.includes('<Description><![CDATA[New & '), 'CDATA wrapper kept, "&" not escaped');
+        const result = setDescription(withDescription('<![CDATA[Old & <b>]]>'), 'New & <i>');
+        assert.ok(result.includes('<Description><![CDATA[New & <i>]]></Description>'));
         assert.equal(parseManifest(result).properties.description, 'New & <i>');
     });
 
     it('splits a literal "]]>" so the CDATA section stays well-formed', () => {
-        const result = applyFieldChange(withDescription('<![CDATA[old]]>'), 'properties', 'description', 'a]]>b');
+        const result = setDescription(withDescription('<![CDATA[old]]>'), 'a]]>b');
         assert.ok(result.includes('<Description><![CDATA[a]]]]><![CDATA[>b]]></Description>'));
         assert.equal(parseManifest(result).properties.description, 'a]]>b');
     });
 
     it('still escapes plain text content', () => {
-        const result = applyFieldChange(withDescription('Old'), 'properties', 'description', 'A & B');
+        const result = setDescription(withDescription('Old'), 'A & B');
         assert.ok(result.includes('<Description>A &amp; B</Description>'));
     });
 
     it('does not add a second element when the value is unchanged', () => {
         for (const inner of ['Old', '<![CDATA[Old]]>']) {
             const xml = withDescription(inner);
-            assert.equal(applyFieldChange(xml, 'properties', 'description', 'Old'), xml, inner);
+            assert.equal(setDescription(xml, 'Old'), xml, inner);
         }
     });
 
-    it('keeps the document editable after the value contains the closing tag text', () => {
-        const first = applyFieldChange(withDescription('<![CDATA[old]]>'), 'properties', 'description', 'Example: </Description>');
-        assert.equal(parseManifest(first).properties.description, 'Example: </Description>');
-        const second = applyFieldChange(first, 'properties', 'description', 'Updated');
-        assert.equal(parseManifest(second).properties.description, 'Updated');
+    // Hand-written CDATA can contain the element's own closing tag; the edit must not stop there.
+    it('replaces CDATA that contains the closing tag text', () => {
+        const result = setDescription(withDescription('<![CDATA[Example: </Description>]]>'), 'Updated');
+        assert.ok(result.includes('<Description><![CDATA[Updated]]></Description>'));
+        assert.equal(parseManifest(result).properties.description, 'Updated');
     });
 
-    // Other edits find elements by regex over the whole document, so text the editor writes
-    // into CDATA must never look like another element's tag.
-    it('does not let tag-like CDATA text capture later edits to other elements', () => {
-        const xml = withDescription('<![CDATA[old]]>').replace('</Properties>', '  <Logo>Assets\\Old.png</Logo>\n  </Properties>');
-        const described = applyFieldChange(xml, 'properties', 'description', 'Use <Logo>, <1:Logo> or <Capabilities> here.');
-        const result = addCapability(applyFieldChange(described, 'properties', 'logo', 'Assets\\New.png'), 'internetClient');
+    it('does not let tag-like CDATA text or comments capture edits to other elements', () => {
+        const xml = withDescription('<![CDATA[old]]>').replace('</Properties>',
+            '  <!-- <Logo>Assets\\Commented.png</Logo> -->\n    <Logo>Assets\\Old.png</Logo>\n  </Properties>');
+        const described = setDescription(xml, 'Use <Logo>, <1:Logo> or <Capabilities> here.');
+        assert.ok(described.includes('<![CDATA[Use <Logo>, <1:Logo> or <Capabilities> here.]]>'));
+        const result = edit(described, hidden => addCapability(applyFieldChange(hidden, 'properties', 'logo', 'Assets\\New.png'), 'internetClient'));
         const parsed = parseManifest(result);
         assert.equal(parsed.properties.description, 'Use <Logo>, <1:Logo> or <Capabilities> here.');
         assert.equal(parsed.properties.logo, 'Assets\\New.png');
         assert.ok(parsed.capabilities.includes('internetClient'));
+        assert.ok(result.includes('<!-- <Logo>Assets\\Commented.png</Logo> -->'), 'comment left untouched');
     });
 
-    it('leaves a "<" that does not start a tag unsplit', () => {
-        const result = applyFieldChange(withDescription('<![CDATA[old]]>'), 'properties', 'description', 'a < b');
-        assert.ok(result.includes('<Description><![CDATA[a < b]]></Description>'));
+    it('hideXmlNoise restores the document exactly', () => {
+        const xml = withDescription('<![CDATA[a <b> ]]><!-- c <d> -->');
+        const noise = hideXmlNoise(xml);
+        assert.ok(!noise.xml.includes('<b>') && !noise.xml.includes('<d>'));
+        assert.equal(noise.restore(noise.xml), xml);
     });
 });
-
 describe('Application isUwp (#263)', () => {
     const appWith = (attrs: string) => parseManifest(`<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"

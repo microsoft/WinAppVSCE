@@ -52,18 +52,37 @@ export function escapeXmlText(s: string): string {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-const CDATA_CONTENT = /^(\s*)<!\[CDATA\[[\s\S]*\]\]>(\s*)$/;
+// Opaque stand-ins for CDATA sections and comments while text-based edits run (private-use characters).
+const NOISE_OPEN = '\uE000';
+const NOISE_CLOSE = '\uE001';
+const CDATA_TOKEN = `${NOISE_OPEN}C\\d+${NOISE_CLOSE}`;
+const CDATA_CONTENT = new RegExp(`^(\\s*)(?:(?:<!\\[CDATA\\[[\\s\\S]*\\]\\]>)|(?:${CDATA_TOKEN})+)(\\s*)$`);
+
+/**
+ * Replaces CDATA sections and comments with placeholders so regex-based edits can't match
+ * tag-like text inside them, then puts the originals back. Edits must run on `xml` only.
+ */
+export function hideXmlNoise(xml: string): { xml: string; restore: (edited: string) => string } {
+    if (xml.includes(NOISE_OPEN) || xml.includes(NOISE_CLOSE)) {
+        return { xml, restore: edited => edited };
+    }
+    const saved: string[] = [];
+    const hidden = xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g, section => {
+        saved.push(section);
+        return `${NOISE_OPEN}${section.startsWith('<!--') ? 'M' : 'C'}${saved.length - 1}${NOISE_CLOSE}`;
+    });
+    const tokenPattern = new RegExp(`${NOISE_OPEN}[CM](\\d+)${NOISE_CLOSE}`, 'g');
+    return { xml: hidden, restore: edited => edited.replace(tokenPattern, (_, i: string) => saved[Number(i)]) };
+}
 
 /**
  * Encode new element text, keeping the CDATA wrapper when the previous content was CDATA.
- * "]]>" and any "<" not followed by whitespace are split across sections, so the CDATA
- * stays well-formed and regex-based edits elsewhere can't mistake the text for a tag.
+ * A literal "]]>" is split across two sections so the CDATA stays well-formed.
  */
 export function encodeElementText(previousInner: string, value: string): string {
     const cdata = CDATA_CONTENT.exec(previousInner);
     if (!cdata) { return escapeXmlText(value); }
-    const body = value.replace(/\]\]>|<(?=\S)/g, m => (m === ']]>' ? ']]]]><![CDATA[>' : '<]]><![CDATA['));
-    return `${cdata[1]}<![CDATA[${body}]]>${cdata[2]}`;
+    return `${cdata[1]}<![CDATA[${value.split(']]>').join(']]]]><![CDATA[>')}]]>${cdata[2]}`;
 }
 
 /** Replace an XML attribute value in-place. Returns `null` if the element or attribute is not found. */

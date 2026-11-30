@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as crypto from 'crypto';
 import { execFile } from 'child_process';
 import { requireTrustedWorkspace } from '../workspace-trust';
-import { parseManifest, applyFieldChange, addCapability, removeCapability, addPackageDependency, removePackageDependency, addTargetDeviceFamily, removeTargetDeviceFamily, moveTargetDeviceFamily, movePackageDependency, addMainPackageDependency, removeMainPackageDependency, moveMainPackageDependency, addDriverConstraint, removeDriverConstraint, moveDriverConstraint, addOSPackageDependency, removeOSPackageDependency, moveOSPackageDependency, addHostRuntimeDependency, removeHostRuntimeDependency, moveHostRuntimeDependency, addExternalDependency, removeExternalDependency, moveExternalDependency, addApplication, removeApplication, addExtension, removeExtension, updateExtensionField, addResource, removeResource, moveResource, setShowNameOnTiles, addPhoneIdentity, removePhoneIdentity, removeVisualAsset } from './manifest-parser';
+import { parseManifest, hideXmlNoise, applyFieldChange, addCapability, removeCapability, addPackageDependency, removePackageDependency, addTargetDeviceFamily, removeTargetDeviceFamily, moveTargetDeviceFamily, movePackageDependency, addMainPackageDependency, removeMainPackageDependency, moveMainPackageDependency, addDriverConstraint, removeDriverConstraint, moveDriverConstraint, addOSPackageDependency, removeOSPackageDependency, moveOSPackageDependency, addHostRuntimeDependency, removeHostRuntimeDependency, moveHostRuntimeDependency, addExternalDependency, removeExternalDependency, moveExternalDependency, addApplication, removeApplication, addExtension, removeExtension, updateExtensionField, addResource, removeResource, moveResource, setShowNameOnTiles, addPhoneIdentity, removePhoneIdentity, removeVisualAsset } from './manifest-parser';
 import { validateManifest } from './manifest-validator';
 import { getWebviewContent } from './webview-content';
 import { WebviewToExtensionMessage } from './manifest-types';
@@ -265,7 +265,10 @@ export class ManifestEditorProvider implements vscode.CustomTextEditorProvider {
 
         // Handle messages from the webview
         webviewPanel.webview.onDidReceiveMessage(async (message: WebviewToExtensionMessage) => {
-            const text = document.getText();
+            const originalText = document.getText();
+            // Edits locate elements by text search, so CDATA and comments are hidden while they run.
+            const noise = hideXmlNoise(originalText);
+            const text = noise.xml;
             let newText: string | undefined;
 
             try {
@@ -291,8 +294,8 @@ export class ManifestEditorProvider implements vscode.CustomTextEditorProvider {
                                 // resolve this save. Guarantee it completes even if a change throws.
                                 let edits: vscode.TextEdit[] = [];
                                 try {
-                                    const { text: result, failed } = applyFlushedChanges(text, message.changes);
-                                    if (result !== text) {
+                                    const { text: result, failed } = applyFlushedChanges(originalText, message.changes);
+                                    if (result !== originalText) {
                                         edits = [vscode.TextEdit.replace(new vscode.Range(0, 0, document.lineCount, 0), result)];
                                         // Suppress the echo of this edit so it is not mistaken for
                                         // an external change (see onDidChangeTextDocument).
@@ -472,9 +475,10 @@ export class ManifestEditorProvider implements vscode.CustomTextEditorProvider {
             if (newText !== undefined && newText !== text) {
                 // A debounced edit can arrive after the document stopped parsing. Rewriting it from
                 // XML we could not parse would clobber what the user is typing in the text editor.
-                if (!documentParses(text)) {
+                if (!documentParses(originalText)) {
                     return;
                 }
+                newText = noise.restore(newText);
                 isApplyingEdit = true;
                 try {
                     const edit = new vscode.WorkspaceEdit();

@@ -84,3 +84,27 @@ test('sibling elements sharing a field path are each written to their own elemen
     const hosts = [...text.matchAll(/<uap3:Host Name="([^"]*)"/g)].map(m => m[1]);
     assert.deepStrictEqual(hosts, ['first.example.com', 'second.example.com']);
 });
+
+test('editor-written CDATA text and comments cannot capture a later field change', () => {
+    // Save path reproduction: a CDATA Description that mentions <Logo>, then a Logo change.
+    const xml = `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+  <Properties>
+    <DisplayName>App</DisplayName>
+    <Description><![CDATA[Old]]></Description>
+    <!-- <Logo>Assets\\Commented.png</Logo> -->
+    <Logo>Assets\\Old.png</Logo>
+  </Properties>
+</Package>`;
+    const first = applyFlushedChanges(xml, [
+        { kind: 'field', section: 'properties', field: 'description', value: 'Use <Logo> to set the icon.', index: 0 },
+    ]);
+    const second = applyFlushedChanges(first.text, [
+        { kind: 'field', section: 'properties', field: 'logo', value: 'Assets\\New.png', index: 0 },
+    ]);
+    assert.deepStrictEqual([...first.failed, ...second.failed], []);
+    const parsed = parseManifest(second.text);
+    assert.strictEqual(parsed.properties.description, 'Use <Logo> to set the icon.');
+    assert.strictEqual(parsed.properties.logo, 'Assets\\New.png');
+    assert.ok(second.text.includes('<!-- <Logo>Assets\\Commented.png</Logo> -->'));
+});
