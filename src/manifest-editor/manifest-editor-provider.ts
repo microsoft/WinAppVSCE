@@ -267,7 +267,9 @@ export class ManifestEditorProvider implements vscode.CustomTextEditorProvider {
         webviewPanel.webview.onDidReceiveMessage(async (message: WebviewToExtensionMessage) => {
             const originalText = document.getText();
             // Edits locate elements by text search, so CDATA and comments are hidden while they run.
-            const noise = hideXmlNoise(originalText);
+            // Unparseable text is never edited, and skipping it keeps the scan linear.
+            const parses = documentParses(originalText);
+            const noise = parses ? hideXmlNoise(originalText) : { xml: originalText, restore: (s: string) => s };
             const text = noise.xml;
             let newText: string | undefined;
 
@@ -475,7 +477,7 @@ export class ManifestEditorProvider implements vscode.CustomTextEditorProvider {
             if (newText !== undefined && newText !== text) {
                 // A debounced edit can arrive after the document stopped parsing. Rewriting it from
                 // XML we could not parse would clobber what the user is typing in the text editor.
-                if (!documentParses(originalText)) {
+                if (!parses) {
                     return;
                 }
                 newText = noise.restore(newText);
