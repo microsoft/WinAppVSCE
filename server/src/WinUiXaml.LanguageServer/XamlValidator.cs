@@ -134,7 +134,8 @@ internal static partial class XamlValidator
         TextDocument doc,
         XamlTypeSystem typeSystem,
         IReadOnlyCollection<string>? projectResourceKeys = null,
-        bool resourceCatalogIsAuthoritative = true)
+        bool resourceCatalogIsAuthoritative = true,
+        bool bindingDiagnosticsEnabled = false)
     {
         var diagnostics = new List<Diagnostic>();
         if (doc.Parsed.Root is { } root)
@@ -158,6 +159,12 @@ internal static partial class XamlValidator
             ValidateUniqueNames(root, doc, typeSystem, diagnostics);
             ValidateUniqueResourceKeys(root, doc, typeSystem, diagnostics);
             ValidateStructure(root, doc, typeSystem, resourceIndex, diagnostics);
+        }
+
+        // The WinUI compiler reports WMC1510 only when EnableBindingDiagnostics is on (AOT projects).
+        if (!bindingDiagnosticsEnabled)
+        {
+            diagnostics.RemoveAll(diagnostic => diagnostic.Code == BindingDataTypeRecommendedCode);
         }
 
         return diagnostics;

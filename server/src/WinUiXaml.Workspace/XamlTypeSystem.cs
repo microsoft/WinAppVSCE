@@ -1066,7 +1066,9 @@ namespace WinUiXaml.Workspace
                     if ((accessibilitySymbol.DeclaredAccessibility != Accessibility.Public &&
                          !contextuallyAccessible &&
                          !rootNonPublic) ||
-                        member.IsStatic || member.IsImplicitlyDeclared)
+                        member.IsStatic ||
+                        // Roslyn marks tuple ItemN fields implicit, but they are real ValueTuple fields.
+                        (member.IsImplicitlyDeclared && member is not IFieldSymbol { ContainingType.IsTupleType: true }))
                     {
                         continue;
                     }
@@ -1127,6 +1129,17 @@ namespace WinUiXaml.Workspace
                 foreach (var name in methods.Select(method => method.Name))
                 {
                     seenNames.Add(name);
+                }
+            }
+
+            // SelfAndBases stops before object, but x:Bind can call its public methods on any receiver.
+            foreach (var method in _compilation.GetSpecialType(SpecialType.System_Object)
+                         .GetMembers().OfType<IMethodSymbol>())
+            {
+                if (method is { MethodKind: MethodKind.Ordinary, IsStatic: false, DeclaredAccessibility: Accessibility.Public } &&
+                    !seenNames.Contains(method.Name))
+                {
+                    yield return method;
                 }
             }
         }

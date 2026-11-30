@@ -93,6 +93,7 @@ public class XamlValidatorTests
             public class Child
             {
                 public string Name { get; } = "";
+                public (int Count, string Label) Tuple { get; } = (1, "two");
                 public string Text { get; set; } = "";
                 public Microsoft.UI.Xaml.Visibility Visibility { get; set; }
                 public Formatter Formatter { get; } = new Formatter();
@@ -1193,6 +1194,8 @@ public class XamlValidatorTests
     [InlineData("Valid_Name9", false)]
     [InlineData("9invalid", true)]
     [InlineData("has-dash", true)]
+    [InlineData("Cafe\u0301", false)]
+    [InlineData("a\u2163", false)]
     public void XamlName_UsesIdentifierGrammar(string name, bool invalid)
     {
         var diagnostics = Validate(Page($$"""x:Name="{{name}}" """));
@@ -1611,7 +1614,7 @@ public class XamlValidatorTests
     }
 
     [Fact]
-    public void ClassicBinding_InUntypedDataTemplate_ReportsWmc1510()
+    public void ClassicBinding_InUntypedDataTemplate_ReportsWmc1510OnlyWhenBindingDiagnosticsAreEnabled()
     {
         const string xaml = """
             <ui:DataTemplate xmlns="using:TestApp"
@@ -1629,13 +1632,72 @@ public class XamlValidatorTests
             """;
 
         var diagnostic = Assert.Single(
-            Validate(xaml),
+            ValidateWithBindingDiagnostics(xaml),
             item => item.Code == XamlValidator.BindingDataTypeRecommendedCode);
         Assert.Contains("Native AOT", diagnostic.Message);
         Assert.DoesNotContain("cannot be compiled", diagnostic.Message);
         Assert.DoesNotContain(
-            Validate(typed),
+            ValidateWithBindingDiagnostics(typed),
             diagnostic => diagnostic.Code == XamlValidator.BindingDataTypeRecommendedCode);
+        Assert.DoesNotContain(
+            Validate(xaml),
+            diagnostic => diagnostic.Code == XamlValidator.BindingDataTypeRecommendedCode);
+    }
+
+    [Theory]
+    [InlineData("""Visibility="collapsed" """)]
+    [InlineData("""Visibility=" VISIBLE " """)]
+    [InlineData("""Text="{x:Bind Child.Name, Mode=oneway}" """)]
+    [InlineData("""Text="{ui:Binding Name, Mode=oneway}" """)]
+    public void EnumValues_AreCaseInsensitive(string attribute)
+    {
+        var diagnostics = Validate(Page(attribute));
+
+        Assert.DoesNotContain(diagnostics, d => d.Code is
+            XamlValidator.InvalidAttributeValueCode or
+            XamlValidator.InvalidBindModeCode or
+            XamlValidator.InvalidBindingValueCode);
+    }
+
+    [Fact]
+    public void CaseVariantTwoWayMode_StillReportsReadOnlySource()
+    {
+        var diagnostics = Validate(Page("""Text="{x:Bind Child.Name, Mode=twoway}" """));
+
+        Assert.Contains(diagnostics, d => d.Code == XamlValidator.ReadOnlyTwoWayBindCode);
+    }
+
+    [Theory]
+    [InlineData("Child.ToString()")]
+    [InlineData("Child.Equals(Child)")]
+    [InlineData("Child.GetHashCode()")]
+    [InlineData("OtherBase.ToString()")]
+    public void BindFunction_AcceptsInheritedObjectMethods(string path)
+    {
+        var diagnostics = Validate(Page($$"""Text="{x:Bind {{path}}}" """));
+
+        Assert.DoesNotContain(diagnostics, d => d.Code is
+            XamlValidator.InvalidBindFunctionCode or
+            XamlValidator.UnknownBindMemberCode);
+    }
+
+    [Fact]
+    public void BindFunction_StillRejectsProtectedObjectMethods()
+    {
+        var diagnostics = Validate(Page("""Text="{x:Bind Child.MemberwiseClone()}" """));
+
+        Assert.Contains(diagnostics, d => d.Code == XamlValidator.InvalidBindFunctionCode);
+    }
+
+    [Theory]
+    [InlineData("Child.Tuple.Item1", false)]
+    [InlineData("Child.Tuple.Item2", false)]
+    [InlineData("Child.Tuple.Item3", true)]
+    public void BindPath_ResolvesValueTupleElements(string path, bool invalid)
+    {
+        var diagnostics = Validate(Page($$"""Text="{x:Bind {{path}}}" """));
+
+        Assert.Equal(invalid, diagnostics.Any(d => d.Code == XamlValidator.UnknownBindMemberCode));
     }
 
     [Theory]
@@ -2682,6 +2744,23 @@ public class XamlValidatorTests
         var document = new TextDocument("file:///C:/test/Page.xaml", xaml);
 
         return XamlValidator.Validate(document, typeSystem, resourceKeys);
+    }
+
+    private static System.Collections.Generic.List<Lsp.Diagnostic> ValidateWithBindingDiagnostics(string xaml)
+    {
+        var compilation = CSharpCompilation.Create(
+            "TestApp",
+            [CSharpSyntaxTree.ParseText(Types)],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var typeSystem = XamlTypeSystem.FromCompilation(
+            compilation,
+            ImmutableArray<IAssemblySymbol>.Empty);
+
+        return XamlValidator.Validate(
+            new TextDocument("file:///C:/test/Page.xaml", xaml),
+            typeSystem,
+            bindingDiagnosticsEnabled: true);
     }
 
     private static System.Collections.Generic.List<Lsp.Diagnostic> ValidateWithAuthority(
