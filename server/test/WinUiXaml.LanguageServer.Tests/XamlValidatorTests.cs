@@ -94,6 +94,9 @@ public class XamlValidatorTests
             {
                 public string Name { get; } = "";
                 public (int Count, string Label) Tuple { get; } = (1, "two");
+                public (int, int, int, int, int, int, int, int) WideTuple { get; } = default;
+                public System.IDisposable Resource { get; } = null;
+                public FormatOnly FormatOnly { get; } = new FormatOnly();
                 public string Text { get; set; } = "";
                 public Microsoft.UI.Xaml.Visibility Visibility { get; set; }
                 public Formatter Formatter { get; } = new Formatter();
@@ -122,6 +125,11 @@ public class XamlValidatorTests
             public readonly struct ConvertibleWidth
             {
                 public static implicit operator double(ConvertibleWidth value) => 0;
+            }
+
+            public class FormatOnly
+            {
+                public string ToString(string format) => format;
             }
 
             public class Formatter
@@ -1672,6 +1680,7 @@ public class XamlValidatorTests
     [InlineData("Child.Equals(Child)")]
     [InlineData("Child.GetHashCode()")]
     [InlineData("OtherBase.ToString()")]
+    [InlineData("Child.FormatOnly.ToString()")]
     public void BindFunction_AcceptsInheritedObjectMethods(string path)
     {
         var diagnostics = Validate(Page($$"""Text="{x:Bind {{path}}}" """));
@@ -1681,10 +1690,12 @@ public class XamlValidatorTests
             XamlValidator.UnknownBindMemberCode);
     }
 
-    [Fact]
-    public void BindFunction_StillRejectsProtectedObjectMethods()
+    [Theory]
+    [InlineData("Child.MemberwiseClone()")]
+    [InlineData("Child.Resource.ToString()")]
+    public void BindFunction_StillRejectsUnreachableObjectMethods(string path)
     {
-        var diagnostics = Validate(Page("""Text="{x:Bind Child.MemberwiseClone()}" """));
+        var diagnostics = Validate(Page($$"""Text="{x:Bind {{path}}}" """));
 
         Assert.Contains(diagnostics, d => d.Code == XamlValidator.InvalidBindFunctionCode);
     }
@@ -1693,6 +1704,8 @@ public class XamlValidatorTests
     [InlineData("Child.Tuple.Item1", false)]
     [InlineData("Child.Tuple.Item2", false)]
     [InlineData("Child.Tuple.Item3", true)]
+    [InlineData("Child.WideTuple.Item7", false)]
+    [InlineData("Child.WideTuple.Item8", true)]
     public void BindPath_ResolvesValueTupleElements(string path, bool invalid)
     {
         var diagnostics = Validate(Page($$"""Text="{x:Bind {{path}}}" """));

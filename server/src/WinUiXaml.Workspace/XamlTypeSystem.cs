@@ -1067,8 +1067,7 @@ namespace WinUiXaml.Workspace
                          !contextuallyAccessible &&
                          !rootNonPublic) ||
                         member.IsStatic ||
-                        // Roslyn marks tuple ItemN fields implicit, but they are real ValueTuple fields.
-                        (member.IsImplicitlyDeclared && member is not IFieldSymbol { ContainingType.IsTupleType: true }))
+                        (member.IsImplicitlyDeclared && !IsValueTupleItemField(member)))
                     {
                         continue;
                     }
@@ -1091,6 +1090,10 @@ namespace WinUiXaml.Workspace
             }
         }
 
+        /// <summary>Roslyn marks tuple ItemN fields implicit; only Item1-Item7 are real ValueTuple fields (later ones sit under Rest).</summary>
+        private static bool IsValueTupleItemField(ISymbol member) =>
+            member is IFieldSymbol { ContainingType.IsTupleType: true, Name: "Item1" or "Item2" or "Item3" or "Item4" or "Item5" or "Item6" or "Item7" };
+
         /// <summary>Enumerates every callable method available to an x:Bind root, preserving overloads so function-binding validation can check argument counts.</summary>
         public IEnumerable<IMethodSymbol> GetBindableMethods(
             ITypeSymbol? type,
@@ -1103,6 +1106,7 @@ namespace WinUiXaml.Workspace
             }
 
             var seenNames = new HashSet<string>(StringComparer.Ordinal);
+            var seenSignatures = new HashSet<(string Name, int Arity)>();
             foreach (var t in SelfAndBases(type))
             {
                 var methods = t.GetMembers().OfType<IMethodSymbol>()
@@ -1122,6 +1126,7 @@ namespace WinUiXaml.Workspace
                 {
                     if (!seenNames.Contains(method.Name))
                     {
+                        seenSignatures.Add((method.Name, method.Parameters.Length));
                         yield return method;
                     }
                 }
@@ -1132,12 +1137,18 @@ namespace WinUiXaml.Workspace
                 }
             }
 
-            // SelfAndBases stops before object, but x:Bind can call its public methods on any receiver.
+            // SelfAndBases stops before object. The WinUI compiler finds object's public methods on
+            // class and struct receivers, unless an overload with the same parameter count hides them.
+            if (type.TypeKind == TypeKind.Interface)
+            {
+                yield break;
+            }
+
             foreach (var method in _compilation.GetSpecialType(SpecialType.System_Object)
                          .GetMembers().OfType<IMethodSymbol>())
             {
                 if (method is { MethodKind: MethodKind.Ordinary, IsStatic: false, DeclaredAccessibility: Accessibility.Public } &&
-                    !seenNames.Contains(method.Name))
+                    !seenSignatures.Contains((method.Name, method.Parameters.Length)))
                 {
                     yield return method;
                 }
