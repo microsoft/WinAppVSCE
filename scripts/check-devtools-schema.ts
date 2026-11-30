@@ -1,25 +1,7 @@
 /**
- * Fails the build when the DevTools protocol drifts away from what this
- * extension calls.
- *
- * The protocol is versioned but currently reports itself as experimental, so
- * methods and events can be renamed or removed between CLI builds. Because the
- * CLI payload is re-vendored on every release, that drift would otherwise only
- * show up as a broken panel at runtime.
- *
- * The check has two halves:
- *
- *  1. Against `schemas/devtools/winapp-devtools-schema.json`, a committed copy
- *     of the schema this branch is pinned to. This half always runs, including
- *     in CI, where `bin/` holds a *released* CLI that ships no DevTools schema
- *     at all. Pinning is also the only record in git of which engine build
- *     `src/devtools` was validated against, since `bin/` is gitignored.
- *  2. Against whatever schema `bin/` actually holds, when it holds one. This is
- *     a full content comparison rather than a name comparison, so a changed
- *     params or result *shape* fails too — a renamed field is just as breaking
- *     as a renamed method, and far easier to miss.
- *
- * Run with: npm run check-devtools-schema
+ * Fails the build when the DevTools protocol (experimental, re-vendored each release) drifts from what
+ * this extension calls. Always checks the committed pinned schema, since CI's released CLI ships none;
+ * when bin/ holds a schema, compares full content so a changed params or result shape fails too.
  */
 
 import * as fs from 'fs';
@@ -165,10 +147,9 @@ console.log(
     'used by src/devtools are advertised by the pinned schema.',
 );
 
-// Half 2: the CLI staged in bin/ has to match what we pinned, byte for byte
-// once normalized. A released CLI ships no DevTools schema, so finding none is
-// normal rather than a failure - but it means this half did not run, and the
-// output says so instead of implying coverage it does not have.
+// Half 2: the CLI staged in bin/ must match the pinned schema byte for byte once normalized.
+// A released CLI ships no DevTools schema, so finding none is normal, but the output says
+// this half did not run rather than implying coverage.
 function findBundledSchemas(): string[] {
     if (!fs.existsSync(binRoot)) { return []; }
     const found: string[] = [];

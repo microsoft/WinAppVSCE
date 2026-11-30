@@ -1,14 +1,7 @@
 /**
- * JSON-RPC 2.0 client for the `winapp-devtools` engine.
- *
- * The engine publishes a named pipe per app process. Connecting directly from
- * the extension host (rather than shelling out to `winapp devtools call`) is
- * what makes a live panel possible: a persistent connection can receive the
- * protocol's push events, where one-shot CLI invocations can only poll.
- *
- * Everything state-changing is feature-detected against the capability manifest
- * returned by `DevTools.negotiate`, so an engine that drops or renames a method
- * degrades to a disabled button instead of an unhandled rejection.
+ * JSON-RPC 2.0 client for the `winapp-devtools` engine over its per-process named pipe. A persistent
+ * connection (not `winapp devtools call`) is what lets the panel receive push events. Mutations are
+ * feature-detected via `DevTools.negotiate`, so a dropped method degrades to a disabled button.
  */
 
 import * as net from 'net';
@@ -77,11 +70,8 @@ export class DevToolsClient extends EventEmitter {
     }
 
     /**
-     * Opens a connection and negotiates capabilities.
-     *
-     * The pipe does not exist the instant the app's PID is known — the engine
-     * creates it a moment later — so connection is retried until
-     * {@link CONNECT_TIMEOUT_MS} elapses.
+     * Opens a connection and negotiates capabilities. The engine creates the pipe shortly after the
+     * PID is known, so connection is retried until {@link CONNECT_TIMEOUT_MS} elapses.
      */
     static async connect(processId: number, token?: { isCancellationRequested: boolean }): Promise<DevToolsClient> {
         const client = new DevToolsClient(processId);

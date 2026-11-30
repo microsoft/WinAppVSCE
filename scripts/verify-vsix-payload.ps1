@@ -1,25 +1,7 @@
 <#
 .SYNOPSIS
-    Verifies that every CLI payload file in bin\ survived VSIX packaging.
-
-.DESCRIPTION
-    The DevTools engine is the first winapp feature that is not self-contained
-    in winapp.exe: it needs sidecar native libraries and a schema file next to
-    the executable. An over-eager .vscodeignore rule once shipped winapp.exe
-    without them, which passed every build check and then failed at runtime in
-    the user's install with a misleading "reinstall winapp" error.
-
-    This check closes that gap by diffing the bin\ tree on disk against the
-    bin\ entries actually inside the packaged VSIX, so a dropped payload file
-    fails the build instead of reaching users. Debug symbols are excluded
-    deliberately — they are hundreds of megabytes and nothing loads them at
-    runtime.
-
-.PARAMETER VsixPath
-    Path to the packaged .vsix file.
-
-.PARAMETER BinPath
-    Path to the bin directory whose contents were bundled.
+    Verifies every CLI payload file in bin\ survived VSIX packaging. DevTools needs sidecar native
+    libraries and a schema next to winapp.exe, which a .vscodeignore rule once dropped silently.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$VsixPath,

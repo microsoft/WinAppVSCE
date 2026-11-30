@@ -108,12 +108,8 @@ export function createTempWorkspace(fixtureName: string): string {
 }
 
 /**
- * Launches VS Code with the extension under test, opens the given workspace,
- * and returns the Electron app + main window page.
- *
- * `openManifest` controls whether an AppxManifest.xml in the workspace root is
- * passed on the command line. The DevTools spec uses a workspace that has no
- * manifest at all, so it opts out.
+ * Launches VS Code with the extension under test, opens the given workspace, and returns the Electron app
+ * and main window page. `openManifest` controls whether a root AppxManifest.xml is passed on the command line.
  */
 export async function launchVSCode(
     workspacePath: string,
@@ -225,29 +221,17 @@ export async function getWebviewFrame(page: Page): Promise<FrameLocator> {
 }
 
 /**
- * Locates a VS Code webview frame and waits for a caller-supplied selector.
- *
- * The frame-tree walk is identical for every webview this extension renders;
- * only the "is it ready" signal differs, so the manifest editor and the
- * DevTools panel share this and pass their own root selector.
- *
- * `timeout` applies to each phase separately rather than to the pair. Sharing
- * one budget means a slow frame appearance eats the rendering budget, which is
- * a silent regression on a loaded CI runner.
+ * Locates a VS Code webview frame and waits for a caller-supplied ready selector. `timeout` applies to
+ * each phase separately, so a slow frame appearance cannot eat the rendering budget on a loaded CI runner.
  */
 export async function getWebviewFrameWaitingFor(
     page: Page,
     readySelector: string,
     timeout = 15_000,
 ): Promise<FrameLocator> {
-    // The custom editor renders inside VS Code webview frames.
-    // VS Code uses a named iframe for the webview container, and a nested
-    // iframe with name="pending-frame" (or "active-frame") for the actual content.
-    // We navigate the frame tree to find the inner content frame.
-    //
-    // page.frames() is a snapshot, so poll: a webview opened in response to an
-    // async action (such as a debug launch) does not exist yet when this is
-    // first called.
+    // VS Code hosts webview content in a named outer iframe with an inner "pending-frame" or "active-frame".
+    // page.frames() is a snapshot, so poll: a webview opened by an async action (such as a debug launch)
+    // does not exist yet when this is first called.
     const deadline = Date.now() + timeout;
     let webviewOuterFrame = findWebviewOuterFrame(page);
     while (!webviewOuterFrame && Date.now() < deadline) {

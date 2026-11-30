@@ -1,10 +1,6 @@
 /**
- * The overlay highlight decision.
- *
- * These exist because the panel once cleared a highlight by calling
- * `Overlay.hide`, which hides the DevTools *toolbar* rather than the highlight
- * adorner. The user saw their overlay vanish seemingly at random — it was
- * actually the pointer leaving the tree with nothing selected.
+ * The overlay highlight decision. The panel once cleared a highlight with `Overlay.hide`, which hides
+ * the DevTools toolbar instead, so the overlay vanished whenever the pointer left the tree unselected.
  */
 
 import { test } from 'node:test';

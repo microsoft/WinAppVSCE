@@ -1,10 +1,6 @@
 /**
- * Webview script fragment: the virtualized visual tree.
- *
- * Covers the flattened row model, the windowed renderer and keyboard and
- * pointer interaction. Only the rows inside the viewport are ever in the DOM,
- * because a WinUI visual tree can run to many thousands of elements and a
- * webview gets none of the virtualization VS Code's native tree has.
+ * Webview script fragment: the virtualized visual tree. Only rows in the viewport are in the DOM because
+ * a WinUI tree can run to many thousands of elements and a webview gets no native virtualization.
  */
 
 export const TREE_FRAGMENT = `    // ───────────────────────── tree model ─────────────────────────
@@ -152,11 +148,8 @@ export const TREE_FRAGMENT = `    // ──────────────�
     let previewQueue = [];
 
     /**
-     * Queues caption reads for the rows now on screen.
-     *
-     * Scrolling fires this on every frame, so the queue is debounced: a fast
-     * flick through a large tree should cost one request for where the user
-     * landed, not one per frame along the way.
+     * Queues caption reads for the rows now on screen. Debounced because scrolling fires this every frame,
+     * and a fast flick should cost one request for where the user landed, not one per frame.
      */
     function requestPreviews(first, last) {
         for (let i = first; i <= last; i++) {

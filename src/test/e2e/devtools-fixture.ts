@@ -1,13 +1,7 @@
 /**
- * Build + workspace helpers for the DevTools E2E spec.
- *
- * The DevTools panel can only be reached through a real debug launch, so this
- * spec needs an actual WinUI app rather than a manifest fixture. It uses the shared
- * WinUI fixture in `test/fixtures/xaml/fixture`, built on demand here and launched
- * with `--devtools-page` so it opens on DevToolsPage.xaml.
- *
- * The launch uses `noDebug`, so no language-debugger extension (C# Dev Kit) is
- * required. That is what makes this spec runnable on a clean machine.
+ * Build + workspace helpers for the DevTools E2E spec. The panel needs a real debug launch, so this builds
+ * the shared WinUI fixture in `test/fixtures/xaml/fixture` and launches it with `--devtools-page`. The
+ * launch uses `noDebug`, so no language-debugger extension (C# Dev Kit) is needed on a clean machine.
  */
 
 import { spawnSync } from 'child_process';
@@ -25,16 +19,9 @@ const FIXTURE_RID = process.arch === 'arm64' ? 'win-arm64' : 'win-x64';
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 
 /**
- * Whether the winapp CLI in bin/ supports `winapp run --devtools <mode>`.
- *
- * DevTools is not in a stable CLI release yet, so CI downloads a build without
- * it and every DevTools launch fails with "Unrecognized argument: '--devtools'".
- * Probing lets those specs skip cleanly instead of reporting a product failure,
- * and they start running automatically once a CLI that supports it ships.
- *
- * The mode is part of the test: `--devtools` was a bare flag in earlier builds
- * of the feature branch, and we no longer support that form. Matching the bare
- * flag would let such a build start the suite and then fail at launch.
+ * Whether the bin/ CLI supports `winapp run --devtools <mode>`, so specs skip cleanly on a CLI without
+ * DevTools. The mode is required: earlier builds took a bare `--devtools` flag we no longer support, and
+ * matching it would let such a build start the suite and then fail at launch.
  */
 /** Path to the winapp CLI staged in bin/ for this machine's architecture. */
 function cliPath(): string {
@@ -64,14 +51,9 @@ export interface OverlayState {
 }
 
 /**
- * Asks the running fixture app's DevTools engine what the overlay is doing.
- *
- * Deliberately routed through the CLI rather than the panel: the panel is the
- * thing under test, so asking it to report its own effect would prove nothing.
- * This is a second, independent client of the same engine.
- *
- * Returns undefined when the app is not running or the call fails, so callers
- * can poll rather than crash on a race with app startup.
+ * Asks the fixture app's DevTools engine for the overlay state via the CLI, an independent client, since
+ * the panel is what is under test. Returns undefined when the app is not running or the call fails, so
+ * callers can poll rather than crash on a race with app startup.
  */
 export function readOverlayState(): OverlayState | undefined {
     const result = spawnSync(
@@ -96,11 +78,8 @@ export function readOverlayState(): OverlayState | undefined {
 }
 
 /**
- * Locates the fixture's build output directory.
- *
- * The target framework and runtime identifier are both machine-dependent (the
- * csproj derives the RID from the host architecture), so the directory is found
- * by searching for the produced executable rather than hard-coded.
+ * Locates the fixture's build output directory by searching for the executable, since the target
+ * framework and runtime identifier are machine-dependent.
  */
 function findBuildOutput(): string | undefined {
     const binDir = path.join(FIXTURE_APP_DIR, 'bin');
@@ -131,13 +110,8 @@ function findBuildOutput(): string | undefined {
 }
 
 /**
- * Builds the fixture app if it is not already built, and returns the folder
- * holding the produced binaries — the value the launch config's `inputFolder`
- * needs.
- *
- * Reuses an existing build so a local re-run costs nothing; CI pays the restore
- * and build once. Throws with the build output on failure so a broken fixture
- * reports the compiler error instead of a bare timeout later in the spec.
+ * Builds the fixture app unless already built and returns its binaries folder (the launch config's
+ * `inputFolder`). Throws with the build output on failure so a broken fixture reports the compiler error.
  */
 export function ensureFixtureAppBuilt(): string {
     const existing = findBuildOutput();
@@ -170,11 +144,8 @@ export function ensureFixtureAppBuilt(): string {
 }
 
 /**
- * Creates a throwaway workspace whose launch.json points at the built fixture.
- *
- * The workspace is intentionally *not* the fixture directory: writing a
- * .vscode/launch.json into a committed fixture would dirty the repo on every
- * run. `input` is absolute, so the workspace itself can be empty.
+ * Creates a throwaway workspace whose launch.json points at the built fixture. It is not the fixture
+ * directory, since writing .vscode/launch.json there would dirty the repo; `input` is absolute.
  */
 export function createDevToolsWorkspace(input: string, options: { headless?: boolean; args?: string } = {}): string {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devtools-e2e-'));

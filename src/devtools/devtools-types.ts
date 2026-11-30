@@ -1,10 +1,7 @@
 /**
- * Message contract between the DevTools panel host and its webview.
- *
- * The webview never talks to the pipe directly — it posts intents here and the
- * extension host performs the protocol calls. That keeps the owner token and
- * the socket out of webview script, and means a compromised page cannot issue
- * arbitrary mutations.
+ * Message contract between the DevTools panel host and its webview. The webview never talks to the
+ * pipe; it posts intents and the host makes the protocol calls, so the owner token and socket stay
+ * out of webview script and a compromised page cannot issue arbitrary mutations.
  */
 
 import { PropertyRow, ReferencesResult, VisualNode } from './protocol';

@@ -1,12 +1,7 @@
 /**
- * Styles for the WinUI DevTools webview.
- *
- * Everything is expressed in `--vscode-*` custom properties so the panel tracks
- * the active colour theme, including High Contrast, without extra work.
- *
- * Form controls come from `src/shared/webview-controls.ts` so this panel and
- * the manifest editor stay visually identical; only geometry is overridden
- * locally below.
+ * Styles for the WinUI DevTools webview, all in `--vscode-*` custom properties so they track the theme
+ * (including High Contrast). Form controls come from `src/shared/webview-controls.ts` so this panel and
+ * the manifest editor stay identical; only geometry is overridden here.
  */
 
 import { getSharedControlStyles } from '../shared/webview-controls';
@@ -39,10 +34,8 @@ html, body {
     --tree-width: 380px;
     --tree-width-min: 300px;
 
-    /* Property name column. Fixed so values form a straight vertical edge — a
-       reflowing value column is the defect this replaced — but wide enough for
-       the dotted attached-property names that used to truncate to
-       "AutomationProperti…". Widens again when there is room for it. */
+    /* Property name column. Fixed so values form a straight vertical edge, but wide enough for dotted
+       attached-property names, which used to truncate. Widens again when there is room. */
     --pname-width: 164px;
 }
 
@@ -53,9 +46,8 @@ html, body {
 body { display: flex; flex-direction: column; }
 
 /* ───────── View tabs (Visual tree / Comments) ─────────
-   Mirrors the native window's RadioButton tab strip: a 2px accent rule under
-   the selected tab, semibold label, and a pill badge carrying the open-comment
-   count that stays hidden at zero so "no comments" reads as absence. */
+   Mirrors the native RadioButton tab strip. The open-comment badge stays hidden at zero
+   so "no comments" reads as absence. */
 
 .view-tabs {
     display: flex;
@@ -194,10 +186,8 @@ body { display: flex; flex-direction: column; }
 
 .hidden { display: none !important; }
 
-/* Geometry only — colour, border and focus come from the shared controls.
-   The filter lives in the .controls row, so it has to be targeted there;
-   an earlier .toolbar prefix matched no element and left the input unstyled,
-   which is why it rendered with the user agent's white background. */
+/* Geometry only; colour, border and focus come from the shared controls. The filter lives in
+   the .controls row, so it must be targeted there (a .toolbar prefix matched nothing). */
 .controls .filter {
     flex: 1 1 auto;
     min-width: 60px;
@@ -238,11 +228,9 @@ body { display: flex; flex-direction: column; }
     min-height: 0;
 }
 
-/* The tree pane is a fixed column, not a draggable one. It may shrink to its
-   floor when the whole panel is narrow, but never below it — a tree narrower
-   than this truncates type names to uselessness. The props pane takes whatever
-   is left and is allowed to reach zero, which is what keeps the flex row from
-   overflowing the panel and clipping its own content. */
+/* The tree pane is a fixed column that may shrink to its floor but never below, or type names
+   truncate. The props pane may reach zero, which keeps the flex row from overflowing the panel
+   and clipping its own content. */
 #tree-pane {
     flex: 0 1 var(--tree-width);
     min-width: var(--tree-width-min);
@@ -360,10 +348,8 @@ body { display: flex; flex-direction: column; }
 }
 
 /* ───────── Property grid ─────────
-   Mirrors the native window's row metrics: a 14px chevron column, a FIXED
-   126px monospace name column so values form a straight vertical edge, and a
-   star value column. The fixed width is load-bearing — a reflowing row is the
-   defect it was chosen to fix. */
+   Mirrors the native row metrics: 14px chevron, FIXED 126px monospace name column, star value
+   column. The fixed width is load-bearing: it keeps values on a straight vertical edge. */
 
 .props-header {
     flex: 0 0 auto;
@@ -816,10 +802,8 @@ select.pfield { font-family: var(--vscode-font-family); }
 
 .pbtn.needs-confirm { border-color: var(--vscode-editorWarning-foreground); }
 
-/* Nested box model, laid out the way the in-app adorner draws it: a margin
-   rect around a padding rect around the content rect, with each rect's four
-   edge values sitting on the edge they describe. The side padding is what
-   reserves room for those numbers. */
+/* Nested box model drawn like the in-app adorner: margin around padding around content, with each
+   rect's edge values on the edge they describe. The side padding reserves room for those numbers. */
 .lay-box {
     margin: 2px 0 10px 0;
     padding: 8px 9px;

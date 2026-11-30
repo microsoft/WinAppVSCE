@@ -1,9 +1,6 @@
 /**
- * HTML shell for the WinUI DevTools webview.
- *
- * Scripts and styles are inlined under a per-load nonce and the CSP denies
- * everything else, matching the manifest editor. The panel loads no remote
- * resources, so `default-src 'none'` holds.
+ * HTML shell for the WinUI DevTools webview. Scripts and styles are inlined under a per-load nonce and
+ * the CSP denies everything else; the panel loads no remote resources, so `default-src 'none'` holds.
  */
 
 import * as vscode from 'vscode';

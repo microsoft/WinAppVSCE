@@ -1,9 +1,6 @@
 /**
- * Webview script fragment: property editors.
- *
- * The themed dropdown, the colour picker, the text, number, enum and
- * multi-field editors, and the staged commit path that posts an edit back to
- * the host.
+ * Webview script fragment: property editors (dropdown, colour picker, text, number, enum and
+ * multi-field) and the staged commit path that posts an edit back to the host.
  */
 
 export const EDITORS_FRAGMENT = `    /* ── Dropdown ───────────────────────────────────────────────────────

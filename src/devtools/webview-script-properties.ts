@@ -1,10 +1,6 @@
 /**
- * Webview script fragment: the property grid.
- *
- * Covers curation into categories, the identity header and ancestor
- * breadcrumb, the margin/padding/content layout box and the rendering of
- * individual property rows. The editors those rows host live in the editors
- * fragment.
+ * Webview script fragment: the property grid (category curation, identity header and breadcrumb,
+ * layout box, property rows). The editors those rows host live in the editors fragment.
  */
 
 export const PROPERTIES_FRAGMENT = `
@@ -234,10 +230,8 @@ export const PROPERTIES_FRAGMENT = `
 
     /** A collapsible group header plus its rows. */
     /**
-     * Category headings are labels, not expanders. Every category stays open:
-     * with a caret on each property row as well, a second level of carets read
-     * as clutter without buying anything — the categories are short and the
-     * filter already narrows the list.
+     * Category headings are labels, not expanders: a second level of carets on top of the per-row carets
+     * read as clutter, and categories are short with the filter already narrowing them.
      */
     function buildPropGroup(title, members, payload) {
         const section = document.createElement('div');
@@ -339,14 +333,9 @@ export const PROPERTIES_FRAGMENT = `
     }
 
     /**
-     * Box model, named and measured the way the in-app adorner draws it:
-     * an outer margin rect, the element's own border box, and the content
-     * rect left after padding is taken off.
-     *
-     * Layout.get reports sizes and offsets but carries no margin or padding
-     * of its own (only the *parent's* padding), so those two come from the
-     * element's Margin/Padding properties, which is the same pair the native
-     * adorner reads before mapping its rects.
+     * Box model drawn like the in-app adorner: margin rect, border box, content rect after padding.
+     * Layout.get carries no margin or padding of its own (only the parent's padding), so those come
+     * from the element's Margin/Padding properties, as the native adorner does.
      */
     function buildLayoutBox(layout, payload) {
         const box = document.createElement('div');
@@ -489,10 +478,8 @@ export const PROPERTIES_FRAGMENT = `
     }
 
     /**
-     * Who you are looking at: the element's type, its name when it has one,
-     * and the chain of ancestors that leads to it. The native window puts this
-     * above the list because a property grid on its own is ambiguous -- half a
-     * dozen Borders in a page look identical until you can see their parents.
+     * Identity header: type, name and ancestor chain. The native window puts it above the list because
+     * half a dozen identical Borders are indistinguishable until you can see their parents.
      */
     function buildPropsIdentity() {
         const host = document.createElement('div');
@@ -683,10 +670,8 @@ export const PROPERTIES_FRAGMENT = `
     }
 
     /**
-     * One property row, matching the native window's 14/126/star grid. The name
-     * column is deliberately fixed-width so every value starts on the same
-     * vertical edge; letting it reflow is the defect that width was chosen to
-     * fix. The expansion card below the row carries everything else.
+     * One property row, matching the native window's 14/126/star grid. The name column is fixed-width so
+     * every value starts on the same vertical edge; the expansion card below carries everything else.
      */
     function buildPropRow(prop, depth, payload) {
         const wrap = document.createElement('div');

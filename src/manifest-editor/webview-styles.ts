@@ -1,9 +1,6 @@
 /**
- * CSS styles for the AppxManifest editor webview.
- * Extracted from webview-content.ts for maintainability.
- *
- * Form controls come from `src/shared/webview-controls.ts` so this editor and
- * the DevTools panel stay visually identical; only geometry is overridden here.
+ * CSS styles for the AppxManifest editor webview. Form controls come from `src/shared/webview-controls.ts`
+ * so this editor and the DevTools panel stay visually identical; only geometry is overridden here.
  */
 
 import { getSharedControlStyles } from '../shared/webview-controls';

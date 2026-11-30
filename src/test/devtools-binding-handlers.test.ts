@@ -1,10 +1,6 @@
 /**
- * Tests for the binding and resource inspection handlers.
- *
- * These were extracted from the panel's message switch precisely because they
- * are pure translations of protocol results into webview messages, with no
- * panel state involved. A hand-rolled stub client is enough: what matters is
- * the reshaping, not the transport, which is covered in devtools-client.test.
+ * Tests for the binding and resource inspection handlers. They are pure protocol-to-message
+ * translations, so a hand-rolled stub client suffices; the transport is covered in devtools-client.test.
  */
 
 import { test } from 'node:test';

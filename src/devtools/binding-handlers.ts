@@ -1,10 +1,6 @@
 /**
- * Binding and resource inspection handlers.
- *
- * These three webview messages are pure translations: call one or two protocol
- * methods, reshape the result into the message the property grid renders. They
- * touch no panel state beyond the client, so they live here rather than in the
- * panel's message switch, where they were the largest block by some distance.
+ * Binding and resource inspection handlers. They are pure translations of protocol results into
+ * webview messages and touch no panel state beyond the client, so they live outside the panel.
  */
 
 import { DevToolsClient } from './devtools-client';
@@ -94,11 +90,8 @@ export async function diagnoseBinding(
 }
 
 /**
- * Re-establishes a binding the user overwrote.
- *
- * Returns a confirmation message when the engine wants the user warned first,
- * and `undefined` once the restore has actually been applied — the caller
- * reloads the property grid in that case.
+ * Re-establishes a binding the user overwrote. Returns a confirmation message when the engine wants
+ * the user warned first, or `undefined` once applied (the caller then reloads the property grid).
  */
 export async function restoreBinding(
     client: DevToolsClient,

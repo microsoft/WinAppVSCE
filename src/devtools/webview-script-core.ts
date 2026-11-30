@@ -1,14 +1,7 @@
 /**
- * Webview script fragment: constants, shared state, element handles,
- * persistence and the status line.
- *
- * Part of the DevTools webview script. Every fragment in this set is a verbatim
- * slice of one IIFE body and is concatenated by getDevToolsScript, so they all
- * share a single closure over the state and el objects declared here. This
- * fragment declares them and therefore must be emitted first.
- *
- * The strings are template literals that end up inside another template
- * literal, so they must not contain a backtick or a dollar-brace sequence.
+ * Webview script fragment: constants, shared state, element handles, persistence and the status line.
+ * All fragments are slices of one IIFE sharing the state and el objects declared here, so this goes first.
+ * The strings end up inside another template literal, so they must not contain a backtick or a dollar-brace.
  */
 
 export const CORE_FRAGMENT = `
@@ -31,12 +24,8 @@ export const CORE_FRAGMENT = `
     const READONLY_EDIT_KINDS = new Set(['', 'none', 'readonly', 'readOnly']);
 
     /* ── Property curation ──────────────────────────────────────────────
-       These three tables are ports of the native DevTools window, so the two
-       surfaces agree on what "the properties" means. Changing them here
-       without changing them there is how the panels drift apart.
-
-       Native: DevToolsRead.cpp DevToolsRead_IsCoreProp, and
-       DevToolsWindow.PropsLayout.inc PropGroupIndex / PropRowIsRendered. */
+       Ports of the native window's DevToolsRead_IsCoreProp (DevToolsRead.cpp) and PropGroupIndex /
+       PropRowIsRendered (DevToolsWindow.PropsLayout.inc); change both together or the panels drift. */
 
     /** Shown by default even when untouched. Deliberately NOT the union of the
         group tables below — the native core list is its own, shorter set. */

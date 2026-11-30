@@ -1,14 +1,6 @@
 /**
- * Form-control styling shared by the extension's webviews.
- *
- * The manifest editor and the DevTools panel are separate documents, so they
- * cannot share a stylesheet at runtime — but they should not drift visually
- * either. This module is the single definition of the control primitives; each
- * webview inlines it and passes the selectors its own markup happens to use.
- *
- * Callers pass aliases rather than adopting new class names so that existing
- * markup keeps working: the generated rule simply lists every selector that
- * should receive the shared declarations.
+ * Form-control styling shared by the extension's webviews, which are separate documents and cannot
+ * share a stylesheet at runtime. Callers pass their existing selectors as aliases so markup keeps working.
  */
 
 export interface SharedControlOptions {
@@ -21,13 +13,8 @@ export interface SharedControlOptions {
     /** Selectors styled as the small colour swatch of a colour-picker row. */
     colorSwatchSelectors?: string[];
     /**
-     * Emit the custom dropdown menu. Native `<select>` renders its popup with
-     * the OS, which ignores the VS Code theme and shows white-on-white in dark
-     * themes, so both webviews build menus out of plain elements instead.
-     *
-     * Only the popup is shared. The trigger stays with the caller because its
-     * role differs: an action menu is an accent button, a value picker should
-     * look like the fields beside it.
+     * Emit the custom dropdown menu: a native `<select>` popup is OS-drawn and ignores the VS Code theme
+     * (white-on-white in dark themes). Only the popup is shared; the trigger's role differs per caller.
      */
     includeDropdownMenu?: boolean;
 }
@@ -71,16 +58,9 @@ export function getSharedControlStyles(options: SharedControlOptions = {}): stri
     return [
         '/* ─── Shared controls (src/shared/webview-controls.ts) ─── */\n',
 
-        // Tells the browser engine which palette to render built-in UI with:
-        // scrollbars, focus rings, and native form chrome are drawn by the
-        // engine, not by our CSS, so without this they stay light while the
-        // rest of the webview is dark. VS Code puts the theme kind on <body>,
-        // which is why this keys off those classes rather than
-        // prefers-color-scheme (that reports the OS, not the chosen theme).
-        //
-        // Note this does NOT reach `input[type=color]`: on Windows its popup
-        // is OS chrome and is always light. That one is replaced outright by
-        // the themed picker below.
+        // Tells the engine which palette to draw scrollbars, focus rings and native form chrome with. Keys off
+        // VS Code's theme classes on <body>, since prefers-color-scheme reports the OS theme. It does NOT reach
+        // `input[type=color]`, whose popup is always-light OS chrome; the themed picker below replaces it.
         `
 body.vscode-light { color-scheme: light; }
 body.vscode-dark { color-scheme: dark; }
@@ -271,14 +251,9 @@ const COLOR_PICKER_STYLES = `
 `;
 
 /**
- * Client-side JavaScript for the themed colour picker, with no enclosing
- * `<script>` element so each webview can inline it into its own IIFE.
- *
- * `input[type="color"]` is kept in the markup — it stays the value holder and
- * keeps firing `input`/`change`, so call sites and tests are untouched — but
- * its popup is suppressed. On Windows that popup is drawn by the OS, which
- * ignores both the page's `color-scheme` and the VS Code theme, so it renders
- * light even in a dark theme. This replaces it with an in-document popup.
+ * Client-side JavaScript for the themed colour picker, with no `<script>` wrapper so each webview can
+ * inline it. `input[type="color"]` stays as the value holder, but its OS-drawn popup (light even in a
+ * dark theme on Windows) is suppressed and replaced with an in-document one.
  */
 export function getSharedColorPickerScript(): string {
     return `

@@ -1,16 +1,7 @@
 /**
- * TypeScript mirror of the `winapp-devtools` protocol contract.
- *
- * The authoritative definition is `winapp-devtools-schema.json`, shipped by the
- * CLI next to `winapp.exe`. These types are hand-maintained against that file;
- * `npm run check-devtools-schema` diffs the bundled schema against the method
- * and event names declared here so an upstream rename fails the build instead
- * of surfacing as a runtime error in a user's panel.
- *
- * Only the subset of the surface the DevTools panel actually consumes is typed.
- * The protocol advertises its full capability manifest at runtime via
- * `DevTools.negotiate`, so callers must feature-detect rather than assume a
- * method exists (see `DevToolsClient.supports`).
+ * Hand-maintained TypeScript mirror of the subset of `winapp-devtools-schema.json` the panel uses;
+ * `npm run check-devtools-schema` fails the build on drift. Methods may still be absent at runtime,
+ * so callers must feature-detect (see `DevToolsClient.supports`).
  */
 
 /** Pipe name the DevTools engine publishes for a given app process. */
@@ -77,11 +68,8 @@ export interface VisualTreeEnumerateParams {
 }
 
 /**
- * `VisualTree.enumerate` is declared as a `oneOf`: the engine answers with a
- * bare array, or with an envelope carrying classification metadata, depending
- * on the call. Both shapes come from the same engine — this is the current
- * contract, not a concession to an older one.
- * {@link normalizeEnumerateResult} collapses both into a node array.
+ * `VisualTree.enumerate` is a `oneOf`: a bare array or an envelope with classification metadata, both
+ * from the current engine. {@link normalizeEnumerateResult} collapses both into a node array.
  */
 export type VisualTreeEnumerateResult =
     | VisualNode[]
@@ -285,12 +273,8 @@ export interface DevToolsEventMap {
 export type DevToolsEventName = keyof DevToolsEventMap;
 
 /**
- * Methods this client actually calls. Kept as a const array so the schema-drift
- * check can diff it against the bundled schema's capability manifest.
- *
- * This list must mirror the call sites exactly — `check-devtools-schema` fails
- * the build in both directions. An aspirational entry here with no call site
- * reads as an implemented feature when it is not.
+ * Methods this client actually calls. Must mirror the call sites exactly: `check-devtools-schema`
+ * fails the build in both directions, and an entry with no call site reads as an implemented feature.
  */
 export const USED_METHODS = [
     'DevTools.negotiate',

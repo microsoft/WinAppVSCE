@@ -1,10 +1,6 @@
 /**
- * Resolves DevTools source references to files on disk.
- *
- * The engine reports declaration sites as packaged URIs
- * (`ms-appx:///MainWindow.xaml`) or as paths that were recorded on the build
- * machine. Neither is guaranteed to be openable, so references are mapped back
- * onto the workspace before the panel offers a go-to-source link.
+ * Resolves DevTools source references (packaged `ms-appx:///` URIs or build-machine paths) to
+ * workspace files, since neither form is guaranteed to be openable as reported.
  */
 
 import * as path from 'path';
@@ -53,12 +49,8 @@ export function isAbsoluteLocalPath(reference: string): boolean {
 }
 
 /**
- * Produces candidate workspace-relative paths for a source reference, most
- * specific first.
- *
- * A packaged URI keeps whatever folder structure the package used, which
- * usually mirrors the project layout — but XAML in a subfolder is sometimes
- * flattened at package time, so the bare file name is included as a fallback.
+ * Candidate workspace-relative paths for a source reference, most specific first. The bare file name
+ * is a fallback because XAML in a subfolder is sometimes flattened at package time.
  */
 export function sourceCandidates(reference: string): string[] {
     const stripped = stripSourceScheme(reference).replace(/\//g, path.sep);

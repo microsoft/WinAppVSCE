@@ -1,14 +1,7 @@
 /**
- * E2E tests: the WinUI DevTools panel, driven against a real running WinUI app.
- *
- * This is the only test that covers `devtools-panel.ts` and the panel's webview
- * running inside real VS Code against a real DevTools engine. Everything below
- * the panel (the JSON-RPC client, the protocol types) has fast unit coverage;
- * what is unique here is the wiring — F5 launches the app, the extension spawns
- * `winapp run --devtools`, connects over the named pipe, and renders the tree.
- *
- * The launch config sets `noDebug`, so no language-debugger extension is needed.
- * That keeps the spec runnable on a clean machine and in CI.
+ * E2E tests: the WinUI DevTools panel driven against a real running WinUI app, the only coverage of the
+ * F5 wiring (spawn `winapp run --devtools`, connect over the named pipe, render the tree in real VS Code).
+ * The launch config sets `noDebug`, so no language-debugger extension is needed, locally or in CI.
  */
 
 import { test, expect } from '@playwright/test';
@@ -125,12 +118,8 @@ test.afterAll(async () => {
 });
 
 /**
- * Acquires the DevTools webview, failing with a useful message when the panel
- * never appeared — otherwise every assertion in the file reports the same
- * opaque frame-not-found error.
- *
- * The default budget is generous because the first acquisition covers a cold
- * WinUI app start plus the engine handshake over the named pipe.
+ * Acquires the DevTools webview, failing with a useful message when the panel never appeared instead of
+ * an opaque frame-not-found error. The default budget covers a cold WinUI app start plus the handshake.
  */
 async function devToolsFrame(timeout = 180_000) {
     if (launchFailure) {
@@ -200,10 +189,8 @@ test('clearing the tree highlight leaves the app toolbar up @winui-app', async (
     const highlighted = await waitForOverlayState(s => s.highlightHandle !== NO_HIGHLIGHT);
     expect(highlighted.toolbarVisible).toBe(true);
 
-    // Leaving the tree sends Overlay.highlight with the panel's NO_HIGHLIGHT
-    // sentinel. That the engine reads it as "nothing highlighted" — rather than
-    // as a real handle, or as a request to tear the overlay down — is the
-    // assumption src/devtools/overlay.ts encodes and this test pins.
+    // Leaving the tree sends Overlay.highlight with the NO_HIGHLIGHT sentinel. This pins the assumption in
+    // src/devtools/overlay.ts that the engine reads it as "nothing highlighted", not a handle or a teardown.
     await frame.locator('#filter').hover();
     const cleared = await waitForOverlayState(s => s.highlightHandle === NO_HIGHLIGHT);
     expect(cleared.toolbarVisible).toBe(true);
@@ -534,11 +521,8 @@ test('References lists an accessibility label link both ways @winui-app', async 
     await expect(refs).toContainText('TextBox #FixtureTwoWayBox \u2192 this (LabeledBy)', { timeout: 30_000 });
 });
 test('the fixture app source is committed without build output @winui-app', async () => {
-    // Guards the fixture's own contract: the app is built on demand, so a
-    // committed bin/ would bloat the repo and go stale silently.
-    // --cached --others --exclude-standard lists both committed and
-    // not-yet-committed files while still honouring .gitignore, so this guard
-    // works before the fixture is committed as well as after.
+    // Guards the fixture's contract: the app is built on demand, so a committed bin/ would bloat the repo.
+    // --cached --others --exclude-standard honours .gitignore and also covers not-yet-committed files.
     const tracked = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '.'], {
         cwd: FIXTURE_APP_DIR,
         encoding: 'utf-8',

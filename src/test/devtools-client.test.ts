@@ -1,14 +1,7 @@
 /**
- * Tests for the DevTools client against a real named pipe.
- *
- * The client is the half of the integration that has no UI, so it was the
- * largest untested surface in the feature. Nothing here is mocked at the
- * module level: a fake engine listens on the same pipe path the real engine
- * would, and the client connects to it over the real socket and framing. What
- * is exercised is therefore the actual transport, not a model of it.
- *
- * Each test uses a distinct process id so the pipe names cannot collide when
- * the runner executes files in parallel.
+ * Tests for the DevTools client against a real named pipe: a fake engine listens on the real pipe path,
+ * so the actual transport and framing are exercised. Each test uses a distinct process id so pipe
+ * names cannot collide when files run in parallel.
  */
 
 import { test, type TestContext } from 'node:test';

@@ -1,9 +1,6 @@
 /**
- * Opens a DevTools-reported declaration site in the editor.
- *
- * Split from the panel because none of it needs panel state: the pure
- * reference-to-candidate mapping lives in source-resolver, and this is the
- * thin workspace lookup layered on top of it.
+ * Opens a DevTools-reported declaration site in the editor. Kept out of the panel because it needs no
+ * panel state; it is a thin workspace lookup over source-resolver's pure mapping.
  */
 
 import * as vscode from 'vscode';

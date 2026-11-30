@@ -1,20 +1,13 @@
 /**
- * Newline-delimited JSON framing for the DevTools pipe transport.
- *
- * Split out from the client so the framing rules — UTF-8 continuation bytes
- * split across chunk boundaries, blank-line tolerance, and the oversize-line
- * guard — can be unit tested without opening a socket.
+ * Newline-delimited JSON framing for the DevTools pipe, split from the client so UTF-8 chunk splits,
+ * blank lines and the oversize-line guard can be unit tested without a socket.
  */
 
 import { StringDecoder } from 'string_decoder';
 
 /**
- * Hard cap on a single NDJSON line before the stream is considered malformed.
- *
- * The engine refuses *inbound* lines over 64 KB, but responses it sends us
- * (a deep `VisualTree.enumerate`, for instance) are legitimately much larger,
- * so this ceiling only exists to stop an unterminated stream from growing the
- * buffer without bound.
+ * Hard cap on one NDJSON line. Engine responses (e.g. a deep `VisualTree.enumerate`) legitimately exceed
+ * the engine's 64 KB inbound limit; this only stops an unterminated stream growing the buffer forever.
  */
 export const MAX_LINE_BYTES = 32 * 1024 * 1024;
 
@@ -31,11 +24,8 @@ export class NdjsonFramer {
     private buffer = '';
 
     /**
-     * Feeds a chunk and returns every JSON value completed by it.
-     *
-     * Lines that are blank or whitespace-only are skipped. A line that is not
-     * valid JSON throws, since silently dropping a response would leave the
-     * matching request pending until it times out.
+     * Feeds a chunk and returns every JSON value completed by it. Blank lines are skipped; invalid JSON
+     * throws, since silently dropping a response would leave its request pending until it times out.
      */
     push(chunk: Buffer | string): unknown[] {
         this.buffer += typeof chunk === 'string' ? chunk : this.decoder.write(chunk);

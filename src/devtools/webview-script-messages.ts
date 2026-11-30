@@ -1,9 +1,6 @@
 /**
- * Webview script fragment: the host message handler and startup.
- *
- * Must be emitted last: it is the only fragment that runs anything at load
- * time, so every const the other fragments declare is already initialized by
- * the time this one executes.
+ * Webview script fragment: the host message handler and startup. Must be emitted last: it is the only
+ * fragment that runs at load time, so every const the others declare is initialized before it executes.
  */
 
 export const MESSAGES_FRAGMENT = `

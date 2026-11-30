@@ -1,9 +1,6 @@
 /**
- * Hosts the WinUI DevTools webview and bridges it to a running app's engine.
- *
- * One panel owns one {@link DevToolsClient}. The webview renders the visual
- * tree and property grid; every protocol call is made here so the owner token
- * and the pipe stay in the extension host.
+ * Hosts the WinUI DevTools webview and bridges it to a running app's engine. Every protocol call is
+ * made here, not in the webview, so the owner token and the pipe stay in the extension host.
  */
 
 import * as vscode from 'vscode';
@@ -43,11 +40,8 @@ import { PanelComments } from './panel-comments';
 import { findTreeNode, replaceSubtree, subtreeRoot } from './tree-model';
 
 /**
- * Depth requested from `VisualTree.enumerate`.
- *
- * The protocol returns the subtree in a single response, so an unbounded
- * request on a large app produces a very large payload. This depth covers
- * typical page structure; deeper levels load when a node is expanded.
+ * Depth requested from `VisualTree.enumerate`. The subtree comes back in one response, so this is
+ * bounded to keep payloads small on large apps; deeper levels load when a node is expanded.
  */
 const DEFAULT_TREE_DEPTH = 12;
 
@@ -582,12 +576,8 @@ export class DevToolsPanel {
     }
 
     /**
-     * Fetches one-line captions for the rows the webview currently shows.
-     *
-     * `VisualTree.enumerate` carries no caption, so without this the tree reads
-     * as a column of bare type names and you cannot tell two Buttons apart. The
-     * webview asks only for what is on screen, because a caption costs a live
-     * read of the element.
+     * Fetches one-line captions for the visible rows. `VisualTree.enumerate` carries none, so two Buttons
+     * would look identical; only on-screen rows are requested because each caption is a live read.
      */
     private async sendPreviews(handles: string[]): Promise<void> {
         const client = this.client;

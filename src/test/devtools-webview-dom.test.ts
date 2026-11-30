@@ -5,16 +5,8 @@ import { getDevToolsWebviewContent } from '../devtools/webview-content';
 import type { ExtensionToWebviewMessage } from '../devtools/devtools-types';
 
 /**
- * Exercises the webview against a real DOM.
- *
- * The panel script runs inside a webview, so none of it is reachable from the
- * extension-host tests. Loading the generated page into jsdom covers the part
- * that would otherwise only be verified by hand: that a protocol payload
- * actually renders, and that user gestures post the intents the host expects.
- *
- * The tree and property payloads below were captured from a live WinUI app
- * running under `winapp run --devtools`, so the shapes are real rather than
- * assumed.
+ * Exercises the webview script against a real DOM (jsdom), since extension-host tests cannot reach it.
+ * The tree and property payloads below were captured from a live WinUI app under `winapp run --devtools`.
  */
 
 const NONCE = 'dom-test-nonce';
@@ -232,11 +224,8 @@ interface Harness {
 }
 
 /**
- * Builds the page with the VS Code API shim already present.
- *
- * The inline script calls `acquireVsCodeApi()` at load, so the shim has to be
- * installed before scripts run; jsdom's `beforeParse` hook is the only place
- * that happens early enough.
+ * Builds the page with the VS Code API shim already present. The inline script calls `acquireVsCodeApi()`
+ * at load, and jsdom's `beforeParse` hook is the only place early enough to install it.
  */
 function loadPanel(): Harness {
     const webview = { cspSource: 'vscode-webview://test' } as never;
@@ -1041,12 +1030,8 @@ test('disconnect status is surfaced to the user', async () => {
 });
 
 // ───────────────────────── failure-path UX ─────────────────────────
-//
-// Every one of these is a state a user reaches on a bad setup — an engine that
-// never came up, an app that exited mid-session, an edit the engine refused.
-// The panel's only way to explain itself is the status banner and the compose
-// error, so what those say, and how loudly, is the whole user experience of a
-// failure.
+// On a bad setup (engine never up, app exited, edit refused) the status banner and compose error
+// are the panel's only way to explain itself, so what they say, and how loudly, is the whole UX.
 
 test('a connect failure is reported as an error, not a passing remark', async () => {
     const h = loadPanel();
@@ -2193,13 +2178,8 @@ test('the property filter matches the name and the value', async () => {
 });
 
 /**
- * The colour swatch is still an `input[type="color"]`, but its popup is ours.
- *
- * On Windows the native popup is OS chrome: it ignores both the page's
- * `color-scheme` and the VS Code theme, so it renders light inside a dark
- * panel. The webview suppresses it and opens a themed popup instead, so these
- * guard that the suppression stays in place and that the replacement still
- * behaves like the control it stands in for.
+ * The colour swatch is still an `input[type="color"]`, but its popup is ours: the Windows native popup
+ * ignores the theme and renders light in a dark panel. These guard the suppression and the replacement.
  */
 async function openColorPicker(): Promise<{ h: Harness; swatch: HTMLInputElement }> {
     const h = loadPanel();

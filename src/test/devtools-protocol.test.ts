@@ -35,10 +35,8 @@ test('declared method and event names are unique', () => {
 });
 
 /**
- * Guards against calling a method the engine does not expose. The bundled
- * schema is the authoritative contract, but bin/ is gitignored and only
- * populated by `npm run download-cli`, so this is skipped on a clean checkout
- * rather than failing it.
+ * Guards against calling a method the engine does not expose. bin/ is gitignored and only populated
+ * by `npm run download-cli`, so this is skipped on a clean checkout rather than failing it.
  */
 test('every used method and event exists in the bundled schema', () => {
     const binRoot = path.resolve(__dirname, '..', '..', 'bin');

@@ -1294,13 +1294,9 @@ class WinAppDebugConfigurationProvider implements vscode.DebugConfigurationProvi
 			config.request = 'launch';
 		}
 
-		// Ensure the extension backing the underlying debugger is installed before
-		// the session starts, so a first-run user isn't dropped into a half-started
-		// session (issue #32). When no debuggerType is configured, let the user
-		// choose the extension matching their project instead of assuming coreclr.
-		//
-		// Skipped entirely for a no-debug run: nothing will attach, so demanding a
-		// debugger extension would block a launch that does not need one.
+		// Ensure the debugger extension is installed before the session starts so a first-run user isn't
+		// dropped into a half-started session (issue #32); with no debuggerType, the user picks it.
+		// Skipped for a no-debug run: nothing attaches, so demanding a debugger would block the launch.
 		if (shouldAttachDebugger(config)) {
 			const debuggerResolution = resolveDebuggerTypeForRun(config.debuggerType, config.aot);
 			if (debuggerResolution.error) {
@@ -1464,11 +1460,8 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 			}
 			const debuggerType = debuggerResolution.debuggerType || 'coreclr';
 
-			// "Run Without Debugging" (Ctrl+F5) or an explicit "noDebug": true.
-			// The app still launches with DevTools; we just skip the debugger
-			// extension entirely, which is the only piece that requires C# Dev
-			// Kit. Checked once here so the extension gate and the child session
-			// below can never disagree.
+			// Ctrl+F5 or "noDebug": true still launches with DevTools but skips the debugger extension, the
+			// only piece that needs C# Dev Kit. Checked once so the extension gate and child session agree.
 			const attachDebugger = shouldAttachDebugger(config);
 
 			// Safety net: resolveDebugConfiguration already verifies the required
@@ -1549,10 +1542,9 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 				vscode.debug.stopDebugging(parentSession);
 			};
 
-			// When the child debug session ends, tear down the run process and parent session.
-			// With no child session (noDebug), the parent session ending — the user pressing
-			// Stop — is the signal instead. The teardownRequested guard makes the re-entry
-			// from our own stopDebugging call harmless.
+			// When the child debug session ends, tear down the run process and parent session. With no child
+			// (noDebug), the parent ending is the signal; teardownRequested makes our own stopDebugging re-entry
+			// harmless.
 			const disposable = vscode.debug.onDidTerminateDebugSession((ended) => {
 				if (ended.parentSession === parentSession || ended.id === parentSession.id) {
 					teardown(true);
@@ -1589,10 +1581,8 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 				throw startError;
 			}
 
-			// With the app running — debugger attached or not — surface the
-			// DevTools panel for the same process. Failures here are reported
-			// inside the panel so a DevTools problem never takes down a working
-			// debug session.
+			// With the app running, debugger attached or not, surface the DevTools panel for the same process.
+			// Failures are reported inside the panel so a DevTools problem never takes down a working session.
 			if (devToolsAttached && shouldUseDevTools(config)) {
 				void DevToolsPanel.show(
 					processId,

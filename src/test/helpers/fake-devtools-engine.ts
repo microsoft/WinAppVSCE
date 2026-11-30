@@ -1,14 +1,7 @@
 /**
- * A fake DevTools engine, speaking the real protocol over a real named pipe.
- *
- * The contract between the extension and a running WinUI app is a named pipe
- * carrying NDJSON-framed JSON-RPC. That contract is reproducible without a
- * WinUI app, a debugger, or a desktop session, so this stands in for the
- * engine and lets the client be tested deterministically.
- *
- * Responses default to a small but realistic capability manifest and tree.
- * Individual tests override single methods, or register a handler that throws
- * or stalls, to drive the error and timeout paths.
+ * A fake DevTools engine speaking the real NDJSON JSON-RPC protocol over a real named pipe, so the client
+ * is tested deterministically without a WinUI app. Defaults to a small realistic manifest and tree; tests
+ * override single methods or register throwing or stalling handlers to drive error and timeout paths.
  */
 
 import * as net from 'net';

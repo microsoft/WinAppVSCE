@@ -1,21 +1,8 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    Download the pinned WinApp CLI release or verified main CI artifact.
-.DESCRIPTION
-    Downloads the x64 and arm64 WinApp CLI binaries from microsoft/winappcli GitHub
-    releases and extracts them to bin/win-x64 and bin/win-arm64 respectively.
-    These binaries are bundled into the VS Code extension for local testing.
-.PARAMETER Tag
-    The release tag to download (e.g., "v0.3.2").
-    Use "latest" to download the latest stable release.
-    Overrides the source pinned in cli-version.json.
-.PARAMETER DestinationPath
-    Directory that receives win-x64 and win-arm64. Defaults to the repository bin directory.
-.EXAMPLE
-    .\scripts\download-cli.ps1
-    .\scripts\download-cli.ps1 -Tag v0.3.2
-    .\scripts\download-cli.ps1 -Tag latest
+    Download the pinned WinApp CLI release or verified main CI artifact into bin/win-x64 and
+    bin/win-arm64. -Tag (e.g. v0.3.2 or latest) overrides the source pinned in cli-version.json.
 #>
 
 param(
