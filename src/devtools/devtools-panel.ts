@@ -600,12 +600,15 @@ export class DevToolsPanel {
         }
     }
 
-    /** The protocol cannot replace a comment, so Edit uses the CLI writer, as the window does. */
+    /**
+     * The protocol cannot replace a comment, so Edit uses the CLI writer, as the window does. With --app the CLI
+     * writes to the app's own project store, where Comment.add wrote it; the workspace may be another folder.
+     */
     private async editComment(handle: string, id: string, text: string): Promise<string | undefined> {
         if (this.processId === undefined) { return 'Not connected to the app, so the comment cannot be anchored.'; }
         try {
             await this.cli.run(['devtools', 'comments', 'add', '--from-element', handle, '--app', String(this.processId),
-                '-t', text, '--id', id, '--source-root', this.sourceRoot], this.sourceRoot);
+                '-t', text, '--id', id], this.sourceRoot);
             return undefined;
         } catch (err) {
             return err instanceof Error ? err.message : String(err);

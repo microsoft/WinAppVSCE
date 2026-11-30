@@ -258,8 +258,10 @@ export const MESSAGES_FRAGMENT = `
                 state.comments = message.comments || [];
                 state.commentStoreError = message.storeError || '';
                 renderComments();
-                // The pane's card shows the element's comment, so it follows the list.
-                if (JSON.stringify(elementComment(shownHandle())) !== shown) { renderProperties(); }
+                // The pane's card shows the element's comment, and an open box closes when its comment goes.
+                if (JSON.stringify(elementComment(shownHandle())) !== shown || commentBoxOrphaned(state.commentBox)) {
+                    renderProperties();
+                }
                 break;
             }
 

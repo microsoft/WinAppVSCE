@@ -585,6 +585,7 @@ test('an off-screen comment carries no handle, and Edit replaces a comment throu
     const edit = runs.find(args => args.includes('add'));
     assert.deepEqual(edit?.slice(0, 10), ['devtools', 'comments', 'add', '--from-element', 'h-title', '--app', String(pid), '-t', 'b, reworded', '--id']);
     assert.equal(edit?.[10], 'on');
+    assert.ok(!edit?.includes('--source-root'), 'the app\'s own project store, not the workspace');
 });
 
 test('the engine echoing the panel\'s own selection does not steal keyboard focus', async t => {

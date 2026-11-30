@@ -239,8 +239,15 @@ export const COMMENTS_FRAGMENT = `
         return state.comments.find(function (c) { return c.status === 'open' && !!handle && c.handle === handle; }) || null;
     }
 
+    /** Whether the comment a box was opened to edit has since been resolved or deleted. */
+    function commentBoxOrphaned(box) {
+        return !!box && !!box.id && !state.comments.some(function (c) { return c.id === box.id && c.status === 'open'; });
+    }
+
     function openCommentBox(handle) {
-        state.commentBox = { handle: handle, editing: true, status: '' };
+        const existing = elementComment(handle);
+        // The box edits the comment it opened on, never whichever one is first later.
+        state.commentBox = { handle: handle, editing: true, status: '', id: existing ? existing.id : null };
         renderProperties();
         const text = el.propsHeader.querySelector('.comment-box-text');
         if (text) { text.focus(); }
@@ -253,16 +260,23 @@ export const COMMENTS_FRAGMENT = `
         const draft = state.commentDrafts[handle];
         if (!state.commentBox && draft !== undefined) {
             state.commentBox = {
-                handle: handle, editing: true,
+                handle: handle, editing: true, id: draft.id,
                 status: 'Your unsaved comment is back. Press Enter to save it, or Esc to discard it.',
             };
         }
+        // As in the window, resolving or deleting the comment being edited closes its box.
+        if (commentBoxOrphaned(state.commentBox) && !(state.commentSaving && state.commentSaving.handle === handle)) {
+            state.commentBox = null;
+            delete state.commentDrafts[handle];
+            setStatus('The comment you were editing was resolved or deleted, so your edit was not saved.', 'info');
+        }
         const existing = elementComment(handle);
-        if (state.commentBox && state.commentBox.editing) { return commentEditor(handle, existing, state.commentBox, draft); }
+        if (state.commentBox && state.commentBox.editing) { return commentEditor(handle, state.commentBox, draft); }
         return existing ? commentCard(existing, handle) : null;
     }
 
-    function commentEditor(handle, existing, box, draft) {
+    function commentEditor(handle, box, draft) {
+        const target = box.id ? state.comments.find(function (c) { return c.id === box.id; }) : null;
         const host = document.createElement('div');
         host.className = 'comment-box';
         const text = document.createElement('textarea');
@@ -271,9 +285,9 @@ export const COMMENTS_FRAGMENT = `
         text.placeholder = 'Comment on this element\u2026';
         text.setAttribute('aria-label', 'Comment');
         text.dataset.draft = '#comment';
-        text.value = draft !== undefined ? draft : existing ? existing.text : '';
+        text.value = draft !== undefined ? draft.text : target ? target.text : '';
         text.readOnly = !!state.commentSaving && state.commentSaving.handle === handle;
-        text.addEventListener('input', function () { state.commentDrafts[handle] = text.value; });
+        text.addEventListener('input', function () { state.commentDrafts[handle] = { text: text.value, id: box.id }; });
         text.addEventListener('keydown', function (event) {
             if (event.key === 'Escape') {
                 event.preventDefault();
@@ -286,13 +300,13 @@ export const COMMENTS_FRAGMENT = `
             if (event.key !== 'Enter' || event.shiftKey) { return; }
             event.preventDefault();
             const value = text.value;
-            if (text.readOnly || !value.trim()) { return; }
-            state.commentDrafts[handle] = value;
+            if (text.readOnly || !value.trim() || commentBoxOrphaned(box)) { return; }
+            state.commentDrafts[handle] = { text: value, id: box.id };
             state.commentSaving = { requestId: ++state.commentRequest, handle: handle };
             box.status = 'Saving\u2026';
             vscode.postMessage({
                 type: 'addComment', handle: handle, text: value.trim(),
-                requestId: state.commentSaving.requestId, id: existing ? existing.id : undefined,
+                requestId: state.commentSaving.requestId, id: box.id || undefined,
             });
             renderProperties();
         });

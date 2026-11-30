@@ -1308,6 +1308,24 @@ test('an element\u2019s open comment shows as a card whose Edit replaces it by i
     assert.equal((h.posted.find(m => m.type === 'addComment') as { id?: string }).id, 'c1');
 });
 
+test('resolving the comment being edited closes its box instead of saving over another comment', async () => {
+    const h = loadPanel();
+    const two = [{ id: 'first', text: 'one', status: 'open', handle: '234881525' }, { id: 'second', text: 'two', status: 'open', handle: '234881525' }];
+    h.send({ type: 'comments', comments: two } as unknown as ExtensionToWebviewMessage);
+    await showEditable(h);
+    (h.doc.querySelector('#props-header button[aria-label="Edit comment"]') as HTMLButtonElement).click();
+    const box = () => h.doc.querySelector('#props-header .comment-box-text') as HTMLTextAreaElement | null;
+    box()!.value = 'one, edited';
+    box()!.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
+
+    h.posted.length = 0;
+    h.send({ type: 'comments', comments: [{ ...two[0], status: 'resolved' }, two[1]] } as unknown as ExtensionToWebviewMessage);
+    assert.equal(box(), null, 'the box closes with its comment');
+    assert.match(h.doc.getElementById('status')?.textContent ?? '', /was resolved or deleted/);
+    assert.equal(h.doc.querySelector('#props-header .comment-card-text')?.textContent, 'two', 'the other comment is untouched');
+    assert.ok(!h.posted.some(m => m.type === 'addComment'));
+});
+
 test('an unsaved comment comes back with its element, and Esc discards it', async () => {
     const h = loadPanel();
     await showEditable(h);
