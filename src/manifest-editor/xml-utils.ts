@@ -55,24 +55,30 @@ export function escapeXmlText(s: string): string {
 // Opaque stand-ins for CDATA sections and comments while text-based edits run (private-use characters).
 const NOISE_OPEN = '\uE000';
 const NOISE_CLOSE = '\uE001';
-const CDATA_TOKEN = `${NOISE_OPEN}C\\d+${NOISE_CLOSE}`;
-const CDATA_CONTENT = new RegExp(`^(\\s*)(?:(?:<!\\[CDATA\\[[\\s\\S]*\\]\\]>)|(?:${CDATA_TOKEN})+)(\\s*)$`);
+const CDATA_TOKEN = `${NOISE_OPEN}[0-9a-f]{8}C\\d+${NOISE_CLOSE}`;
+const CDATA_CONTENT = new RegExp(`^(\\s*)(?:<!\\[CDATA\\[[\\s\\S]*\\]\\]>|${CDATA_TOKEN}(?:\\s*${CDATA_TOKEN})*)(\\s*)$`);
+const NOISE_TOKEN = new RegExp(`${NOISE_OPEN}([0-9a-f]{8})[CM](\\d+)${NOISE_CLOSE}`, 'g');
 
 /**
- * Replaces CDATA sections and comments with placeholders so regex-based edits can't match
- * tag-like text inside them, then puts the originals back. Edits must run on `xml` only.
+ * Replaces CDATA sections and comments with placeholders (one per line, so line structure is kept)
+ * so regex-based edits can't match tag-like text inside them; restore() puts the originals back.
  */
 export function hideXmlNoise(xml: string): { xml: string; restore: (edited: string) => string } {
-    if (xml.includes(NOISE_OPEN) || xml.includes(NOISE_CLOSE)) {
-        return { xml, restore: edited => edited };
-    }
+    const nonce = Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, '0');
     const saved: string[] = [];
-    const hidden = xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g, section => {
-        saved.push(section);
-        return `${NOISE_OPEN}${section.startsWith('<!--') ? 'M' : 'C'}${saved.length - 1}${NOISE_CLOSE}`;
+    // Processing instructions are matched only so a "<!--" inside one isn't read as a comment.
+    const hidden = xml.replace(/<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g, section => {
+        if (section.startsWith('<?')) { return section; }
+        const kind = section.startsWith('<!--') ? 'M' : 'C';
+        return section.split(/(\r?\n)/).map((part, i) => {
+            if (i % 2 === 1 || part === '') { return part; }
+            saved.push(part);
+            return `${NOISE_OPEN}${nonce}${kind}${saved.length - 1}${NOISE_CLOSE}`;
+        }).join('');
     });
-    const tokenPattern = new RegExp(`${NOISE_OPEN}[CM](\\d+)${NOISE_CLOSE}`, 'g');
-    return { xml: hidden, restore: edited => edited.replace(tokenPattern, (_, i: string) => saved[Number(i)]) };
+    const restore = (edited: string): string => edited.replace(NOISE_TOKEN, (token, tokenNonce: string, index: string) =>
+        tokenNonce === nonce && Number(index) < saved.length ? saved[Number(index)] : token);
+    return { xml: hidden, restore };
 }
 
 /**

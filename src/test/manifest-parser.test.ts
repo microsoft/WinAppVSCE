@@ -46,6 +46,7 @@ import {
     updateExtensionField,
     setShowNameOnTiles,
     hideXmlNoise,
+    removeVisualAsset,
 } from '../manifest-editor/manifest-parser';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -1250,6 +1251,40 @@ describe('CDATA preservation on edit (#152)', () => {
         const noise = hideXmlNoise(xml);
         assert.ok(!noise.xml.includes('<b>') && !noise.xml.includes('<d>'));
         assert.equal(noise.restore(noise.xml), xml);
+    });
+
+    it('keeps line structure so line-based removals do not reach past a multi-line comment', () => {
+        const xml = `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="App.App">
+      <uap:VisualElements DisplayName="App" Description="d" BackgroundColor="transparent" Square150x150Logo="a.png" Square44x44Logo="b.png">
+        <uap:LockScreen BadgeLogo="Assets\\Badge.png" Notification="badge"/> <!-- note
+        --> <uap:SplashScreen Image="Assets\\Splash.png"/>
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+</Package>`;
+        const noise = hideXmlNoise(xml);
+        assert.equal(noise.xml.split('\n').length, xml.split('\n').length);
+        const result = noise.restore(removeVisualAsset(noise.xml, 0, 'badgeLogo'));
+        assert.ok(!result.includes('LockScreen'));
+        assert.ok(result.includes('<uap:SplashScreen Image="Assets\\Splash.png"/>'));
+    });
+
+    it('ignores "<!--" inside a processing instruction', () => {
+        const xml = withDescription('Old').replace('<Package', '<?test <!--?>\n<Package').replace('</Properties>', '  <!-- legit note -->\n  </Properties>');
+        const result = setDescription(xml, 'Updated');
+        assert.equal(parseManifest(result).properties.description, 'Updated');
+        assert.equal((result.match(/<Properties>/g) || []).length, 1);
+    });
+
+    it('restores only its own placeholders, so look-alike text in values stays literal', () => {
+        const lookalike = '\uE000deadbeefM0\uE001';
+        const xml = withDescription('Old').replace('<Properties>', '<Properties>\n    <!-- a "note" -->');
+        const result = setDescription(xml, lookalike);
+        assert.equal(parseManifest(result).properties.description, lookalike);
+        assert.ok(result.includes('<!-- a "note" -->'));
     });
 });
 describe('Application isUwp (#263)', () => {

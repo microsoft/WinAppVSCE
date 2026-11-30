@@ -108,3 +108,22 @@ test('editor-written CDATA text and comments cannot capture a later field change
     assert.strictEqual(parsed.properties.logo, 'Assets\\New.png');
     assert.ok(second.text.includes('<!-- <Logo>Assets\\Commented.png</Logo> -->'));
 });
+
+test('one save that writes CDATA and then edits another field keeps the manifest valid', () => {
+    const xml = `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+  <Properties>
+    <DisplayName>App</DisplayName>
+    <Description><![CDATA[Old]]></Description>
+    <Logo>Assets\\Old.png</Logo>
+  </Properties>
+</Package>`;
+    const { text, failed } = applyFlushedChanges(xml, [
+        { kind: 'field', section: 'properties', field: 'description', value: 'Use <Logo> or <1:Logo> to set the icon.', index: 0 },
+        { kind: 'field', section: 'properties', field: 'logo', value: 'Assets\\New.png', index: 0 },
+    ]);
+    assert.deepStrictEqual(failed, []);
+    const parsed = parseManifest(text);
+    assert.strictEqual(parsed.properties.description, 'Use <Logo> or <1:Logo> to set the icon.');
+    assert.strictEqual(parsed.properties.logo, 'Assets\\New.png');
+});

@@ -40,16 +40,17 @@ export function applyFlushedChanges(text: string, changes: FlushedChange[]): Flu
     const failed: string[] = [];
     if (!documentParses(text)) { return { text, failed }; }
 
-    const noise = hideXmlNoise(text);
-    let result = noise.xml;
+    let result = text;
     for (const change of changes) {
         try {
-            result = change.kind === 'extField'
-                ? updateExtensionField(result, change.appIndex, change.extIndex, change.fieldPath, change.value, change.isTextContent, change.elementPath)
-                : applyFieldChange(result, change.section, change.field, change.value, change.index);
+            // Hide per change: an earlier change may have just written new CDATA.
+            const noise = hideXmlNoise(result);
+            result = noise.restore(change.kind === 'extField'
+                ? updateExtensionField(noise.xml, change.appIndex, change.extIndex, change.fieldPath, change.value, change.isTextContent, change.elementPath)
+                : applyFieldChange(noise.xml, change.section, change.field, change.value, change.index));
         } catch {
             failed.push(describeChange(change));
         }
     }
-    return { text: noise.restore(result), failed };
+    return { text: result, failed };
 }
