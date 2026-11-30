@@ -1194,7 +1194,8 @@ describe('CDATA preservation on edit (#152)', () => {
 
     it('keeps a CDATA section when the description is edited', () => {
         const result = applyFieldChange(withDescription('<![CDATA[Old & <b>]]>'), 'properties', 'description', 'New & <i>');
-        assert.ok(result.includes('<Description><![CDATA[New & <i>]]></Description>'));
+        assert.ok(result.includes('<Description><![CDATA[New & '), 'CDATA wrapper kept, "&" not escaped');
+        assert.equal(parseManifest(result).properties.description, 'New & <i>');
     });
 
     it('splits a literal "]]>" so the CDATA section stays well-formed', () => {
@@ -1220,6 +1221,23 @@ describe('CDATA preservation on edit (#152)', () => {
         assert.equal(parseManifest(first).properties.description, 'Example: </Description>');
         const second = applyFieldChange(first, 'properties', 'description', 'Updated');
         assert.equal(parseManifest(second).properties.description, 'Updated');
+    });
+
+    // Other edits find elements by regex over the whole document, so text the editor writes
+    // into CDATA must never look like another element's tag.
+    it('does not let tag-like CDATA text capture later edits to other elements', () => {
+        const xml = withDescription('<![CDATA[old]]>').replace('</Properties>', '  <Logo>Assets\\Old.png</Logo>\n  </Properties>');
+        const described = applyFieldChange(xml, 'properties', 'description', 'Use <Logo>, <1:Logo> or <Capabilities> here.');
+        const result = addCapability(applyFieldChange(described, 'properties', 'logo', 'Assets\\New.png'), 'internetClient');
+        const parsed = parseManifest(result);
+        assert.equal(parsed.properties.description, 'Use <Logo>, <1:Logo> or <Capabilities> here.');
+        assert.equal(parsed.properties.logo, 'Assets\\New.png');
+        assert.ok(parsed.capabilities.includes('internetClient'));
+    });
+
+    it('leaves a "<" that does not start a tag unsplit', () => {
+        const result = applyFieldChange(withDescription('<![CDATA[old]]>'), 'properties', 'description', 'a < b');
+        assert.ok(result.includes('<Description><![CDATA[a < b]]></Description>'));
     });
 });
 

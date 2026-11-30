@@ -56,13 +56,13 @@ const CDATA_CONTENT = /^(\s*)<!\[CDATA\[[\s\S]*\]\]>(\s*)$/;
 
 /**
  * Encode new element text, keeping the CDATA wrapper when the previous content was CDATA.
- * "]]>" and "</" are split across sections so the CDATA stays well-formed and later edits
- * that locate the closing tag by text cannot stop inside it.
+ * "]]>" and any "<" not followed by whitespace are split across sections, so the CDATA
+ * stays well-formed and regex-based edits elsewhere can't mistake the text for a tag.
  */
 export function encodeElementText(previousInner: string, value: string): string {
     const cdata = CDATA_CONTENT.exec(previousInner);
     if (!cdata) { return escapeXmlText(value); }
-    const body = value.split(']]>').join(']]]]><![CDATA[>').split('</').join('<]]><![CDATA[/');
+    const body = value.replace(/\]\]>|<(?=\S)/g, m => (m === ']]>' ? ']]]]><![CDATA[>' : '<]]><![CDATA['));
     return `${cdata[1]}<![CDATA[${body}]]>${cdata[2]}`;
 }
 
