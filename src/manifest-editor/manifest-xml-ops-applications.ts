@@ -252,10 +252,11 @@ export function updateExtensionField(
         openStart = 0;
         openEnd = gt + 1;
     } else {
-        const match = new RegExp(`${namePattern}[^>]*\\/?>`, 's').exec(extXml);
-        if (!match) { return xmlText; }
-        openStart = match.index;
-        openEnd = match.index + match[0].length;
+        const tagStart = new RegExp(namePattern).exec(extXml);
+        const gt = tagStart ? findTagEnd(extXml, tagStart.index) : -1;
+        if (!tagStart || gt < 0) { return xmlText; }
+        openStart = tagStart.index;
+        openEnd = gt + 1;
     }
     const openTag = extXml.substring(openStart, openEnd);
 
@@ -276,8 +277,9 @@ export function updateExtensionField(
         const tagName = /^<[^\s/>]+/.exec(openTag);
         const attrPattern = /\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/y;
         attrPattern.lastIndex = tagName ? tagName[0].length : 0;
+        const isTarget = (name: string): boolean => !name.startsWith('xmlns') && (name === attrName || name.endsWith(`:${attrName}`));
         let attrMatch = attrPattern.exec(openTag);
-        while (attrMatch && attrMatch[1] !== attrName && !attrMatch[1].endsWith(`:${attrName}`)) {
+        while (attrMatch && !isTarget(attrMatch[1])) {
             attrMatch = attrPattern.exec(openTag);
         }
         if (!attrMatch) { return xmlText; }

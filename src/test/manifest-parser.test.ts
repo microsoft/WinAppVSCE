@@ -1219,12 +1219,18 @@ describe('repeated extension elements (#128, #151)', () => {
     // The attribute is found by exact name, never inside another attribute's value or longer name.
     it('edits only the named attribute', () => {
         const xml = XML_REPEATED.replace('<Extension Category="windows.backgroundTasks" EntryPoint="Tasks.Bg">',
-            '<Extension Category="windows.backgroundTasks" DisplayEntryPoint="keep" Args=\'-EntryPoint="x" &gt; y\' EntryPoint="Tasks.Bg">');
+            '<Extension Category="windows.backgroundTasks" xmlns:EntryPoint="urn:x" DisplayEntryPoint="keep" Args=\'-EntryPoint="x" &gt; y\' EntryPoint="Tasks.Bg">');
         for (const elementPath of [[], undefined]) {
             const result = updateExtensionField(xml, 0, 0, 'Extension.EntryPoint', 'Tasks.New', false, elementPath);
-            assert.ok(result.includes('DisplayEntryPoint="keep" Args=\'-EntryPoint="x" &gt; y\' EntryPoint="Tasks.New"'), String(elementPath));
+            assert.ok(result.includes('xmlns:EntryPoint="urn:x" DisplayEntryPoint="keep" Args=\'-EntryPoint="x" &gt; y\' EntryPoint="Tasks.New"'), String(elementPath));
             assert.ok(parseManifest(result));
         }
+    });
+
+    it('edits text after a ">" in the opening tag even without an element path', () => {
+        const xml = XML_REPEATED.replace('<uap:FileType>.txt</uap:FileType>', '<uap:FileType Hint="a > b">.txt</uap:FileType>');
+        const result = updateExtensionField(xml, 0, 1, 'FileType', '.text', true);
+        assert.ok(result.includes('<uap:FileType Hint="a > b">.text</uap:FileType>'));
     });
 });
 
