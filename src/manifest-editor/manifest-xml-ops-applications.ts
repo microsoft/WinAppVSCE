@@ -12,6 +12,7 @@ import {
     findParentBounds,
     findDirectChildElementBounds,
     findElementByPath,
+    findTagEnd,
     findNthApplicationRegion,
     removeNamespaceIfUnused,
 } from './xml-utils';
@@ -234,37 +235,52 @@ export function updateExtensionField(
     const target = elementPath ? findElementByPath(xmlText, extension, elementPath) : extension;
     if (!target) { return xmlText; }
     let extXml = xmlText.substring(target.start, target.end);
-    // With an element path the match must be the target element itself, not a descendant.
-    const isTargetMatch = (match: RegExpExecArray): boolean => !elementPath || match.index === 0;
+
+    const dotIdx = fieldPath.indexOf('.');
+    if (!isTextContent && dotIdx < 0) { return xmlText; }
+    const elemName = isTextContent ? fieldPath : fieldPath.substring(0, dotIdx);
+    const namePattern = `<(?:[a-zA-Z0-9]+:)?${escapeRegex(elemName)}\\b`;
+
+    // Opening tag bounds. With an element path the target is the element itself, so use the
+    // quote-aware tag end; otherwise keep the first element with this name.
+    let openStart: number;
+    let openEnd: number;
+    if (elementPath) {
+        if (!new RegExp(`^${namePattern}`).test(extXml)) { return xmlText; }
+        const gt = findTagEnd(extXml, 0);
+        if (gt < 0) { return xmlText; }
+        openStart = 0;
+        openEnd = gt + 1;
+    } else {
+        const match = new RegExp(`${namePattern}[^>]*\\/?>`, 's').exec(extXml);
+        if (!match) { return xmlText; }
+        openStart = match.index;
+        openEnd = match.index + match[0].length;
+    }
+    const openTag = extXml.substring(openStart, openEnd);
 
     if (isTextContent) {
-        // fieldPath is just the element name — find <ElementName>text</ElementName>
-        const elemPattern = new RegExp(
-            `(<(?:[a-zA-Z0-9]+:)?${escapeRegex(fieldPath)}\\b[^>]*>)([\\s\\S]*?)(<\\/(?:[a-zA-Z0-9]+:)?${escapeRegex(fieldPath)}\\s*>)`
-        );
-        const match = elemPattern.exec(extXml);
-        if (!match || !isTargetMatch(match)) { return xmlText; }
-        extXml = extXml.substring(0, match.index) + match[1] + encodeElementText(match[2], value) + match[3] + extXml.substring(match.index + match[0].length);
+        if (openTag.endsWith('/>')) { return xmlText; }
+        let closeStart: number;
+        if (elementPath) {
+            closeStart = extXml.lastIndexOf('</');
+        } else {
+            const close = new RegExp(`<\\/(?:[a-zA-Z0-9]+:)?${escapeRegex(elemName)}\\s*>`).exec(extXml.substring(openEnd));
+            closeStart = close ? openEnd + close.index : -1;
+        }
+        if (closeStart < openEnd) { return xmlText; }
+        extXml = extXml.substring(0, openEnd) + encodeElementText(extXml.substring(openEnd, closeStart), value) + extXml.substring(closeStart);
     } else {
-        const dotIdx = fieldPath.indexOf('.');
-        if (dotIdx < 0) { return xmlText; }
-        const elemName = fieldPath.substring(0, dotIdx);
         const attrName = fieldPath.substring(dotIdx + 1);
-
-        // Find the element's opening tag within the extension XML
-        const elemPattern = new RegExp(`<(?:[a-zA-Z0-9]+:)?${escapeRegex(elemName)}\\b[^>]*\\/?>`, 's');
-        const match = elemPattern.exec(extXml);
-        if (!match || !isTargetMatch(match)) { return xmlText; }
-
-        // Replace the attribute value within the matched element tag
+        // Replace the attribute value within the opening tag
         const attrRegex = new RegExp(`(${escapeRegex(attrName)}\\s*=\\s*)(["'])((?:(?!\\2).)*?)\\2`);
-        const attrMatch = attrRegex.exec(match[0]);
+        const attrMatch = attrRegex.exec(openTag);
         if (!attrMatch) { return xmlText; }
 
-        const newElem = match[0].substring(0, attrMatch.index)
+        const newElem = openTag.substring(0, attrMatch.index)
             + attrMatch[1] + attrMatch[2] + escapeXmlAttr(value) + attrMatch[2]
-            + match[0].substring(attrMatch.index + attrMatch[0].length);
-        extXml = extXml.substring(0, match.index) + newElem + extXml.substring(match.index + match[0].length);
+            + openTag.substring(attrMatch.index + attrMatch[0].length);
+        extXml = extXml.substring(0, openStart) + newElem + extXml.substring(openEnd);
     }
 
     return xmlText.substring(0, target.start) + extXml + xmlText.substring(target.end);

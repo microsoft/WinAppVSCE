@@ -1183,6 +1183,38 @@ describe('repeated extension elements (#128, #151)', () => {
         assert.equal(updateExtensionField(XML_REPEATED, 0, 0, 'Task.Type', 'x', false, [0, 5]), XML_REPEATED);
         assert.equal(updateExtensionField(XML_REPEATED, 0, 0, 'Task.Type', 'x', false, [0]), XML_REPEATED);
     });
+
+    // Element paths count children with a text scanner, so it must agree with the XML parser.
+    it('counts children correctly around ">" in attribute values and processing instructions', () => {
+        const xml = XML_REPEATED
+            .replace('<Task Type="timer" />', '<Task Type="timer" Note="a > b" />')
+            .replace('<uap:FileType>.txt</uap:FileType>', '<uap:FileType>.txt<?tool keep?></uap:FileType>');
+        const fields = parseManifest(xml).applications[0].extensions;
+        const task2 = fields[0].fields.filter(f => f.label === 'Task.Type')[1];
+        const afterTask = updateExtensionField(xml, 0, 0, 'Task.Type', 'pushNotification', false, task2.elementPath);
+        assert.ok(afterTask.includes('<Task Type="pushNotification" />'));
+        assert.ok(afterTask.includes('<Task Type="timer" Note="a > b" />'));
+
+        const fileType2 = fields[1].fields.filter(f => f.label === 'FileType')[1];
+        const afterFileType = updateExtensionField(xml, 0, 1, 'FileType', '.markdown', true, fileType2.elementPath);
+        assert.ok(afterFileType.includes('<uap:FileType><![CDATA[.markdown]]></uap:FileType>'));
+        assert.ok(afterFileType.includes('<uap:FileType>.txt<?tool keep?></uap:FileType>'));
+    });
+
+    it('edits the target element itself when its own attributes contain ">"', () => {
+        const xml = XML_REPEATED
+            .replace('<Task Type="systemEvent" />', '<Task Note="a > b" Type="systemEvent" />')
+            .replace('<uap:FileType><![CDATA[.md]]></uap:FileType>', '<uap:FileType Hint="a /> b">.md</uap:FileType>');
+        const exts = parseManifest(xml).applications[0].extensions;
+        const task2 = exts[0].fields.filter(f => f.label === 'Task.Type')[1];
+        const afterTask = updateExtensionField(xml, 0, 0, 'Task.Type', 'timer2', false, task2.elementPath);
+        assert.ok(afterTask.includes('<Task Note="a > b" Type="timer2" />'));
+
+        const fileType2 = exts[1].fields.filter(f => f.label === 'FileType')[1];
+        const afterFileType = updateExtensionField(xml, 0, 1, 'FileType', '.markdown', true, fileType2.elementPath);
+        assert.ok(afterFileType.includes('<uap:FileType Hint="a /> b">.markdown</uap:FileType>'));
+        assert.ok(parseManifest(afterFileType));
+    });
 });
 
 describe('CDATA preservation on edit (#152)', () => {

@@ -198,6 +198,22 @@ export function findParentBounds(xml: string, localName: string): { openStart: n
     return { openStart, contentStart, contentEnd, closeEnd };
 }
 
+/** Index of the ">" that ends the tag starting at `lt`, ignoring ">" inside quoted attribute values. */
+export function findTagEnd(xml: string, lt: number): number {
+    let quote = '';
+    for (let i = lt + 1; i < xml.length; i++) {
+        const c = xml[i];
+        if (quote) {
+            if (c === quote) { quote = ''; }
+        } else if (c === '"' || c === '\'') {
+            quote = c;
+        } else if (c === '>') {
+            return i;
+        }
+    }
+    return -1;
+}
+
 /** Find the start/end positions of direct child elements within an XML region. */
 export function findDirectChildElementBounds(xml: string, regionStart: number, regionEnd: number): Array<{start: number; end: number}> {
     const elements: Array<{start: number; end: number}> = [];
@@ -236,7 +252,7 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
 
         // This is an element opening tag
         const elemStart = lt;
-        const gt = xml.indexOf('>', lt);
+        const gt = findTagEnd(xml, lt);
         if (gt === -1) { break; }
 
         if (xml[gt - 1] === '/') {
@@ -268,6 +284,14 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
                 continue;
             }
 
+            // Processing instructions don't open or close an element
+            if (xml[nextLt + 1] === '?') {
+                const pe = xml.indexOf('?>', nextLt);
+                if (pe === -1) { break; }
+                pos = pe + 2;
+                continue;
+            }
+
             if (xml[nextLt + 1] === '/') {
                 depth--;
                 const closeGt = xml.indexOf('>', nextLt);
@@ -277,7 +301,7 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
                     elements.push({ start: elemStart, end: closeGt + 1 });
                 }
             } else {
-                const openGt = xml.indexOf('>', nextLt);
+                const openGt = findTagEnd(xml, nextLt);
                 if (openGt === -1) { break; }
                 if (xml[openGt - 1] === '/') {
                     // Self-closing nested element, doesn't change depth
@@ -304,7 +328,7 @@ export function findElementByPath(
     if (!Array.isArray(path)) { return null; }
     for (const index of path) {
         if (!Number.isInteger(index) || index < 0) { return null; }
-        const openEnd = xml.indexOf('>', current.start);
+        const openEnd = findTagEnd(xml, current.start);
         if (openEnd < 0 || openEnd >= current.end || xml[openEnd - 1] === '/') { return null; }
         const closeStart = xml.lastIndexOf('</', current.end - 1);
         if (closeStart <= openEnd) { return null; }
