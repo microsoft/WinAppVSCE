@@ -58,6 +58,7 @@ const NOISE_CLOSE = '\uE001';
 const CDATA_TOKEN = `${NOISE_OPEN}[0-9a-f]{8}C\\d+${NOISE_CLOSE}`;
 const CDATA_CONTENT = new RegExp(`^(\\s*)(?:<!\\[CDATA\\[[\\s\\S]*\\]\\]>|${CDATA_TOKEN}(?:\\s*${CDATA_TOKEN})*)(\\s*)$`);
 const NOISE_TOKEN = new RegExp(`${NOISE_OPEN}([0-9a-f]{8})[CM](\\d+)${NOISE_CLOSE}`, 'g');
+const NOISE_TERMINATORS: Record<string, string> = { '<?': '?>', '<![CDATA[': ']]>', '<!--': '-->' };
 
 /**
  * Replaces CDATA sections and comments with placeholders (one per line, so line structure is kept)
@@ -66,16 +67,30 @@ const NOISE_TOKEN = new RegExp(`${NOISE_OPEN}([0-9a-f]{8})[CM](\\d+)${NOISE_CLOS
 export function hideXmlNoise(xml: string): { xml: string; restore: (edited: string) => string } {
     const nonce = Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, '0');
     const saved: string[] = [];
-    // Processing instructions are matched only so a "<!--" inside one isn't read as a comment.
-    const hidden = xml.replace(/<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g, section => {
-        if (section.startsWith('<?')) { return section; }
-        const kind = section.startsWith('<!--') ? 'M' : 'C';
-        return section.split(/(\r?\n)/).map((part, i) => {
-            if (i % 2 === 1 || part === '') { return part; }
-            saved.push(part);
-            return `${NOISE_OPEN}${nonce}${kind}${saved.length - 1}${NOISE_CLOSE}`;
-        }).join('');
-    });
+    const placeholders = (section: string, kind: string): string => section.split(/(\r?\n)/).map((part, i) => {
+        if (i % 2 === 1 || part === '') { return part; }
+        saved.push(part);
+        return `${NOISE_OPEN}${nonce}${kind}${saved.length - 1}${NOISE_CLOSE}`;
+    }).join('');
+
+    // Linear scan: a terminator that is missing once is missing for every later opener too.
+    const opener = /<(?:\?|!\[CDATA\[|!--)/g;
+    const missing = new Set<string>();
+    let hidden = '';
+    let pos = 0;
+    for (let m = opener.exec(xml); m; m = opener.exec(xml)) {
+        const close = NOISE_TERMINATORS[m[0]];
+        const end = missing.has(close) ? -1 : xml.indexOf(close, m.index + m[0].length);
+        if (end < 0) { missing.add(close); continue; }
+        const sectionEnd = end + close.length;
+        const section = xml.slice(m.index, sectionEnd);
+        // Processing instructions are matched only so a "<!--" inside one isn't read as a comment.
+        hidden += xml.slice(pos, m.index) + (m[0] === '<?' ? section : placeholders(section, m[0] === '<!--' ? 'M' : 'C'));
+        pos = sectionEnd;
+        opener.lastIndex = sectionEnd;
+    }
+    hidden += xml.slice(pos);
+
     const restore = (edited: string): string => edited.replace(NOISE_TOKEN, (token, tokenNonce: string, index: string) =>
         tokenNonce === nonce && Number(index) < saved.length ? saved[Number(index)] : token);
     return { xml: hidden, restore };
