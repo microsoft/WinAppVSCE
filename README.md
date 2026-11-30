@@ -207,61 +207,17 @@ You can press F5 without creating `launch.json` first: WinApp contributes a defa
 | `devTools` | string | CLI default | [WinUI DevTools](#winui-devtools) mode, the same as `winapp run --devtools`: `on` (with the in-app toolbar), `headless` (no toolbar; the VS Code panel still works), or `off`. Omit to use the CLI's default. An app that isn't WinUI 3 still starts, without DevTools, and a warning says why. |
 | `noDebug` | boolean | `false` | Launch the app without attaching a debugger. DevTools still works, and no debugger extension is required. Equivalent to **Run Without Debugging** (Ctrl+F5). |
 
-### WinUI DevTools
-
-For a **WinUI 3 app** (a `.csproj` with `UseWinUI`, or a C++ `.vcxproj` that uses the Windows App SDK and has XAML pages), **F5** also starts **WinUI DevTools**, a live view of the running app's XAML tree. It follows the CLI's saved default, which is on unless you run `winapp config set run.devtools off`, and the app still launches if DevTools can't attach. Set `devTools` to `on` or `headless` to request it explicitly, including for a build output folder; a WinUI app then fails to launch if DevTools can't attach, so you see why. Other app types, such as WPF, Windows Forms, or Electron, launch without DevTools, with a warning if you requested it.
-
-DevTools has two halves, and you can use either on its own:
-
-- **The in-app overlay:** a small toolbar drawn over your running app. Use it to point at an element on screen and highlight it.
-- **The DevTools panel in VS Code:** opens beside your code when the app starts. This is where you read and change the tree.
-
-**In the panel:**
-
-| | |
-|---|---|
-| **Visual tree** | The live element tree. Hovering highlights an element; selecting a row also synchronizes the engine selection. Expand a truncated branch to load its children. |
-| **Filter** | Type to match element types, names and their on-screen text; prefix with `#` to search names only. The selected element stays visible while filtering. |
-| **Pick element** (Ctrl+Shift+C) | Click an element in the running app to select it in the tree. |
-| **Track keyboard focus** | Follow focus through the app as you tab around it, useful for chasing down accessibility and tab-order bugs. |
-| **Layout adorners** | Draw margin, padding and alignment over the selected element, in the app and as a box model in the panel. |
-| **Just my XAML** | Hide framework-internal elements so the tree matches the markup you wrote. On by default. If an app has no XAML source information (DevTools attached after it started), the panel says so and shows the full tree. |
-| **Property grid** | Read and edit properties live. **Computed** shows every property's resolved value; **Set** shows only what was authored, grouped by where it came from. Colors open a themed picker with common presets, enums become dropdowns, and a bound property shows its path, mode and why it is or isn't resolving. |
-| **Resources and bindings** | Assign a resource key (suggested from the keys that fit the property), install a binding (its path is checked against the DataContext as you type), switch an `x:Bind` to a `{Binding}`, or write a test value through a TwoWay binding to its source. **Restore original** undoes a resource or binding change when the app can save what it replaced. A test value has no undo; the panel shows the old value so you can write it back. |
-| **Go to source** | The properties header names the file and line that declared the selected element. Click it to open that XAML in an adjacent editor group. |
-| **References** | Lists the element's links to and from other elements, such as `AutomationProperties.LabeledBy` and XY focus targets. |
-| **Reactor apps** | For a [Microsoft.UI.Reactor](https://github.com/microsoft/microsoft-ui-reactor) app, tree rows show components, C# names and call sites, and **Just my XAML** becomes **Just my code**. The header links to the C# that created the element, and a component section shows its props and hooks. You can edit state hooks live and run event handlers. |
-| **Comments** | Select an element and use **Comment** in its header to leave a note; its saved note shows there with **Edit** and **Resolve**. The Comments tab lists open notes by file, marks the ones whose element is not on screen, and selects an element when you click its note. Each note follows the element's declaration in your source. |
-
-**Launching without a debugger.** DevTools does not need one. Set `"noDebug": true` and you get the overlay and the panel with no debugger extension involved:
-
-```jsonc
-{
-    "type": "winapp",
-    "request": "launch",
-    "name": "WinApp: Inspect UI",
-    "noDebug": true
-}
-```
-
-**Notes and limits:**
-
-- **Attach to an existing app:** run **WinApp: Attach DevTools to Running App** and choose the app. If more than one workspace project could have built it, you're asked which. This attaches DevTools, not a language debugger.
-- **Reopen a closed panel:** run **WinApp: Show DevTools Panel** and choose the app.
-- **Comments without a running app:** run **WinApp: Open DevTools Comments**. Saved comments can be read, resolved, deleted, and opened in source without launching the app. Live DevTools panels also stay open after debugging stops, with live controls disabled and saved comments available. Comment creation still requires a live element selection.
-- **One inspector:** the extension registers as the app's inspector, so the toolbar's inspect button, its comments list, **Open in DevTools**, and picks in the app all open the VS Code panel instead of a separate inspector window.
-- Picking reveals the VS Code panel and clears its text filter. A picked element that isn't in the tree, such as part of a control template, appears as an extra root.
-- **Packaged apps need App execution aliases enabled** in Windows Settings for DevTools to attach.
-- Editing a property changes the running app only. It does not write back to your XAML; rebuild to keep a change.
-- Writing a test value through a binding, and restoring an app's original binding, need a .NET app.
-- In a Reactor app, a property set in C# is reapplied when its component re-renders with a changed value, so a live edit to it can be overwritten.
-- Set `"devTools": "headless"` to keep the VS Code panel but stop drawing the toolbar over your app, for example while recording a demo or taking screenshots.
-
 > The `--detach` and `--no-launch` CLI options are deliberately not available in `launch.json`: both leave no running process for the debugger to attach to. Use **WinApp: Run Application With Options...** if you need them. The same applies to `--debug-output` and `--symbols` — `--debug-output` attaches the CLI's own debugger, and only one debugger can attach to a process at a time.
 
 **Choosing build settings:**
 
 **Run Application** builds with the CLI's own defaults and prompts only for the target. To change the configuration, architecture, or any of the run toggles, use **WinApp: Run Application With Options...**, which prompts for them per run. For a setting you want applied every time, put it in a `launch.json` configuration and start with F5.
+
+### WinUI DevTools
+
+For a **WinUI 3 app**, **F5** also starts **WinUI DevTools**: a toolbar over the running app and a panel beside your code showing its live XAML tree. Inspect and edit properties, resources and bindings without rebuilding, pick an element on screen to find its markup, and leave review comments on elements. Reactor apps show their components and hooks. Set `devTools` in `launch.json` to `on`, `headless` or `off`; other app types launch without DevTools.
+
+See the [WinUI DevTools guide](docs/devtools.md) for how to use the panel, editing, comments, commands and troubleshooting.
 
 ### AppxManifest Visual Editor
 
