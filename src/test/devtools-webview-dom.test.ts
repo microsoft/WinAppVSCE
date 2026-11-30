@@ -77,8 +77,8 @@ test('disconnect disables live controls but leaves saved comment actions availab
     h.send({ type: 'status', status: { state: 'disconnected' } });
     assert.equal((h.doc.getElementById('btn-pick') as HTMLButtonElement).disabled, true);
     assert.equal((h.doc.getElementById('btn-focus') as HTMLButtonElement).disabled, true);
-    assert.equal((h.doc.getElementById('compose-text') as HTMLTextAreaElement).disabled, true);
-    assert.ok(!h.doc.querySelector('#comments-host')?.textContent?.includes('Show in tree'));
+    assert.ok(!h.doc.querySelector('#props-header button[aria-label="Add comment"]'), 'a comment cannot be anchored offline');
+    assert.ok(!h.doc.querySelector('#comments-host .comment-dot.live'), 'no comment has a live element offline');
     const resolve = [...h.doc.querySelectorAll('#comments-host button')].find(button => button.textContent === 'Resolve');
     assert.ok(resolve);
     h.posted.length = 0;
@@ -520,7 +520,7 @@ test('choosing a different KIND stages the change rather than applying it', asyn
     h.posted.length = 0;
 
     assert.ok(h.drop('Kind of value for Text'), 'expected a KIND dropdown');
-    h.pickDrop('Kind of value for Text', 'text');
+    h.pickDrop('Kind of value for Text', 'literal');
 
     assert.ok(h.doc.querySelector('#props-viewport .pstaged'), 'expected a staged banner');
     // Switching representation can destroy a binding, so it must never happen
@@ -534,7 +534,7 @@ test('an applied KIND survives a reload while the next edit is pending', async (
     h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
     h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
     h.expandAllProps();
-    h.pickDrop('Kind of value for Text', 'text');
+    h.pickDrop('Kind of value for Text', 'literal');
     const apply = Array.from(h.doc.querySelectorAll('#props-viewport button')).find(b => b.textContent === 'Apply') as HTMLElement;
     apply.click();
     const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
@@ -596,7 +596,7 @@ test('a staged value is not written until Apply, even after Enter or blur', asyn
     h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
     h.expandAllProps();
 
-    h.pickDrop('Kind of value for Text', 'text');
+    h.pickDrop('Kind of value for Text', 'literal');
     assert.ok(h.doc.querySelector('#props-viewport .pstaged'), 'picking a kind stages it');
     const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
     input.value = 'literal';
@@ -1142,14 +1142,13 @@ test('a failure is announced to assistive technology', async () => {
     assert.strictEqual(status?.getAttribute('aria-live'), 'polite');
 });
 
-test('a refused comment with no reason still reports the failure', async () => {
+test('a refused comment change is reported in the status line, with or without a reason', async () => {
     const h = loadPanel();
-
+    const status = h.doc.getElementById('status')!;
     h.send({ type: 'commentError' } as unknown as ExtensionToWebviewMessage);
-
-    const composeError = h.doc.getElementById('compose-error');
-    assert.ok(!composeError?.classList.contains('hidden'), 'the compose error should be visible');
-    assert.ok((composeError?.textContent ?? '').trim().length > 0);
+    assert.ok(status.classList.contains('error') && (status.textContent ?? '').trim().length > 0);
+    h.send({ type: 'commentError', message: 'comments update failed' } as ExtensionToWebviewMessage);
+    assert.ok((status.textContent ?? '').includes('comments update failed'));
 });
 
 test('a later success clears a previous failure', async () => {
@@ -1213,22 +1212,21 @@ test('comment actions name the comment they act on, and focus survives the list 
     ];
     h.send({ type: 'comments', comments: two } as unknown as ExtensionToWebviewMessage);
     const host = h.doc.getElementById('comments-host')!;
-    assert.equal(host.getAttribute('role'), 'list');
-    assert.equal(host.querySelectorAll('[role="listitem"]').length, 2);
-    const del = h.doc.querySelector('button[aria-label="Delete comment on CounterText"]') as HTMLElement;
+    assert.equal(host.querySelector('[role="list"]')?.querySelectorAll('[role="listitem"]').length, 2);
+    const del = h.doc.querySelector('button[aria-label="Delete: two"]') as HTMLElement;
     assert.ok(del, 'each Delete says which comment it removes');
 
     del.focus();
     h.send({ type: 'comments', comments: two } as unknown as ExtensionToWebviewMessage);
-    assert.equal(h.doc.activeElement?.getAttribute('aria-label'), 'Delete comment on CounterText', 'same action keeps focus');
+    assert.equal(h.doc.activeElement?.getAttribute('aria-label'), 'Delete: two', 'same action keeps focus');
 
-    (h.doc.querySelector('button[aria-label="Delete comment on CounterText"]') as HTMLElement).focus();
+    (h.doc.querySelector('button[aria-label="Delete: two"]') as HTMLElement).focus();
     h.send({ type: 'comments', comments: [two[0]] } as unknown as ExtensionToWebviewMessage);
     assert.equal(h.doc.activeElement?.getAttribute('data-comment-id'), 'a', 'a deleted comment hands focus to the next one');
 
     (h.doc.querySelector('button[data-comment-id="a"]') as HTMLElement).focus();
     h.send({ type: 'comments', comments: [] } as unknown as ExtensionToWebviewMessage);
-    assert.ok(['compose-text', 'tab-comments'].includes(h.doc.activeElement?.id ?? ''), 'the last deletion keeps focus in the view');
+    assert.equal(h.doc.activeElement?.id, 'tab-comments', 'the last deletion keeps focus in the view');
 });
 
 test('a bound property announces its binding with its value', async () => {
@@ -1248,92 +1246,86 @@ test('the pick shortcut command toggles pick mode in the panel', async () => {
     assert.ok(h.posted.some(m => m.type === 'setPick' || m.type === 'pick' || String(m.type).toLowerCase().includes('pick')));
 });
 
-test('adding a comment requires a selected element to anchor it', async () => {
-    const h = loadPanel();
+/** LIVE_PROPS selected and shown with editing on, as after clicking a row. */
+async function showEditable(h: ReturnType<typeof loadPanel>, props: object = LIVE_PROPS) {
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'selectHandle', handle: (props as { handle: string }).handle } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: props } as unknown as ExtensionToWebviewMessage);
+}
 
-    h.doc.getElementById('tab-comments')?.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
-    h.send({ type: 'comments', comments: [] } as ExtensionToWebviewMessage);
+function commentKey(h: ReturnType<typeof loadPanel>, box: HTMLTextAreaElement, key: string) {
+    box.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key, bubbles: true }));
+}
 
-    const add = h.doc.getElementById('compose-add') as HTMLButtonElement;
-    const text = h.doc.getElementById('compose-text') as HTMLTextAreaElement;
-    assert.ok(add.disabled, 'no selection means nothing to anchor a comment to');
-    assert.ok(h.doc.getElementById('compose-target')?.textContent?.includes('Select an element'));
+test('the header Comment button opens a box under Source that saves on Enter, as the window does', async () => {
+    const h = loadPanel();
+    await showEditable(h);
+    (h.doc.querySelector('#props-header button[aria-label="Add comment"]') as HTMLButtonElement).click();
+    const box = () => h.doc.querySelector('#props-header .comment-box-text') as HTMLTextAreaElement | null;
+    const status = () => h.doc.querySelector('#props-header .comment-box-status')?.textContent ?? '';
+    assert.equal(h.doc.activeElement, box(), 'the box takes focus');
+    assert.match(status(), /Enter to save/);
 
-    h.send({ type: 'selectHandle', handle: '134218229' } as ExtensionToWebviewMessage);
-    h.send({ type: 'comments', comments: [] } as ExtensionToWebviewMessage);
-    assert.ok(h.doc.getElementById('compose-target')?.textContent?.includes('AppTitleBar'));
-
-    // Still disabled: an anchor without words is not a comment.
-    assert.ok(add.disabled, 'empty text should keep the button disabled');
-
-    text.value = '  this needs more padding  ';
-    text.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
-    assert.ok(!add.disabled);
-
+    box()!.value = '  needs more padding  ';
+    box()!.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
     h.posted.length = 0;
-    add.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
-
-    const posted = h.posted.find((m) => m.type === 'addComment') as { handle: string; text: string } | undefined;
-    assert.ok(posted, 'expected an addComment message');
-    assert.strictEqual(posted?.handle, '134218229');
-    assert.strictEqual(posted?.text, 'this needs more padding');
-    assert.ok(add.disabled, 'the button waits for the host so the note is not sent twice');
-    assert.strictEqual(text.value, '  this needs more padding  ', 'the draft is kept until the add succeeds');
+    commentKey(h, box()!, 'Enter');
+    assert.deepEqual(JSON.parse(JSON.stringify(h.posted.find(m => m.type === 'addComment'))),
+        { type: 'addComment', handle: '234881525', text: 'needs more padding', requestId: 1 });
+    assert.ok(box()!.readOnly, 'the box waits for the host so the note is not sent twice');
+    assert.equal(status(), 'Saving\u2026');
 
     h.send({ type: 'commentError', message: 'Element is stale', requestId: 1 });
-    assert.strictEqual(text.value, '  this needs more padding  ', 'a failure must not lose what was typed');
-    assert.ok(!add.disabled, 'and the user can try again');
+    assert.equal(box()!.value, '  needs more padding  ', 'a failure must not lose what was typed');
+    assert.ok(!box()!.readOnly && status().includes('Element is stale'));
 
-    add.click();
+    commentKey(h, box()!, 'Enter');
+    h.send({ type: 'commentAdded', requestId: 1 });
+    assert.ok(box()?.readOnly, 'a stale acknowledgment cannot clear the retry');
     h.send({ type: 'commentAdded', requestId: 2 });
-    assert.strictEqual(text.value, '', 'a confirmed add clears the box');
+    assert.equal(box(), null, 'a confirmed save closes the box');
+    assert.equal(h.doc.getElementById('status')?.textContent, 'Comment saved.');
 });
 
-test('selecting an element enables the compose box without waiting for a comment list', async () => {
+test('an element\u2019s open comment shows as a card whose Edit replaces it by id', async () => {
     const h = loadPanel();
-    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
-    h.doc.getElementById('tab-comments')?.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
+    h.send({ type: 'comments', comments: [{ id: 'c1', text: 'Too tight', status: 'open', handle: '234881525' }] } as unknown as ExtensionToWebviewMessage);
+    await showEditable(h);
+    const card = h.doc.querySelector('#props-header .comment-card') as HTMLElement;
+    assert.equal(card.querySelector('.comment-card-text')?.textContent, 'Too tight');
+    assert.equal(card.querySelector('.comment-card-meta')?.textContent, 'Open \u00B7 c1');
 
-    // Deliberately no 'comments' message: renderComments used to be the only
-    // caller of updateCompose, which left the box permanently disabled for
-    // anyone who selected an element and went straight to composing.
-    h.send({ type: 'selectHandle', handle: '134218229' } as ExtensionToWebviewMessage);
-
-    const text = h.doc.getElementById('compose-text') as HTMLTextAreaElement;
-    assert.ok(!text.disabled, 'the selection alone must arm the compose box');
-    assert.ok(h.doc.getElementById('compose-target')?.textContent?.includes('AppTitleBar'));
-});
-
-test('a comment draft stays on the element it was started on', async () => {
-    const h = loadPanel();
-    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
-    h.doc.getElementById('tab-comments')?.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
-    h.send({ type: 'selectHandle', handle: '134218229' } as ExtensionToWebviewMessage);
-    const text = h.doc.getElementById('compose-text') as HTMLTextAreaElement;
-    const add = h.doc.getElementById('compose-add') as HTMLButtonElement;
-    const target = () => h.doc.getElementById('compose-target')?.textContent ?? '';
-    text.value = 'title bar note';
-    text.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
-
-    h.send({ type: 'selectHandle', handle: '150995445' } as ExtensionToWebviewMessage);
-    assert.ok(target().includes('AppTitleBar') && target().includes('Draft started here'), target());
     h.posted.length = 0;
-    add.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
-    const posted = h.posted.find((m) => m.type === 'addComment') as { handle: string } | undefined;
-    assert.strictEqual(posted?.handle, '134218229', 'the draft is not reassigned to the new selection');
+    (card.querySelector('button[aria-label="Resolve comment"]') as HTMLButtonElement).click();
+    assert.ok(h.posted.some(m => m.type === 'resolveComment' && m.id === 'c1'));
 
-    const withoutTitleBar = JSON.parse(JSON.stringify(LIVE_TREE));
-    withoutTitleBar.nodes[0].children.shift();
-    await h.sendAndFlush({ type: 'tree', tree: withoutTitleBar } as ExtensionToWebviewMessage);
-    h.send({ type: 'commentError', message: 'Element is stale' } as ExtensionToWebviewMessage);
-    assert.ok(target().includes('is gone'), target());
-    assert.ok(add.disabled, 'a draft for a removed element cannot be saved elsewhere');
-    assert.strictEqual(text.value, 'title bar note', 'the draft is kept');
+    (h.doc.querySelector('#props-header button[aria-label="Edit comment"]') as HTMLButtonElement).click();
+    const box = h.doc.querySelector('#props-header .comment-box-text') as HTMLTextAreaElement;
+    assert.equal(box.value, 'Too tight', 'the box holds the saved text');
+    box.value = 'Too tight on the left';
+    commentKey(h, box, 'Enter');
+    assert.equal((h.posted.find(m => m.type === 'addComment') as { id?: string }).id, 'c1');
+});
 
-    text.value = '';
-    text.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
-    assert.ok(target().includes('RootFrame'), 'clearing the draft follows the selection again');
+test('an unsaved comment comes back with its element, and Esc discards it', async () => {
+    const h = loadPanel();
+    await showEditable(h);
+    (h.doc.querySelector('#props-header button[aria-label="Add comment"]') as HTMLButtonElement).click();
+    const box = () => h.doc.querySelector('#props-header .comment-box-text') as HTMLTextAreaElement | null;
+    box()!.value = 'half a thought';
+    box()!.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
+
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, handle: '134218229' } } as unknown as ExtensionToWebviewMessage);
+    assert.equal(box(), null, 'the draft stays with the element it was started on');
+    h.send({ type: 'properties', properties: LIVE_PROPS } as unknown as ExtensionToWebviewMessage);
+    assert.equal(box()?.value, 'half a thought');
+    assert.match(h.doc.querySelector('#props-header .comment-box-status')?.textContent ?? '', /unsaved comment is back/);
+
+    commentKey(h, box()!, 'Escape');
+    assert.equal(box(), null);
+    h.send({ type: 'properties', properties: LIVE_PROPS } as unknown as ExtensionToWebviewMessage);
+    assert.equal(box(), null, 'a discarded draft does not come back');
 });
 
 test('leaving the comments tab tells the host to stop polling', async () => {
@@ -1363,20 +1355,6 @@ test('tree-scoped toolbar controls collapse with the tree', async () => {
 
     h.doc.getElementById('tab-tree')?.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
     assert.ok(!controls.className.includes('hidden'), 'and they come back with the tree');
-});
-
-test('a failed comment add is shown rather than silently dropped', async () => {
-    const h = loadPanel();
-    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
-    h.doc.getElementById('tab-comments')?.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
-
-    const error = h.doc.getElementById('compose-error') as HTMLElement;
-    assert.ok(error.className.includes('hidden'), 'no error before anything fails');
-
-    h.send({ type: 'commentError', message: 'comments add failed' } as ExtensionToWebviewMessage);
-    assert.ok(!error.className.includes('hidden'), 'a failure must become visible');
-    assert.ok((error.textContent ?? '').includes('comments add failed'));
-    assert.strictEqual(error.getAttribute('role'), 'alert', 'the failure must reach a screen reader too');
 });
 
 test('the properties header names the element and how you reached it', async () => {
@@ -1551,6 +1529,10 @@ test('an x:Bind property is recognised from the engine authoredKind', async () =
     // Guessing from the value type would never surface this; only the
     // engine's authoredKind can.
     assert.ok(options.includes('xbind'), 'x:Bind must be offered for an x:Bind property');
+    assert.deepStrictEqual(options, ['literal', 'themeResource', 'staticResource', 'binding', 'xbind'], 'the window\u2019s KIND choices, in its order');
+    const xbind = h.drop('Kind of value for Text')!.querySelector('[data-value="xbind"]')!;
+    assert.strictEqual(xbind.getAttribute('aria-disabled'), 'true', 'an x:Bind cannot be created at run time');
+    assert.strictEqual(xbind.textContent, '{x:Bind}');
     assert.strictEqual(
         h.dropValue('Kind of value for Text'), 'xbind',
         'and it must be the default, so the editor is read-only',
@@ -1590,8 +1572,8 @@ test('the default KIND names what the value is now, as the native window does', 
     h.expandAllProps();
 
     assert.strictEqual(h.dropValue('Kind of value for Text'), 'binding', 'a {Binding} is not plain text');
-    assert.strictEqual(h.dropValue('Kind of value for Tag'), 'resource', 'a resource key is not plain text');
-    assert.strictEqual(h.dropValue('Kind of value for Name'), 'text', 'a live edit replaced the binding');
+    assert.strictEqual(h.dropValue('Kind of value for Tag'), 'themeResource', 'a resource key is not plain text');
+    assert.strictEqual(h.dropValue('Kind of value for Name'), 'literal', 'a live edit replaced the binding');
 });
 
 test('once Restore binding lands, the panel stops showing the replaced edit', async () => {
@@ -1606,7 +1588,7 @@ test('once Restore binding lands, the panel stops showing the replaced edit', as
     } as unknown as ExtensionToWebviewMessage);
     h.send(props(bound));
     h.expandAllProps();
-    h.pickDrop('Kind of value for Text', 'text');
+    h.pickDrop('Kind of value for Text', 'literal');
     const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
     input.value = 'literal';
     input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -1634,7 +1616,7 @@ test('once an x:Bind restore lands, the panel stops showing the replaced edit', 
     } as unknown as ExtensionToWebviewMessage);
     h.send(props(bound));
     h.expandAllProps();
-    h.pickDrop('Kind of value for Text', 'text');
+    h.pickDrop('Kind of value for Text', 'literal');
     const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
     input.value = 'literal';
     input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -1661,12 +1643,12 @@ test('every editable value offers the resource kind; an authored one is labelled
     h.send(props({ name: 'Padding', value: '16,16,16,16', valueType: 'Thickness', editKind: 'thickness', writeType: 'Thickness', valueSource: 'Local' }));
     h.posted.length = 0;
     h.expandAllProps();
-    assert.ok(options('Kind of value for Padding').includes('resource'));
+    assert.ok(options('Kind of value for Padding').includes('staticResource') && options('Kind of value for Padding').includes('themeResource'));
     assert.ok(!h.posted.some(m => m.type === 'resolveResource'), 'a literal is never resolved as a resource');
 
     h.send(props({ name: 'Foreground', value: '#FF0078D4', valueType: 'Brush', editKind: 'text', writeType: 'Brush', valueSource: 'Local', authoredKind: 'staticResource', authoredKey: 'BrandBrush' }));
     h.expandAllProps();
-    assert.strictEqual(h.dropValue('Kind of value for Foreground'), 'resource');
+    assert.strictEqual(h.dropValue('Kind of value for Foreground'), 'staticResource');
     h.send({ type: 'resource', handle: LIVE_PROPS.handle, name: 'Foreground', resource: { key: 'Foreground', resolved: '2587815578744' } });
     assert.ok((h.doc.querySelector('#props-viewport .pexpand')?.textContent ?? '').includes('currently BrandBrush = #FF0078D4'), 'a bare handle is not a value');
 });
@@ -1685,12 +1667,12 @@ test('staging a literal over a binding or resource warns what it replaces', asyn
 
     h.send(props({ name: 'Text', value: 'Hi', valueType: 'System.String', editKind: 'text', valueSource: 'Binding', authoredKind: 'binding', binding: '{Binding Title}' }));
     h.expandAllProps();
-    h.pickDrop('Kind of value for Text', 'text');
+    h.pickDrop('Kind of value for Text', 'literal');
     assert.ok(staged().includes('replaces the binding'));
 
     h.send(props(brush));
     h.expandAllProps();
-    h.pickDrop('Kind of value for Foreground', 'color');
+    h.pickDrop('Kind of value for Foreground', 'literal');
     assert.ok(staged().includes('replaces {StaticResource BrandBrush}'));
 
     h.send(props({ ...brush, valueSource: 'DevTools' }));
@@ -1798,7 +1780,9 @@ test('a binding replaced by a live edit offers Restore binding without re-diagno
 
     // Diagnosing captures the binding; doing it now would save the literal instead.
     assert.ok(!h.posted.some((m) => m.type === 'diagnoseBinding'));
-    const shown = h.doc.getElementById('props-viewport')?.textContent ?? '';
+    const viewport = h.doc.getElementById('props-viewport')!.cloneNode(true) as HTMLElement;
+    viewport.querySelectorAll('.pdrop').forEach(menu => menu.remove());
+    const shown = viewport.textContent ?? '';
     assert.ok(shown.includes('replaced this binding'), 'the state is explained');
     assert.ok(!shown.includes('x:Bind'), 'a runtime binding restores on its own');
 
@@ -1816,11 +1800,13 @@ test('a resource key is assigned live and Restore original runs the engine undo'
     h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
     h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
     h.expandAllProps();
-    assert.strictEqual(h.dropValue('Kind of value for Background'), 'resource');
+    assert.strictEqual(h.dropValue('Kind of value for Background'), 'staticResource');
 
-    const key = h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
-    assert.strictEqual(key.value, 'ProbeBrush', 'the authored key should be prefilled, not blank');
-    h.pickDrop('Background resource kind', 'theme');
+    const keyBox = () => h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
+    assert.strictEqual(keyBox().value, 'ProbeBrush', 'the authored key should be prefilled, not blank');
+    h.pickDrop('Kind of value for Background', 'themeResource');
+    assert.ok((h.doc.querySelector('.prow[data-prop="Background"] .pexpand')?.textContent ?? '').includes('THEME RESOURCE KEY'));
+    const key = keyBox();
     key.value = 'AccentBrush';
     key.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     assert.deepStrictEqual(JSON.parse(JSON.stringify(h.posted.find(m => m.type === 'assignResource'))), {
@@ -2044,7 +2030,10 @@ test('an unbound property offers the binding and resource kinds', async () => {
     h.expandAllProps();
     const options = [...(h.drop('Kind of value for Opacity')?.querySelectorAll('[data-value]') ?? [])]
         .map(o => (o as HTMLElement).dataset.value);
-    assert.ok(options.includes('binding') && options.includes('resource'), options.join(','));
+    assert.ok(options.includes('binding') && options.includes('staticResource'), options.join(','));
+    // Like the window, a literal editor is captioned by its shape: Opacity is a number.
+    const card = h.doc.querySelector('.prow[data-prop="Opacity"] .pexpand')!;
+    assert.deepStrictEqual([...card.querySelectorAll('.pcap')].map(c => c.textContent).slice(0, 2), ['KIND', 'NUMBER']);
 });
 
 /**
@@ -2202,7 +2191,7 @@ async function openColorPicker(): Promise<{ h: Harness; swatch: HTMLInputElement
     h.revealAllProps();
     h.expandAllProps();
     // The brush comes from a resource, so colour is a deliberate KIND choice.
-    h.pickDrop('Kind of value for Background', 'color');
+    h.pickDrop('Kind of value for Background', 'literal');
     [...h.doc.querySelectorAll<HTMLButtonElement>('.prow[data-prop="Background"] .pstaged button')]
         .find(b => b.textContent === 'Apply')!.click();
     const swatch = h.doc.querySelector('#props-viewport .pswatch') as HTMLInputElement;
@@ -2312,7 +2301,7 @@ test('Cancel discards staged text after blur without replacing the binding', asy
     t.after(() => h.dom.window.close());
     h.send({ type: 'properties', properties: AUTHORED_PROPS });
     h.expandAllProps();
-    h.pickDrop('Kind of value for Text', 'text');
+    h.pickDrop('Kind of value for Text', 'literal');
     const input = h.doc.querySelector<HTMLInputElement>('input[aria-label="Text"]')!;
     input.focus();
     input.value = 'do not write';
@@ -2358,7 +2347,7 @@ test('color text and an open picker survive unrelated property refreshes', async
     h.send({ type: 'properties', properties: AUTHORED_PROPS });
     assert.ok(popup.isConnected);
     h.doc.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    h.pickDrop('Kind of value for Background', 'color');
+    h.pickDrop('Kind of value for Background', 'literal');
     const text = h.doc.querySelector<HTMLInputElement>('.pcolor .pfield')!;
     text.focus();
     text.value = '#123456';
@@ -2383,39 +2372,12 @@ test('binding and resource replies from another element cannot populate the sele
     assert.match(h.doc.getElementById('props-viewport')!.textContent!, /RightPage/);
 });
 
-test('pending comments are locked and stale acknowledgments cannot clear a retry', async t => {
-    const h = loadPanel();
-    t.after(() => h.dom.window.close());
-    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
-    h.send({ type: 'selectHandle', handle: '134218229' });
-    h.send({ type: 'showComments' });
-    const text = h.doc.getElementById('compose-text') as HTMLTextAreaElement;
-    const add = h.doc.getElementById('compose-add') as HTMLButtonElement;
-    text.value = 'first';
-    text.dispatchEvent(new h.dom.window.Event('input'));
-    add.click();
-    assert.ok(text.disabled && add.disabled);
-    text.dispatchEvent(new h.dom.window.Event('input'));
-    assert.ok(add.disabled);
-    h.send({ type: 'commentError', requestId: 1, message: 'retry' });
-    assert.ok(!text.disabled);
-    text.value = 'second';
-    text.dispatchEvent(new h.dom.window.Event('input'));
-    add.click();
-    h.send({ type: 'commentAdded', requestId: 1 });
-    assert.equal(text.value, 'second');
-    assert.ok(text.disabled);
-    h.send({ type: 'commentAdded', requestId: 2 });
-    assert.equal(text.value, '');
-    assert.ok(!text.disabled);
-});
-
 test('returning to a binding or resource KIND cancels the literal stage', t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());
     h.send({ type: 'properties', properties: AUTHORED_PROPS });
     h.expandAllProps();
-    for (const [name, literal, original] of [['Text', 'text', 'xbind'], ['Background', 'color', 'resource']]) {
+    for (const [name, literal, original] of [['Background', 'literal', 'staticResource']]) {
         h.pickDrop('Kind of value for ' + name, literal);
         assert.ok(h.doc.querySelector('.prow[data-prop="' + name + '"] .pstaged'));
         h.pickDrop('Kind of value for ' + name, original);
@@ -2578,15 +2540,45 @@ test('the comments view shows placement reasons and a store error instead of a s
     assert.equal(h.doc.querySelectorAll('.comment').length, 0);
 });
 
-test('Show in tree asks the host for an element that is not loaded', async t => {
+test('the list groups by file, marks off-screen comments as the window does, and clicking a row keeps Comments open', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     h.send({ type: 'showComments' });
-    h.send({ type: 'comments', comments: [{ id: 'c2', text: 'Template part', status: 'open', handle: 'not-loaded', element: 'Root' }] });
+    h.send({ type: 'comments', comments: [
+        { id: 'on', text: 'Title bar', status: 'open', handle: '134218229', element: 'TitleBar #AppTitleBar', file: 'C:\\app\\MainWindow.xaml', line: 4 },
+        { id: 'off', text: 'Go button', status: 'open', anchored: true, element: 'Button #GoButton', file: 'C:\\app\\SmokePage.xaml', line: 61 },
+        { id: 'part', text: 'Template part', status: 'open', handle: 'not-loaded', element: 'Root', file: 'C:\\app\\MainWindow.xaml', line: 9 },
+        { id: 'done', text: 'Fixed', status: 'resolved', element: 'Grid' },
+    ] } as unknown as ExtensionToWebviewMessage);
+    const host = h.doc.getElementById('comments-host')!;
+    assert.deepEqual([...host.querySelectorAll('.comments-caption')].map(c => c.textContent), ['MainWindow.xaml', 'SmokePage.xaml', 'RESOLVED (1)']);
+    assert.equal(host.querySelector('.comments-count')?.textContent, '3 open');
+    const off = host.querySelector('[data-comment-id="off"][data-action="select"]') as HTMLElement;
+    assert.equal(off.querySelector('.comment-absent')?.textContent, 'not on this screen');
+    assert.ok(!off.querySelector('.comment-dot')?.classList.contains('live'));
+    assert.ok(!host.textContent?.includes('needs confirmation'), 'an off-screen element is not a placement problem');
+    assert.match(host.querySelector('.comments-offscreen')?.textContent ?? '', /^1 of these isn\u2019t on this screen/);
+    assert.ok(host.querySelector('.comment.resolved'));
+
     h.posted.length = 0;
-    (h.doc.querySelector('button[aria-label="Show Root in tree"]') as HTMLElement).click();
-    assert.deepEqual(h.posted.find(m => m.type === 'revealElement'), { type: 'revealElement', handle: 'not-loaded' });
+    off.click();
+    assert.ok(!h.posted.some(m => m.type === 'selectNode' || m.type === 'revealElement'), 'an off-screen handle selects nothing');
+    assert.match(h.doc.getElementById('status')?.textContent ?? '', /isn\u2019t on this screen right now/);
+
+    (host.querySelector('[data-comment-id="on"][data-action="select"]') as HTMLElement).click();
+    assert.ok(h.posted.some(m => m.type === 'selectNode' && m.handle === '134218229'));
+    (host.querySelector('[data-comment-id="part"][data-action="select"]') as HTMLElement).click();
+    assert.deepEqual(h.posted.find(m => m.type === 'revealElement'), { type: 'revealElement', handle: 'not-loaded', keepView: true });
+    h.send({ type: 'selectHandle', handle: '134218229', keepView: true } as ExtensionToWebviewMessage);
+    assert.equal(h.doc.getElementById('tab-comments')?.getAttribute('aria-selected'), 'true');
+
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, handle: '134218229' } } as unknown as ExtensionToWebviewMessage);
+    const show = [...h.doc.querySelectorAll('#props-header button')].find(b => b.textContent === 'Show in tree') as HTMLButtonElement;
+    show.click();
+    assert.equal(h.doc.getElementById('tab-tree')?.getAttribute('aria-selected'), 'true');
+    assert.ok(![...h.doc.querySelectorAll('#props-header button')].some(b => b.textContent === 'Show in tree'), 'only while Comments is showing');
 });
 
 test('a live edit made outside the panel is still marked as changed', async t => {
@@ -2832,8 +2824,8 @@ test('Clear value forgets a key the panel assigned, as the app does', async () =
     h.send({ type: 'editApplied', handle: AUTHORED_PROPS.handle, name: 'Background', undoable: true } as ExtensionToWebviewMessage);
     const literal = { ...AUTHORED_PROPS.props[1], authored: undefined, authoredKind: undefined, authoredKey: undefined, valueSource: 'Local' };
     h.send({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [AUTHORED_PROPS.props[0], literal] } } as unknown as ExtensionToWebviewMessage);
-    assert.strictEqual(h.dropValue('Kind of value for Background'), 'resource', 'the assigned key still shows before the clear');
+    assert.strictEqual(h.dropValue('Kind of value for Background'), 'staticResource', 'the assigned key still shows before the clear');
     ([...h.doc.querySelectorAll('#props-viewport .prow[data-prop="Background"] button')].find(b => b.textContent === 'Clear value') as HTMLButtonElement).click();
     assert.ok(h.posted.some(m => m.type === 'clearProperty' && m.name === 'Background'));
-    assert.notStrictEqual(h.dropValue('Kind of value for Background'), 'resource');
+    assert.strictEqual(h.dropValue('Kind of value for Background'), 'literal');
 });

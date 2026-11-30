@@ -100,7 +100,10 @@ export function parseSavedComments(value: unknown, sourceRoot: string): CommentP
             id: row.id,
             text: row.text,
             status: typeof row.status === 'string' ? row.status : undefined,
-            element: typeof identity.name === 'string' ? identity.name : undefined,
+            element: typeof identity.name === 'string'
+                ? (typeof identity.type === 'string' ? identity.type + ' #' : '') + identity.name
+                : typeof identity.type === 'string' ? identity.type : undefined,
+            anchored: typeof anchor.sourceFile === 'string' && anchor.sourceFile !== '',
             file,
             line,
             requiresConfirmation: row.requiresConfirmation === true,

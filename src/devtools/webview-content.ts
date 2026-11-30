@@ -59,14 +59,6 @@ ${getDevToolsStyles(nonce)}
             </div>
 
             <div id="comments-viewport" class="comments-viewport hidden" role="tabpanel" aria-labelledby="tab-comments">
-                <div class="comment-compose">
-                    <div id="compose-target" class="comment-compose-target"></div>
-                    <textarea id="compose-text" class="comment-compose-text" rows="2"
-                              placeholder="Leave a note on the selected element"
-                              aria-label="New comment"></textarea>
-                    <button id="compose-add" type="button" class="pbtn" disabled>Add comment</button>
-                    <div id="compose-error" class="comment-compose-error hidden" role="alert"></div>
-                </div>
                 <div id="comments-host"></div>
             </div>
         </div>

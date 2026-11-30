@@ -557,6 +557,36 @@ test('a failed comment add explains a read-only store instead of a generic failu
     assert.match(error.message, /is read-only\. The comment was not saved\./);
 });
 
+test('an off-screen comment carries no handle, and Edit replaces a comment through the CLI writer', async t => {
+    const pid = 870500 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: { 'Comment.list': () => ({ total: 2, placed: 1, comments: [
+            { id: 'on', text: 'a', status: 'open', element: 'Button #Go', file: '', uri: '', anchor: 'x', line: 3, placed: true, handle: 'h-title' },
+            { id: 'off', text: 'b', status: 'open', element: 'Button #Gone', file: '', uri: '', anchor: 'y', line: 4, placed: false, handle: '0' },
+        ] }) },
+    });
+    const runs: string[][] = [];
+    t.mock.method(DevToolsCli.prototype, 'comments', async () => []);
+    t.mock.method(DevToolsCli.prototype, 'run', async (args: string[]) => { runs.push(args); return {}; });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments' && m.comments.length === 2));
+    const list = panel.messages.filter(m => m.type === 'comments').at(-1);
+    assert.ok(list?.type === 'comments');
+    assert.deepEqual(list.comments.map(c => [c.id, c.handle, c.anchored, c.requiresConfirmation]),
+        [['on', 'h-title', true, undefined], ['off', undefined, true, undefined]]);
+
+    panel.receive({ type: 'addComment', handle: 'h-title', text: 'b, reworded', requestId: 7, id: 'on' });
+    await until(() => panel.messages.some(m => m.type === 'commentAdded' && m.requestId === 7));
+    assert.ok(!engine.received.some(m => m.method === 'Comment.add'), 'the protocol cannot replace a comment');
+    const edit = runs.find(args => args.includes('add'));
+    assert.deepEqual(edit?.slice(0, 10), ['devtools', 'comments', 'add', '--from-element', 'h-title', '--app', String(pid), '-t', 'b, reworded', '--id']);
+    assert.equal(edit?.[10], 'on');
+});
+
 test('the engine echoing the panel\'s own selection does not steal keyboard focus', async t => {
     const pid = 830700 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });

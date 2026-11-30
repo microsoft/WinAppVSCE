@@ -36,7 +36,7 @@ test('saved comments use repository-relative anchors and never invent live handl
     }, path.join(root, 'App'));
     assert.deepEqual(comments, [{
         id: 'cmt_1', text: '<b>literal</b>', status: 'open', requiresConfirmation: true,
-        file: path.join(root, 'App', 'MainPage.xaml'), line: 21, element: 'Heading',
+        file: path.join(root, 'App', 'MainPage.xaml'), line: 21, element: 'Heading', anchored: true,
         diagnostic: 'Current source candidates need confirmation.',
     }]);
     assert.throws(() => parseSavedComments({}, root), /did not return comments/);

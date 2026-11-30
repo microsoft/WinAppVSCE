@@ -81,13 +81,17 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             const row = document.createElement('div');
             row.id = menuId + '-' + i;
             row.className = 'custom-dropdown-item'
-                + (item.value === value ? ' selected' : '');
+                + (item.value === value ? ' selected' : '')
+                + (item.disabled ? ' disabled' : '');
             row.setAttribute('role', 'option');
             row.setAttribute('data-value', item.value);
             row.setAttribute('aria-selected', item.value === value ? 'true' : 'false');
+            if (item.disabled) { row.setAttribute('aria-disabled', 'true'); }
+            if (item.title) { row.title = item.title; }
             row.textContent = item.label;
             row.addEventListener('click', function (ev) {
                 ev.stopPropagation();
+                if (item.disabled) { return; }
                 closeDrop();
                 btn.focus();
                 if (item.value !== value) { onPick(item.value); }
@@ -128,7 +132,11 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 btn.focus();
             } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
                 if (!isOpen) { open(); return; }
-                focused = (focused + (ev.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length;
+                const step = ev.key === 'ArrowDown' ? 1 : rows.length - 1;
+                for (let n = 0; n < rows.length; n++) {
+                    focused = (focused + step) % rows.length;
+                    if (!items[focused].disabled) { break; }
+                }
                 paintFocus();
             } else if (ev.key === 'Enter' || ev.key === ' ') {
                 if (!isOpen) { open(); } else if (rows[focused]) { rows[focused].click(); }
@@ -159,18 +167,27 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             && (!(prop.children && prop.children.length) || prop.editKind === 'color');
 
         if (editable) {
-            const kinds = kindsFor(prop);
             const kind = activeKind(prop);
 
             card.appendChild(caption('KIND'));
-            // Choosing a kind stages the change; nothing reaches the app until
-            // Apply. Switching representation can destroy a binding, so the
-            // native window refuses to do it as a side effect of a dropdown.
+            // Choosing a kind stages it; nothing reaches the app until Apply, as in the window.
+            // An x:Bind is compiled into the app, so it is listed but cannot be picked.
             card.appendChild(dropdown(
-                kinds.map(function (k) { return { value: k, label: KIND_LABELS[k] || k }; }),
-                kind,
+                KIND_CHOICES.map(function (c) {
+                    return c.value === 'xbind'
+                        ? Object.assign({ disabled: true, title: '{x:Bind} is compiled into the app and cannot be created or changed at run time.' }, c)
+                        : c;
+                }),
+                kindChoiceOf(kind, prop, payload.handle),
                 'Kind of value for ' + prop.name,
                 function (picked) {
+                    if (picked === 'themeResource' || picked === 'staticResource') {
+                        const key = editKey(payload.handle, prop.name);
+                        (state.editorChoice[key] || (state.editorChoice[key] = {})).theme = picked === 'themeResource';
+                        picked = 'resource';
+                    } else if (picked === 'literal') {
+                        picked = literalKind(prop);
+                    }
                     if (picked === currentKind(prop) || ['binding', 'xbind', 'resource'].includes(picked)) {
                         delete state.staged[prop.name];
                         state.applied[prop.name] = picked;
@@ -182,6 +199,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             ));
 
             const staged = state.staged[prop.name];
+            if (LITERAL_KINDS.includes(kind)) { card.appendChild(caption(literalCaption(kind, prop), true)); }
             card.appendChild(buildEditor(kind,
                 staged && staged.value !== undefined ? Object.assign({}, prop, { value: staged.value }) : prop,
                 payload));
@@ -336,7 +354,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
 
         const body = document.createElement('div');
         body.className = 'pstaged-body';
-        body.textContent = 'This will write the value as ' + (KIND_LABELS[staged.kind] || staged.kind) + '.';
+        body.textContent = 'This will write the value as a Literal.';
         const warning = linkLossWarning(prop, staged.kind);
         if (warning) { body.textContent += ' ' + warning; }
         box.appendChild(body);
@@ -695,17 +713,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const host = document.createElement('div');
         const key = editKey(payload.handle, prop.name);
         const assigned = state.assigned[key];
-        const choice = state.editorChoice[key] || (state.editorChoice[key] = {});
-        if (choice.theme === undefined) { choice.theme = assigned ? assigned.theme : prop.authoredKind === 'themeResource'; }
-        let theme = choice.theme;
-
-        host.appendChild(caption('KEY TYPE'));
-        host.appendChild(dropdown(
-            [{ value: 'static', label: 'StaticResource' }, { value: 'theme', label: 'ThemeResource' }],
-            theme ? 'theme' : 'static',
-            prop.name + ' resource kind',
-            function (picked) { theme = choice.theme = picked === 'theme'; renderProperties(); },
-        ));
+        const theme = resourceTheme(prop, payload.handle);
 
         host.appendChild(caption(theme ? 'THEME RESOURCE KEY' : 'STATIC RESOURCE KEY', true));
         const input = document.createElement('input');

@@ -231,7 +231,7 @@ DevTools has two halves, and you can use either on its own:
 | **Go to source** | The properties header names the file and line that declared the selected element. Click it to open that XAML in an adjacent editor group. |
 | **References** | Lists the element's links to and from other elements, such as `AutomationProperties.LabeledBy` and XY focus targets. |
 | **Reactor apps** | For a [Microsoft.UI.Reactor](https://github.com/microsoft/microsoft-ui-reactor) app, tree rows show components, C# names and call sites, and **Just my XAML** becomes **Just my code**. The header links to the C# that created the element, and a component section shows its props and hooks. You can edit state hooks live and run event handlers. |
-| **Comments** | Leave a note on an element. Each note follows the element's declaration in your source and is marked open, resolved or stale, so it survives the element moving and tells you when it can no longer find what you meant. |
+| **Comments** | Select an element and use **Comment** in its header to leave a note; its saved note shows there with **Edit** and **Resolve**. The Comments tab lists open notes by file, marks the ones whose element is not on screen, and selects an element when you click its note. Each note follows the element's declaration in your source. |
 
 **Launching without a debugger.** DevTools does not need one. Set `"noDebug": true` and you get the overlay and the panel with no debugger extension involved:
 

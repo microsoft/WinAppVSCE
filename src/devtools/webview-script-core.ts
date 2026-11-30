@@ -141,10 +141,13 @@ export const CORE_FRAGMENT = `
         comments: [],
         /** Why the saved comment store cannot be read or written, when it cannot. */
         commentStoreError: '',
-        /** Element a non-empty comment draft was started on. */
-        composeHandle: null,
-        composeRequest: 0,
-        composePending: null,
+        /** The comment box open under Source: { handle, editing, status }. */
+        commentBox: null,
+        /** Unsaved comment text by element handle, kept when the selection moves on. */
+        commentDrafts: {},
+        commentRequest: 0,
+        /** The comment save awaiting the host: { requestId, handle }. */
+        commentSaving: null,
         surfaces: [],
         layout: null,
         restoreConfirm: null,
@@ -173,10 +176,6 @@ export const CORE_FRAGMENT = `
         treePane: document.getElementById('tree-pane'),
         commentsViewport: document.getElementById('comments-viewport'),
         commentsHost: document.getElementById('comments-host'),
-        composeTarget: document.getElementById('compose-target'),
-        composeText: document.getElementById('compose-text'),
-        composeAdd: document.getElementById('compose-add'),
-        composeError: document.getElementById('compose-error'),
         propsViewport: document.getElementById('props-viewport'),
         propsHeader: document.getElementById('props-header'),
         propsControls: document.getElementById('props-controls'),

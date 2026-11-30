@@ -370,9 +370,6 @@ export const TREE_FRAGMENT = `    // ──────────────�
                 vscode.postMessage({ type: 'selectNode', handle: handle });
             }
         }
-        // The compose box is gated on having a target, so it has to follow the
-        // selection rather than wait for the next comment list to arrive.
-        updateCompose();
         scheduleRender();
     }
 

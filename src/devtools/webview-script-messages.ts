@@ -38,7 +38,8 @@ export const MESSAGES_FRAGMENT = `
                     el.treeNotice.classList.add('hidden');
                     state.properties = null;
                     state.layout = null;
-                    state.composePending = null;
+                    state.commentSaving = null;
+                    state.commentBox = null;
                     state.comments.forEach(function (comment) { delete comment.handle; });
                     el.pick.disabled = true;
                     el.layoutBtn.disabled = true;
@@ -219,7 +220,8 @@ export const MESSAGES_FRAGMENT = `
             case 'selectHandle':
                 state.filter = '';
                 el.filter.value = '';
-                setView('tree');
+                // Picking a comment's element keeps Comments on screen, as the window does.
+                if (!message.keepView) { setView('tree'); }
                 selectHandle(message.handle, { silent: true });
                 revealHandle(message.handle);
                 break;
@@ -251,24 +253,30 @@ export const MESSAGES_FRAGMENT = `
                 setTimeout(function () { setStatus(''); }, 3000);
                 break;
 
-            case 'comments':
+            case 'comments': {
+                const shown = JSON.stringify(elementComment(shownHandle()));
                 state.comments = message.comments || [];
                 state.commentStoreError = message.storeError || '';
                 renderComments();
+                // The pane's card shows the element's comment, so it follows the list.
+                if (JSON.stringify(elementComment(shownHandle())) !== shown) { renderProperties(); }
                 break;
+            }
 
             case 'commentError':
                 if (message.requestId !== undefined) {
-                    if (message.requestId !== state.composePending) { break; }
-                    state.composePending = null;
+                    commentSaved(message.requestId, message.message || 'the app did not say why');
+                } else {
+                    setStatus(message.message || 'The comment could not be changed.', 'error');
                 }
-                showComposeError(message.message || 'Adding the comment failed.');
-                updateCompose();
                 break;
 
             case 'commentAdded':
-                if (message.requestId !== state.composePending) { break; }
-                commentAdded();
+                commentSaved(message.requestId);
+                break;
+
+            case 'commentResolved':
+                setStatus('Resolved ' + message.id + '.', 'info');
                 break;
 
             case 'surfaces':

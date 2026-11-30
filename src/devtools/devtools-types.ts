@@ -60,11 +60,14 @@ export interface CommentPayload {
     status?: string;
     element?: string;
     automationId?: string;
+    /** Set only while the commented element is on screen; a stale handle would select the wrong thing. */
     handle?: string;
+    /** False for a comment that was never linked to an element's source. */
+    anchored?: boolean;
     /** Declaration site of the commented element, when the engine still knows it. */
     file?: string;
     line?: number;
-    /** True when the engine matched the element weakly and wants a human check. */
+    /** True when the CLI matched the source weakly and wants a human check. */
     requiresConfirmation?: boolean;
     /** Why the comment could not be placed on one live element, in the CLI's words. */
     diagnostic?: string;
@@ -140,7 +143,7 @@ export type ExtensionToWebviewMessage =
     | { type: 'resourceKeys'; handle: string; name: string; keys: string[]; partial: boolean }
     | { type: 'bindingPathVerdict'; handle: string; name: string; path: string; resolves?: boolean; verdict: string }
     | { type: 'reactorEditResult'; handle: string; problem?: string }
-    | { type: 'selectHandle'; handle: string }
+    | { type: 'selectHandle'; handle: string; keepView?: boolean }
     | { type: 'showInspect' }
     | { type: 'showComments' }
     | { type: 'togglePick' }
@@ -158,6 +161,7 @@ export type ExtensionToWebviewMessage =
     | { type: 'layout'; layout: LayoutPayload }
     | { type: 'focusChanged'; handle?: string; label?: string }
     | { type: 'commentAdded'; requestId: number }
+    | { type: 'commentResolved'; id: string }
     | { type: 'capabilities'; canEdit: boolean; canPick: boolean; canHighlight: boolean };
 
 /** Messages the webview sends to the extension host. */
@@ -167,7 +171,7 @@ export type WebviewToExtensionMessage =
     | { type: 'selectNode'; handle: string }
     | { type: 'hoverNode'; handle: string | undefined }
     | { type: 'expandNode'; handle: string }
-    | { type: 'revealElement'; handle: string }
+    | { type: 'revealElement'; handle: string; keepView?: boolean }
     | { type: 'loadFullTree' }
     | { type: 'requestPreviews'; handles: string[] }
     | { type: 'togglePick'; armed: boolean }
@@ -176,7 +180,8 @@ export type WebviewToExtensionMessage =
     | { type: 'setSurface'; surface: string }
     | { type: 'loadComments' }
     | { type: 'commentsHidden' }
-    | { type: 'addComment'; handle: string; text: string; requestId: number }
+    /** With `id`, replaces that comment's text, as the window's Edit does. */
+    | { type: 'addComment'; handle: string; text: string; requestId: number; id?: string }
     | { type: 'resolveComment'; id: string }
     | { type: 'deleteComment'; id: string }
     | { type: 'diagnoseBinding'; handle: string; name: string }

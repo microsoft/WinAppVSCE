@@ -178,6 +178,9 @@ export const PROPERTIES_FRAGMENT = `
             el.propsHeader.appendChild(buildSourceLink(payload.source));
         }
 
+        const comment = buildCommentBlock(payload.handle);
+        if (comment) { el.propsHeader.appendChild(comment); }
+
         const references = buildReferences(payload.references);
         if (references) { el.propsHeader.appendChild(references); }
 
@@ -518,10 +521,40 @@ export const PROPERTIES_FRAGMENT = `
             badge.appendChild(name);
         }
         host.appendChild(badge);
+        host.appendChild(buildHeaderActions(shown));
 
         const path = ancestorPath(shown);
         if (path.length) { host.appendChild(buildBreadcrumb(path)); }
         return host;
+    }
+
+    /** The window's header buttons: Show in tree while Comments is showing, and Comment. */
+    function buildHeaderActions(handle) {
+        const actions = document.createElement('div');
+        actions.className = 'props-actions';
+        if (state.view === 'comments') {
+            const reveal = document.createElement('button');
+            reveal.type = 'button';
+            reveal.className = 'pbtn';
+            reveal.textContent = 'Show in tree';
+            reveal.title = 'Show this element in the visual tree';
+            reveal.addEventListener('click', function () {
+                setView('tree');
+                revealHandle(handle);
+            });
+            actions.appendChild(reveal);
+        }
+        if (state.caps.canEdit && state.properties && state.properties.handle === handle) {
+            const add = document.createElement('button');
+            add.type = 'button';
+            add.className = 'pbtn';
+            add.textContent = 'Comment';
+            add.title = 'Comment on this element';
+            add.setAttribute('aria-label', 'Add comment');
+            add.addEventListener('click', function () { openCommentBox(handle); });
+            actions.appendChild(add);
+        }
+        return actions;
     }
 
     /** The element the property rows describe, and so the one their editors change. */
@@ -1100,16 +1133,42 @@ export const PROPERTIES_FRAGMENT = `
         templateBinding: 'TMPL', customMarkup: 'MARKUP',
     };
 
-    const KIND_LABELS = {
-        text: 'Text',
-        bool: 'True / False',
-        enum: 'One of a set',
-        color: 'Color',
-        fields: 'Separate fields',
-        resource: 'A resource key',
-        binding: 'A binding',
-        xbind: 'An x:Bind expression',
-    };
+    /** The window's KIND choices, in its order. Every literal editor sits under Literal. */
+    const KIND_CHOICES = [
+        { value: 'literal', label: 'Literal' },
+        { value: 'themeResource', label: '{ThemeResource}' },
+        { value: 'staticResource', label: '{StaticResource}' },
+        { value: 'binding', label: '{Binding}' },
+        { value: 'xbind', label: '{x:Bind}' },
+    ];
+    const LITERAL_KINDS = ['text', 'bool', 'enum', 'color', 'fields'];
+
+    /** The literal editor the property's type calls for. */
+    function literalKind(prop) {
+        return kindsFor(prop).find(function (k) { return LITERAL_KINDS.includes(k); }) || 'text';
+    }
+
+    /** Whether a resource edit on this property uses {ThemeResource}. */
+    function resourceTheme(prop, handle) {
+        const key = editKey(handle, prop.name);
+        const choice = state.editorChoice[key];
+        if (choice && choice.theme !== undefined) { return choice.theme; }
+        const assigned = state.assigned[key];
+        return assigned ? !!assigned.theme : prop.authoredKind === 'themeResource';
+    }
+
+    /** The KIND choice an editor kind is shown under. */
+    function kindChoiceOf(kind, prop, handle) {
+        if (kind === 'resource') { return resourceTheme(prop, handle) ? 'themeResource' : 'staticResource'; }
+        return kind === 'binding' || kind === 'xbind' ? kind : 'literal';
+    }
+
+    /** The caption the window puts over each literal editor. */
+    function literalCaption(kind, prop) {
+        if (kind === 'color') { return 'COLOR'; }
+        if (kind === 'fields') { return 'FIELDS'; }
+        return kind === 'text' && prop.editKind === 'number' ? 'NUMBER' : 'VALUE';
+    }
 
     /** Comma-grouped values (Thickness, Point, GridLength) get per-field boxes. */
     function fieldNamesFor(prop) {

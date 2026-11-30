@@ -16,7 +16,7 @@ export function getDevToolsStyles(nonce: string): string {
 * { box-sizing: border-box; }
 
 ${getSharedControlStyles({
-    fieldSelectors: ['.filter', '.prop-filter', '.pfield', '.comment-compose-text', '.pdrop-btn'],
+    fieldSelectors: ['.filter', '.prop-filter', '.pfield', '.comment-box-text', '.pdrop-btn'],
     primaryButtonSelectors: ['.pbtn.primary'],
     secondaryButtonSelectors: ['.pbtn'],
     colorSwatchSelectors: ['.pswatch'],
@@ -709,20 +709,70 @@ select.pfield { font-family: var(--vscode-font-family); }
 
 /* ───────── Comments ───────── */
 
-.comment {
-    margin-bottom: 8px;
-    padding: 8px 10px;
-    border-left: 2px solid var(--vscode-focusBorder);
-    border-radius: 0 4px 4px 0;
-    background: var(--vscode-editorWidget-background);
+.comments-count {
+    margin: 0 4px 6px;
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
 }
-.comment.resolved { border-left-color: var(--vscode-charts-green, var(--vscode-descriptionForeground)); opacity: 0.75; }
-.comment.stale { border-left-color: var(--vscode-editorWarning-foreground); }
-.comment-el { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 11px; color: var(--vscode-descriptionForeground); }
-.comment-text { margin: 4px 0; white-space: pre-wrap; font-size: 12px; }
-.comment-meta { font-size: 10px; color: var(--vscode-descriptionForeground); }
+.comments-caption {
+    margin: 10px 4px 6px;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    color: var(--vscode-descriptionForeground);
+}
+.comments-offscreen {
+    margin: 12px 4px 0;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+.comment { margin-bottom: 4px; border-radius: 4px; }
+.comment-body {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.comment-body:hover { background: var(--vscode-list-hoverBackground); }
+.comment-body:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+/* Filled while the element is on screen, hollow while it is not, as in the window. */
+.comment-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-top: 5px;
+    border-radius: 50%;
+    border: 1px solid var(--vscode-descriptionForeground);
+}
+.comment-dot.live { background: var(--vscode-focusBorder); border-color: var(--vscode-focusBorder); }
+.comment-main { display: flex; flex-direction: column; min-width: 0; }
+.comment-text {
+    font-size: 13px;
+    white-space: pre-wrap;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.comment.resolved .comment-text { text-decoration: line-through; color: var(--vscode-disabledForeground); }
+.comment-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 3px; font-size: 11px; }
+.comment-el { color: var(--vscode-descriptionForeground); }
+.comment-where { color: var(--vscode-textLink-foreground); }
+.comment-absent {
+    padding: 0 5px;
+    font-size: 10px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 3px;
+    color: var(--vscode-descriptionForeground);
+}
 .comment-diagnostic {
-    margin-top: 2px;
+    margin: 0 8px 2px 24px;
     font-size: 11px;
     color: var(--vscode-editorWarning-foreground, var(--vscode-descriptionForeground));
 }
@@ -731,45 +781,38 @@ select.pfield { font-family: var(--vscode-font-family); }
     font-size: 12px;
     color: var(--vscode-errorForeground);
 }
-.comment-source {
-    margin-top: 4px;
-    padding: 0;
-    border: none;
-    background: none;
-    font: inherit;
-    font-size: 10px;
-    color: var(--vscode-textLink-foreground);
-    cursor: pointer;
-    text-align: left;
-}
-.comment-source:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
-.comment-actions { display: flex; gap: 6px; margin-top: 6px; }
+.comment-actions { display: flex; gap: 10px; margin: 0 0 4px 24px; }
+.comment-actions .plink { font-size: 11px; }
 
-.comment-compose {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-bottom: 12px;
-    padding: 8px 10px;
+.props-actions { display: flex; gap: 6px; grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+.comment-box { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 10px; }
+.comment-box-text { width: 100%; min-height: 56px; max-height: 120px; resize: vertical; font-size: 12px; }
+.comment-box-status { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.comment-card {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    gap: 10px;
+    align-items: start;
+    margin: 6px 0 10px;
+    padding: 10px 12px;
     border: 1px solid var(--vscode-panel-border);
-    border-radius: 4px;
+    border-radius: 6px;
+    background: var(--vscode-editorWidget-background);
 }
-.comment-compose-target {
-    font-family: Consolas, 'Cascadia Mono', monospace;
-    font-size: 11px;
-    color: var(--vscode-descriptionForeground);
+.comment-card-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets', var(--vscode-font-family);
+    font-size: 10px;
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
 }
-.comment-compose-error {
-    font-size: 11px;
-    color: var(--vscode-errorForeground);
-}
-.comment-compose-text {
-    width: 100%;
-    resize: vertical;
-    font-size: 12px;
-}
-.comment-compose .pbtn { align-self: flex-start; }
-.comment-compose .pbtn[disabled] { opacity: 0.5; cursor: default; }
+.comment-card-text { font-size: 13px; white-space: pre-wrap; }
+.comment-card-meta { font-size: 11px; color: var(--vscode-descriptionForeground); word-break: break-all; }
 
 .pbtn.needs-confirm { border-color: var(--vscode-editorWarning-foreground); }
 
@@ -824,7 +867,8 @@ select.pfield { font-family: var(--vscode-font-family); }
 .lay-why { margin-top: 6px; font-size: 11px; color: var(--vscode-foreground); }
 
 /* Identity header: what the selection is, then how you got to it. */
-.props-identity { margin-bottom: 6px; }
+.props-identity { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; margin-bottom: 6px; }
+.props-identity > :not(.props-actions) { grid-column: 1; }
 .props-identity:empty { display: none; }
 
 .props-badge {

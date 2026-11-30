@@ -13,12 +13,11 @@ export const COMMENTS_FRAGMENT = `
             : null;
         el.commentsHost.textContent = '';
         el.commentsHost.removeAttribute('role');
-        updateCompose();
 
-        const open = state.comments.filter(function (c) { return c.status === 'open'; }).length;
-        el.commentsBadge.textContent = String(open);
+        const open = state.comments.filter(function (c) { return c.status === 'open'; });
+        el.commentsBadge.textContent = String(open.length);
         // Hidden at zero so "no comments" reads as absence, not as a zero score.
-        el.commentsBadge.classList.toggle('hidden', open === 0);
+        el.commentsBadge.classList.toggle('hidden', open.length === 0);
 
         if (state.commentStoreError) {
             const problem = document.createElement('div');
@@ -30,65 +29,151 @@ export const COMMENTS_FRAGMENT = `
             return;
         }
 
-        if (state.comments.length === 0) {
+        const count = document.createElement('div');
+        count.className = 'comments-count';
+        count.textContent = open.length + ' open';
+        el.commentsHost.appendChild(count);
+
+        const resolved = state.comments.filter(function (c) { return c.status === 'resolved'; });
+        if (open.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'props-empty';
-            empty.textContent = 'No UI comments yet. Pick an element and add one.';
+            empty.textContent = resolved.length
+                ? 'No open comments (' + resolved.length + ' resolved). See them all with \u2018winapp devtools comments list --all\u2019.'
+                : 'No comments for this app yet. Pick an element and use Comment in its header; they are saved in your '
+                    + 'project. An agent can read them with \u2018winapp devtools comments list --status open --json\u2019.';
             el.commentsHost.appendChild(empty);
-            if (keep) { (el.composeText.disabled ? el.tabComments : el.composeText).focus(); }
-            return;
         }
 
-        el.commentsHost.setAttribute('role', 'list');
-        el.commentsHost.setAttribute('aria-label', 'UI comments');
-        for (const comment of state.comments) {
-            el.commentsHost.appendChild(buildComment(comment));
+        // Open comments under their file, then the resolved ones, as the window lists them.
+        const list = document.createElement('div');
+        list.setAttribute('role', 'list');
+        list.setAttribute('aria-label', 'UI comments');
+        const files = [];
+        for (const comment of open) {
+            const key = comment.file ? fileLabel(comment.file) : '(source not resolved)';
+            if (files.indexOf(key) === -1) { files.push(key); }
+        }
+        for (const key of files) {
+            list.appendChild(commentCaption(key));
+            for (const comment of open) {
+                if ((comment.file ? fileLabel(comment.file) : '(source not resolved)') === key) {
+                    list.appendChild(buildComment(comment));
+                }
+            }
+        }
+        if (resolved.length) {
+            list.appendChild(commentCaption('RESOLVED (' + resolved.length + ')'));
+            for (const comment of resolved) { list.appendChild(buildComment(comment)); }
+        }
+        if (list.childNodes.length) { el.commentsHost.appendChild(list); }
+
+        const offscreen = open.filter(function (c) { return !c.handle && c.anchored !== false; }).length;
+        if (offscreen) {
+            const note = document.createElement('div');
+            note.className = 'comments-offscreen';
+            note.textContent = offscreen === 1
+                ? '1 of these isn\u2019t on this screen right now, so it has no marker in the app.'
+                : offscreen + ' of these aren\u2019t on this screen right now, so they have no marker in the app.';
+            el.commentsHost.appendChild(note);
         }
         if (keep) { restoreCommentFocus(keep); }
     }
 
-    /** Same action on the same comment, else the next comment's first action, else the compose box. */
+    function commentCaption(text) {
+        const caption = document.createElement('div');
+        caption.className = 'comments-caption';
+        caption.setAttribute('role', 'heading');
+        caption.setAttribute('aria-level', '3');
+        caption.textContent = text;
+        return caption;
+    }
+
+    /** Same action on the same comment, else the next comment's first action, else the tab. */
     function restoreCommentFocus(keep) {
         const buttons = Array.from(el.commentsHost.querySelectorAll('[data-action]'));
         const mine = buttons.filter(function (b) { return b.dataset.commentId === keep.id; });
         const target = mine.find(function (b) { return b.dataset.action === keep.action; })
-            || mine[0] || buttons[0] || el.composeText;
+            || mine[0] || buttons[0] || el.tabComments;
         target.focus();
     }
 
     function commentButton(comment, action, label, subject) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'pbtn';
+        button.className = 'plink';
         button.textContent = label;
         button.dataset.commentId = comment.id;
         button.dataset.action = action;
-        button.setAttribute('aria-label', label + ' comment on ' + subject);
+        button.setAttribute('aria-label', label + ': ' + subject);
         return button;
     }
 
+    /** Why an open comment has no marker, in the window's words. */
+    function absentLabel(comment) {
+        return comment.anchored === false ? 'not linked to source' : 'not on this screen';
+    }
+
+    function commentWhere(comment) {
+        if (!comment.file) { return ''; }
+        return fileLabel(comment.file) + (comment.line ? ':' + comment.line : '');
+    }
+
     function buildComment(comment) {
+        const done = comment.status === 'resolved';
+        const live = !done && !!comment.handle;
+        const subject = (comment.text || '').length > 40 ? comment.text.slice(0, 40) + '\u2026' : (comment.text || '');
         const box = document.createElement('div');
-        box.className = 'comment' + (comment.status && comment.status !== 'open' ? ' ' + comment.status : '');
+        box.className = 'comment' + (done ? ' resolved' : '');
         box.setAttribute('role', 'listitem');
-        const subject = comment.element || comment.automationId || 'element';
 
-        const element = document.createElement('div');
-        element.className = 'comment-el';
-        element.textContent = comment.element || comment.automationId || '(element)';
-        box.appendChild(element);
+        const body = document.createElement('button');
+        body.type = 'button';
+        body.className = 'comment-body';
+        body.dataset.commentId = comment.id;
+        body.dataset.action = 'select';
+        body.title = live ? 'Select this element'
+            : done ? '' : 'Marker unavailable: ' + absentLabel(comment) + '. Use the actions on the row';
+        const where = commentWhere(comment);
+        body.setAttribute('aria-label', [comment.text || '', comment.element].filter(Boolean).join(' \u00B7 ')
+            + (where ? ', ' + where : '') + (done ? ', resolved' : live ? '' : ', ' + absentLabel(comment)));
 
-        const text = document.createElement('div');
+        const dot = document.createElement('span');
+        dot.className = 'comment-dot' + (live ? ' live' : '');
+        dot.setAttribute('aria-hidden', 'true');
+        body.appendChild(dot);
+
+        const main = document.createElement('span');
+        main.className = 'comment-main';
+        const text = document.createElement('span');
         text.className = 'comment-text';
         text.textContent = comment.text || '';
-        box.appendChild(text);
+        main.appendChild(text);
 
-        const meta = document.createElement('div');
+        const meta = document.createElement('span');
         meta.className = 'comment-meta';
-        const bits = [comment.status || 'open'];
-        if (comment.requiresConfirmation) { bits.push('needs confirmation'); }
-        meta.textContent = bits.join(' \\u00B7 ');
-        box.appendChild(meta);
+        if (!done && !live) {
+            const chip = document.createElement('span');
+            chip.className = 'comment-absent';
+            chip.textContent = absentLabel(comment);
+            meta.appendChild(chip);
+        }
+        if (comment.element) {
+            const element = document.createElement('span');
+            element.className = 'comment-el';
+            element.textContent = comment.element;
+            meta.appendChild(element);
+        }
+        if (where) {
+            const at = document.createElement('span');
+            at.className = 'comment-where';
+            at.textContent = where;
+            meta.appendChild(at);
+        }
+        main.appendChild(meta);
+        body.appendChild(main);
+        body.addEventListener('click', function () { goToComment(comment); });
+        box.appendChild(body);
 
         if (comment.diagnostic) {
             // The reason a comment is unplaced is the thing to fix, so it is shown, not just flagged.
@@ -98,84 +183,184 @@ export const COMMENTS_FRAGMENT = `
             box.appendChild(note);
         }
 
+        const actions = document.createElement('div');
+        actions.className = 'comment-actions';
         if (comment.file) {
-            // The native window prints this as plain text. In an editor it can
-            // be the thing you actually wanted: the declaration, open.
-            const source = document.createElement('button');
-            source.type = 'button';
-            source.className = 'comment-source';
-            source.textContent = comment.line
-                ? fileLabel(comment.file) + ':' + comment.line
-                : fileLabel(comment.file);
+            const source = commentButton(comment, 'source', 'Open source', subject);
             source.title = 'Open ' + comment.file;
             source.addEventListener('click', function () {
                 vscode.postMessage({ type: 'goToSource', file: comment.file, line: comment.line });
             });
-            box.appendChild(source);
+            actions.appendChild(source);
         }
-
-        const actions = document.createElement('div');
-        actions.className = 'comment-actions';
-
-        if (comment.handle) {
-            const reveal = commentButton(comment, 'reveal', 'Show in tree', subject);
-            reveal.setAttribute('aria-label', 'Show ' + subject + ' in tree');
-            reveal.addEventListener('click', function () {
-                showComposeError('');
-                if (nodeForHandle(comment.handle)) {
-                    setView('tree');
-                    selectHandle(comment.handle);
-                    revealHandle(comment.handle);
-                } else {
-                    // Not loaded (outside Just my XAML, or deeper than the first read); the host fetches it.
-                    vscode.postMessage({ type: 'revealElement', handle: comment.handle });
-                }
-            });
-            actions.appendChild(reveal);
-        }
-
         if (comment.status === 'open') {
             const resolve = commentButton(comment, 'resolve', 'Resolve', subject);
-            resolve.addEventListener('click', function () {
-                vscode.postMessage({ type: 'resolveComment', id: comment.id });
-            });
+            resolve.title = 'Mark this comment resolved';
+            resolve.addEventListener('click', function () { resolveComment(comment.id); });
             actions.appendChild(resolve);
         }
-
         const remove = commentButton(comment, 'delete', 'Delete', subject);
+        remove.title = 'Delete this comment (not the same as resolving it)';
         remove.addEventListener('click', function () {
             vscode.postMessage({ type: 'deleteComment', id: comment.id });
         });
         actions.appendChild(remove);
-
         box.appendChild(actions);
         return box;
     }
 
-    // A comment is anchored to an element, so composing without a selection
-    // would produce an orphan note the engine cannot re-find later. A draft
-    // stays pinned to the element it was started on.
-    function updateCompose() {
-        if (el.composeText.value.trim() === '') { state.composeHandle = null; }
-        const pinned = state.composeHandle;
-        const handle = pinned || state.selected;
-        const node = handle ? nodeForHandle(handle) : null;
-        if (pinned && !node) {
-            el.composeTarget.textContent = 'The element this draft was for is gone. Copy or clear the text to comment on another element.';
-            el.composeText.disabled = state.composePending !== null;
-            el.composeAdd.disabled = true;
+    /** Selects the comment's element and stays on Comments; an element not on screen says so instead. */
+    function goToComment(comment) {
+        if (comment.status === 'open' && comment.handle) {
+            if (nodeForHandle(comment.handle)) {
+                selectHandle(comment.handle);
+            } else {
+                // Not loaded (outside Just my XAML, or deeper than the first read); the host fetches it.
+                vscode.postMessage({ type: 'revealElement', handle: comment.handle, keepView: true });
+            }
+            setStatus('Selected the element for ' + comment.id, 'info');
             return;
         }
-        const hasTarget = !!node && state.caps.canEdit;
-        let target = hasTarget
-            ? 'On ' + (node.name ? node.name + ' (' + shortTypeName(node.type) + ')' : shortTypeName(node.type))
-            : 'Select an element in the visual tree to comment on it.';
-        if (hasTarget && pinned && pinned !== state.selected) {
-            target += '. Draft started here; clear it to comment on the selected element.';
+        setStatus('That element isn\u2019t on this screen right now. '
+            + (comment.file ? 'Its actions are on the row.' : 'This comment has no source file.'), 'info');
+    }
+
+    function resolveComment(id) {
+        setStatus('Resolving ' + id + '\u2026', 'info');
+        vscode.postMessage({ type: 'resolveComment', id: id });
+    }
+
+    // ───────────────── the selected element's comment, under Source ─────────────────
+
+    const COMMENT_HINT = 'Enter to save \u00B7 Shift+Enter for a new line \u00B7 Esc to close';
+
+    /** The element's open comment, so the pane edits it rather than starting a second one. */
+    function elementComment(handle) {
+        return state.comments.find(function (c) { return c.status === 'open' && !!handle && c.handle === handle; }) || null;
+    }
+
+    function openCommentBox(handle) {
+        state.commentBox = { handle: handle, editing: true, status: '' };
+        renderProperties();
+        const text = el.propsHeader.querySelector('.comment-box-text');
+        if (text) { text.focus(); }
+    }
+
+    /** The window's comment box or saved-comment card for the shown element, or null for neither. */
+    function buildCommentBlock(handle) {
+        if (!state.caps.canEdit || !handle) { return null; }
+        if (state.commentBox && state.commentBox.handle !== handle) { state.commentBox = null; }
+        const draft = state.commentDrafts[handle];
+        if (!state.commentBox && draft !== undefined) {
+            state.commentBox = {
+                handle: handle, editing: true,
+                status: 'Your unsaved comment is back. Press Enter to save it, or Esc to discard it.',
+            };
         }
-        el.composeTarget.textContent = target;
-        el.composeText.disabled = !hasTarget || state.composePending !== null;
-        el.composeAdd.disabled = !hasTarget || state.composePending !== null || el.composeText.value.trim() === '';
+        const existing = elementComment(handle);
+        if (state.commentBox && state.commentBox.editing) { return commentEditor(handle, existing, state.commentBox, draft); }
+        return existing ? commentCard(existing, handle) : null;
+    }
+
+    function commentEditor(handle, existing, box, draft) {
+        const host = document.createElement('div');
+        host.className = 'comment-box';
+        const text = document.createElement('textarea');
+        text.className = 'comment-box-text';
+        text.rows = 3;
+        text.placeholder = 'Comment on this element\u2026';
+        text.setAttribute('aria-label', 'Comment');
+        text.dataset.draft = '#comment';
+        text.value = draft !== undefined ? draft : existing ? existing.text : '';
+        text.readOnly = !!state.commentSaving && state.commentSaving.handle === handle;
+        text.addEventListener('input', function () { state.commentDrafts[handle] = text.value; });
+        text.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                delete state.commentDrafts[handle];
+                state.commentBox = null;
+                renderProperties();
+                return;
+            }
+            if (event.key !== 'Enter' || event.shiftKey) { return; }
+            event.preventDefault();
+            const value = text.value;
+            if (text.readOnly || !value.trim()) { return; }
+            state.commentDrafts[handle] = value;
+            state.commentSaving = { requestId: ++state.commentRequest, handle: handle };
+            box.status = 'Saving\u2026';
+            vscode.postMessage({
+                type: 'addComment', handle: handle, text: value.trim(),
+                requestId: state.commentSaving.requestId, id: existing ? existing.id : undefined,
+            });
+            renderProperties();
+        });
+        host.appendChild(text);
+        const status = document.createElement('div');
+        status.className = 'comment-box-status';
+        status.setAttribute('role', 'status');
+        status.setAttribute('aria-live', 'polite');
+        status.textContent = box.status || COMMENT_HINT;
+        host.appendChild(status);
+        return host;
+    }
+
+    function commentCard(comment, handle) {
+        const card = document.createElement('div');
+        card.className = 'comment-card';
+
+        const icon = document.createElement('span');
+        icon.className = 'comment-card-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = '\uE90A';
+        card.appendChild(icon);
+
+        const main = document.createElement('div');
+        main.className = 'comment-card-main';
+        const text = document.createElement('div');
+        text.className = 'comment-card-text';
+        text.textContent = comment.text || '';
+        main.appendChild(text);
+        const meta = document.createElement('div');
+        meta.className = 'comment-card-meta';
+        meta.textContent = 'Open \u00B7 ' + comment.id;
+        main.appendChild(meta);
+        card.appendChild(main);
+
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'plink';
+        edit.textContent = 'Edit';
+        edit.setAttribute('aria-label', 'Edit comment');
+        edit.addEventListener('click', function () { openCommentBox(handle); });
+        card.appendChild(edit);
+
+        const resolve = document.createElement('button');
+        resolve.type = 'button';
+        resolve.className = 'pbtn';
+        resolve.textContent = '\u2713 Resolve';
+        resolve.setAttribute('aria-label', 'Resolve comment');
+        resolve.addEventListener('click', function () { resolveComment(comment.id); });
+        card.appendChild(resolve);
+        return card;
+    }
+
+    /** Answers a save from the comment box; another element's box may be open by now. */
+    function commentSaved(requestId, failure) {
+        const saving = state.commentSaving;
+        if (!saving || saving.requestId !== requestId) { return; }
+        state.commentSaving = null;
+        const box = state.commentBox && state.commentBox.handle === saving.handle ? state.commentBox : null;
+        if (failure) {
+            if (box) { box.status = 'Couldn\u2019t save the comment: ' + failure; }
+            else { setStatus('Couldn\u2019t save the comment: ' + failure, 'error'); }
+        } else {
+            delete state.commentDrafts[saving.handle];
+            if (box) { state.commentBox = null; }
+            setStatus('Comment saved.', 'info');
+        }
+        renderProperties();
     }
 
     function nodeForHandle(handle) {
@@ -187,35 +372,6 @@ export const COMMENTS_FRAGMENT = `
         }
         for (const root of state.roots) { walk(root); }
         return found;
-    }
-
-    el.composeText.addEventListener('input', function () {
-        if (!state.composeHandle && el.composeText.value.trim() !== '') { state.composeHandle = state.selected; }
-        updateCompose();
-    });
-
-    el.composeAdd.addEventListener('click', function () {
-        const text = el.composeText.value.trim();
-        const handle = state.composeHandle || state.selected;
-        if (!text || !handle || state.composePending !== null) { return; }
-        showComposeError('');
-        // The draft stays until the host confirms the add; a failure must not
-        // throw away what the user typed.
-        state.composePending = ++state.composeRequest;
-        updateCompose();
-        vscode.postMessage({ type: 'addComment', handle: handle, text: text, requestId: state.composePending });
-    });
-
-    function commentAdded() {
-        state.composePending = null;
-        el.composeText.value = '';
-        state.composeHandle = null;
-        updateCompose();
-    }
-
-    function showComposeError(text) {
-        el.composeError.textContent = text || '';
-        el.composeError.classList.toggle('hidden', !text);
     }
 
     function renderSurfaces() {

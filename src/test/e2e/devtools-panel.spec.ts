@@ -293,11 +293,40 @@ test('switching to the Comments tab shows the comments view @winui-app', async (
 
     await frame.locator('#tab-comments').click();
     await expect(frame.locator('#comments-viewport')).toBeVisible();
-    await expect(frame.locator('#compose-add')).toBeVisible();
+    await expect(frame.locator('#comments-host')).toBeVisible();
 
     // Return to the tree so a retry of a later test starts from the default view.
     await frame.locator('#tab-tree').click();
     await expect(frame.locator(TREE_VIEWPORT)).toBeVisible();
+});
+
+test('a comment added from the header shows as a card and in the list, and Edit replaces it @winui-app', async () => {
+    test.setTimeout(180_000);
+    const frame = await devToolsFrame();
+    await frame.locator('#filter').fill('FixtureHeading');
+    await frame.locator('.tree-row', { hasText: 'FixtureHeading' }).last().click();
+    await expect(frame.locator('#props-header .props-name')).toHaveText('#FixtureHeading');
+
+    const note = `E2E note ${Date.now()}`;
+    await frame.locator('#props-header').getByRole('button', { name: 'Add comment' }).click();
+    const box = frame.locator('#props-header .comment-box-text');
+    await box.fill(note);
+    await box.press('Enter');
+    const card = frame.locator('#props-header .comment-card');
+    await expect(card.locator('.comment-card-text')).toHaveText(note, { timeout: 30_000 });
+
+    await frame.locator('#tab-comments').click();
+    const row = frame.locator('#comments-host .comment', { hasText: note });
+    await expect(row.locator('.comment-dot.live')).toHaveCount(1);
+
+    await card.getByRole('button', { name: 'Edit comment' }).click();
+    await box.fill(note + ' (edited)');
+    await box.press('Enter');
+    await expect(card.locator('.comment-card-text')).toHaveText(note + ' (edited)', { timeout: 60_000 });
+
+    await frame.locator('#comments-host .comment', { hasText: note }).getByRole('button', { name: /^Delete:/ }).click();
+    await expect(frame.locator('#comments-host .comment', { hasText: note })).toHaveCount(0, { timeout: 30_000 });
+    await frame.locator('#tab-tree').click();
 });
 
 test('cancelling a staged literal and returning to Binding preserves the live binding @winui-app', async () => {
@@ -310,14 +339,14 @@ test('cancelling a staged literal and returning to Binding preserves the live bi
     await row.locator('.pvalue').click();
     const kind = row.getByRole('combobox', { name: 'Kind of value for Text' });
     await kind.click();
-    await row.getByRole('option', { name: 'Text', exact: true }).click();
+    await row.getByRole('option', { name: 'Literal', exact: true }).click();
     await row.getByRole('textbox', { name: 'Text', exact: true }).fill('do not write');
     await row.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(row.locator('.pvalue')).toHaveText('Bound fixture');
     await kind.click();
-    await row.getByRole('option', { name: 'Text', exact: true }).click();
+    await row.getByRole('option', { name: 'Literal', exact: true }).click();
     await kind.click();
-    await row.getByRole('option', { name: 'A binding', exact: true }).click();
+    await row.getByRole('option', { name: '{Binding}', exact: true }).click();
     await expect(row.locator('.pstaged')).toHaveCount(0);
     const read = spawnSync(devToolsCliPath(), ['devtools', 'get-property', 'FixtureBoundLabel', 'Text',
         '-a', 'SmokeFixture', '--json'], { encoding: 'utf8' });
@@ -394,7 +423,7 @@ async function chooseKind(row: ReturnType<Awaited<ReturnType<typeof devToolsFram
 test('assigning a resource key changes the app, and Restore original puts it back @winui-app', async () => {
     const frame = await devToolsFrame();
     const row = await openProperty(frame, 'FixtureResourceLabel', 'Foreground');
-    await chooseKind(row, 'Foreground', 'A resource key');
+    await chooseKind(row, 'Foreground', '{StaticResource}');
     const key = row.getByRole('combobox', { name: 'Foreground resource key' });
     await key.fill('FixtureAltBrush');
     await key.press('Enter');
@@ -407,7 +436,7 @@ test('assigning a resource key changes the app, and Restore original puts it bac
 test('an unknown resource key is refused and leaves the value alone @winui-app', async () => {
     const frame = await devToolsFrame();
     const row = await openProperty(frame, 'FixtureResourceLabel', 'Foreground');
-    await chooseKind(row, 'Foreground', 'A resource key');
+    await chooseKind(row, 'Foreground', '{StaticResource}');
     const key = row.getByRole('combobox', { name: 'Foreground resource key' });
     await key.fill('NoSuchFixtureKey');
     await key.press('Enter');
@@ -420,7 +449,7 @@ test('installing a binding over a literal, then restoring it @winui-app', async 
     const frame = await devToolsFrame();
     const original = JSON.parse(readLiveProperty('FixtureHeading', 'Text')).properties[0].value as string;
     const row = await openProperty(frame, 'FixtureHeading', 'Text');
-    await chooseKind(row, 'Text', 'A binding');
+    await chooseKind(row, 'Text', '{Binding}');
     await row.getByRole('textbox', { name: 'Text binding path' }).fill('Editable');
     await row.getByRole('button', { name: 'Apply binding to Text' }).click();
     await expect.poll(() => readLiveProperty('FixtureHeading', 'Text'), { timeout: 30_000 }).toContain('Editable value');
@@ -450,7 +479,7 @@ test('a binding path that reads a secret is refused, with the reason under the p
     const frame = await devToolsFrame();
     const original = JSON.parse(readLiveProperty('FixtureHeading', 'Text')).properties[0].value as string;
     const row = await openProperty(frame, 'FixtureHeading', 'Text');
-    await chooseKind(row, 'Text', 'A binding');
+    await chooseKind(row, 'Text', '{Binding}');
     await row.getByRole('textbox', { name: 'Text binding path' }).fill('Password');
     await row.getByRole('button', { name: 'Apply binding to Text' }).click();
     await expect(row.getByRole('alert')).toContainText(/secret|password/i, { timeout: 30_000 });
@@ -476,7 +505,7 @@ test('switching an x:Bind to a {Binding}, then restoring the x:Bind @winui-app',
 test('the resource key box suggests keys that fit the property @winui-app', async () => {
     const frame = await devToolsFrame();
     const row = await openProperty(frame, 'FixtureResourceLabel', 'Foreground');
-    await chooseKind(row, 'Foreground', 'A resource key');
+    await chooseKind(row, 'Foreground', '{StaticResource}');
     const options = row.locator('datalist option');
     await expect.poll(async () => (await options.evaluateAll(list => list.map(o => (o as HTMLOptionElement).value))), { timeout: 30_000 })
         .toEqual(expect.arrayContaining(['FixtureAccentBrush', 'FixtureAltBrush']));
@@ -485,7 +514,7 @@ test('the resource key box suggests keys that fit the property @winui-app', asyn
 test('a binding path is checked as you type, and an unresolved one warns before Apply @winui-app', async () => {
     const frame = await devToolsFrame();
     const row = await openProperty(frame, 'FixtureHeading', 'Text');
-    await chooseKind(row, 'Text', 'A binding');
+    await chooseKind(row, 'Text', '{Binding}');
     const pathBox = row.getByRole('textbox', { name: 'Text binding path' });
     await pathBox.fill('NoSuchProp');
     await expect(row.locator('.ppath-verdict')).toContainText('no NoSuchProp on', { timeout: 30_000 });

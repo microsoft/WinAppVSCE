@@ -189,6 +189,10 @@ body.vscode-high-contrast-light { color-scheme: light; }
     background: var(--vscode-list-activeSelectionBackground);
     color: var(--vscode-list-activeSelectionForeground);
 }
+.custom-dropdown-item.disabled {
+    cursor: default;
+    opacity: 0.5;
+}
 ` : '',
 
         colorSwatchSelectors ? COLOR_PICKER_STYLES : '',

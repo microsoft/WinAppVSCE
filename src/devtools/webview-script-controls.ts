@@ -74,9 +74,10 @@ export const CONTROLS_FRAGMENT = `
         if (onTree) {
             vscode.postMessage({ type: 'commentsHidden' });
         } else {
-            updateCompose();
             vscode.postMessage({ type: 'loadComments' });
         }
+        // The header's Show in tree is offered only while Comments is showing.
+        renderProperties();
     }
 
     function showFocusNotice(text) {

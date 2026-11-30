@@ -98,6 +98,7 @@ interface CommentListResult {
         file?: string;
         uri?: string;
         line?: number;
+        anchor?: string;
         placed?: boolean;
     }[];
 }
@@ -516,7 +517,7 @@ export class DevToolsPanel {
         });
     }
 
-    private async revealPickedElement(handle: string, revealPanel = true): Promise<void> {
+    private async revealPickedElement(handle: string, revealPanel = true, keepView = false): Promise<void> {
         this.selectedHandle = handle;
         if (revealPanel) { this.panel.reveal(this.panel.viewColumn, false); }
         if (!findTreeNode(this.lastTree, handle)) {
@@ -537,7 +538,7 @@ export class DevToolsPanel {
             this.postTree();
         }
         if (this.selectedHandle !== handle) { return; }
-        if (revealPanel) { this.post({ type: 'selectHandle', handle }); }
+        if (revealPanel) { this.post({ type: 'selectHandle', handle, keepView }); }
         await this.loadProperties(handle);
     }
 
@@ -596,6 +597,18 @@ export class DevToolsPanel {
             // The engine's failure is generic; the store itself says why (read-only, corrupt).
             const problem = await this.cli.commentStoreProblem(this.sourceRoot).catch(() => undefined);
             return problem ? `${problem} The comment was not saved.` : message;
+        }
+    }
+
+    /** The protocol cannot replace a comment, so Edit uses the CLI writer, as the window does. */
+    private async editComment(handle: string, id: string, text: string): Promise<string | undefined> {
+        if (this.processId === undefined) { return 'Not connected to the app, so the comment cannot be anchored.'; }
+        try {
+            await this.cli.run(['devtools', 'comments', 'add', '--from-element', handle, '--app', String(this.processId),
+                '-t', text, '--id', id, '--source-root', this.sourceRoot], this.sourceRoot);
+            return undefined;
+        } catch (err) {
+            return err instanceof Error ? err.message : String(err);
         }
     }
 
@@ -668,10 +681,11 @@ export class DevToolsPanel {
                     text: row.text,
                     status: row.status,
                     element: row.element,
-                    handle: row.handle,
+                    // An off-screen comment's handle is "0", which selects nothing.
+                    handle: row.placed && row.handle && row.handle !== '0' ? row.handle : undefined,
+                    anchored: !!row.anchor,
                     file: row.file || row.uri,
                     line: row.line,
-                    requiresConfirmation: row.placed === false,
                 })) ?? [];
                 if (!this.connected) { return; }
                 const changed = JSON.stringify(comments) !== this.lastLiveCommentsJson;
@@ -686,8 +700,8 @@ export class DevToolsPanel {
                         ...comment,
                         file: detail.file ?? comment.file,
                         line: detail.line ?? comment.line,
-                        diagnostic: comment.requiresConfirmation || detail.requiresConfirmation
-                            ? detail.diagnostic : undefined,
+                        requiresConfirmation: detail.requiresConfirmation,
+                        diagnostic: !comment.handle || detail.requiresConfirmation ? detail.diagnostic : undefined,
                     } : comment;
                 });
             } else {
@@ -1038,7 +1052,7 @@ export class DevToolsPanel {
 
             case 'revealElement':
                 try {
-                    await this.revealPickedElement(message.handle);
+                    await this.revealPickedElement(message.handle, true, message.keepView === true);
                 } catch (error) {
                     this.log(`Revealing a commented element failed: ${error}`);
                     this.post({
@@ -1116,7 +1130,9 @@ export class DevToolsPanel {
                     this.post({ type: 'commentError', requestId: message.requestId, message: 'Not connected to the app, so the comment cannot be anchored.' });
                     return;
                 }
-                const failure = await this.addComment(client, message.handle, message.text);
+                const failure = message.id
+                    ? await this.editComment(message.handle, message.id, message.text)
+                    : await this.addComment(client, message.handle, message.text);
                 if (failure) {
                     this.log(`Comment.add failed: ${failure}`);
                     this.post({ type: 'commentError', requestId: message.requestId, message: failure });
@@ -1134,6 +1150,7 @@ export class DevToolsPanel {
                     } else {
                         await this.cli.changeComment(this.sourceRoot, message.id, 'resolve');
                     }
+                    this.post({ type: 'commentResolved', id: message.id });
                 } catch (err) {
                     const text = err instanceof Error ? err.message : String(err);
                     this.log(`Comment.resolve failed: ${text}`);
