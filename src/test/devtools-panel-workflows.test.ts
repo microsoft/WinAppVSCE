@@ -517,7 +517,7 @@ test('an app with no XAML source shows the raw tree with an explanation, not an 
     assert.match(tree.tree.notice ?? '', /no XAML source information/);
 });
 
-test('the window picker names windows by title and adds windows opened later', async t => {
+test('the window picker names windows by title and adds a window when Surface.changed says one opened', async t => {
     const pid = 870300 + process.pid;
     let surfaces = [{ name: 'main', window: '11', active: true }];
     const engine = await FakeDevToolsEngine.start(pid, {
@@ -531,11 +531,32 @@ test('the window picker names windows by title and adds windows opened later', a
     panel.visible = true;
     panel.receive({ type: 'ready' });
     await until(() => panel.messages.some(m => m.type === 'surfaces'));
+    assert.ok(engine.received.some(m => m.method === 'Surface.enable'));
     surfaces = [...surfaces, { name: 'second', window: '22', active: false }];
+    engine.emit('Surface.changed', { origin: null, reason: 'added', surfaceCount: 2, activeSurface: 'main' });
     await until(() => panel.messages.some(m => m.type === 'surfaces' && m.surfaces.length === 2));
     const latest = panel.messages.filter(m => m.type === 'surfaces').at(-1);
     assert.ok(latest?.type === 'surfaces');
     assert.deepEqual(latest.surfaces.map(s => s.title), ['BBFixture', 'BBFixture 2']);
+});
+
+test('Comment.changed re-reads the list, so a comment added outside the panel appears', async t => {
+    const pid = 870350 + process.pid;
+    let rows: Record<string, unknown>[] = [];
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: { 'Comment.list': () => ({ total: rows.length, placed: 0, comments: rows }) },
+    });
+    t.mock.method(DevToolsCli.prototype, 'comments', async () => []);
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    assert.ok(engine.received.some(m => m.method === 'Comment.enable'));
+    rows = [{ id: 'c9', text: 'from the toolbar', status: 'open', element: 'Button', file: '', uri: '', anchor: 'a', line: 1, placed: false, handle: '0' }];
+    engine.emit('Comment.changed', { origin: null, reason: 'added', id: 'c9', total: 1 });
+    await until(() => panel.messages.some(m => m.type === 'comments' && m.comments.some(c => c.id === 'c9')));
 });
 
 test('a failed comment add explains a read-only store instead of a generic failure', async t => {

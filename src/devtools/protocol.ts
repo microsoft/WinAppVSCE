@@ -251,6 +251,22 @@ export interface PropertyChangedEvent {
     origin?: string;
 }
 
+/** A comment was added, edited, resolved or deleted; `reason` and `id` only when exactly one changed. */
+export interface CommentChangedEvent {
+    origin: string | null;
+    reason?: 'added' | 'updated' | 'resolved' | 'deleted';
+    id?: string;
+    total: number;
+}
+
+/** An app window opened or closed, or the active one changed. */
+export interface SurfaceChangedEvent {
+    origin: string | null;
+    reason?: 'added' | 'removed' | 'active';
+    surfaceCount: number;
+    activeSurface: string;
+}
+
 export interface InspectorOpenRequestedEvent {
     view: 'inspect' | 'comments';
     handle?: string;
@@ -268,6 +284,8 @@ export interface DevToolsEventMap {
     'Overlay.stateChanged': Record<string, unknown>;
     'Inspector.openRequested': InspectorOpenRequestedEvent;
     'Reactor.changed': ReactorChangedEvent;
+    'Comment.changed': CommentChangedEvent;
+    'Surface.changed': SurfaceChangedEvent;
 }
 
 export type DevToolsEventName = keyof DevToolsEventMap;
@@ -303,6 +321,7 @@ export const USED_METHODS = [
     'Comment.add',
     'Comment.resolve',
     'Comment.delete',
+    'Comment.enable',
     'Binding.diagnose',
     'Binding.capture',
     'Binding.walk',
@@ -321,6 +340,7 @@ export const USED_METHODS = [
     'Overlay.layout',
     'Surface.list',
     'Surface.setActive',
+    'Surface.enable',
 ] as const;
 
 /** Events this client subscribes to. Also diffed by the schema-drift check. */
@@ -334,6 +354,8 @@ export const USED_EVENTS: DevToolsEventName[] = [
     'Overlay.stateChanged',
     'Inspector.openRequested',
     'Reactor.changed',
+    'Comment.changed',
+    'Surface.changed',
 ];
 
 /** One call that puts back what a resource or binding edit replaced; run them in order. */

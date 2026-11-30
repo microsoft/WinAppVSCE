@@ -50,11 +50,8 @@ const TREE_REFRESH_DEBOUNCE_MS = 300;
 /** A burst of Reactor renders reloads the Component section once. */
 const REACTOR_REFRESH_DEBOUNCE_MS = 250;
 
-/** New windows raise no protocol event, so the window list is re-read this often. */
-const SURFACE_POLL_MS = 3000;
-
-/** Window titles come from a CLI process, so they are re-read at most this often. */
-const WINDOW_TITLE_REFRESH_MS = 10000;
+/** Tree captions are live text with no change event, so the webview re-reads them this often. */
+const CAPTION_POLL_MS = 3000;
 
 /**
  * The engine builds a headless app's overlay with the toolbar shown. Builds the
@@ -145,9 +142,8 @@ export class DevToolsPanel {
     private reactorRefreshTimer: NodeJS.Timeout | undefined;
     private keepToolbarHidden = false;
     private connectedAt = 0;
-    private surfacePoll: NodeJS.Timeout | undefined;
+    private captionPoll: NodeJS.Timeout | undefined;
     private readonly windowTitles = new Map<string, string>();
-    private windowTitlesAt = 0;
     private lastSurfacesJson = '';
     private readonly comments: PanelComments;
     private lastLayoutJson = '';
@@ -174,7 +170,6 @@ export class DevToolsPanel {
             client: () => this.client,
             connected: () => this.connected,
             disposed: () => this.disposed,
-            panelVisible: () => this.panel.visible,
             post: message => this.post(message),
             log: message => this.log(message),
             reportError: error => this.reportError(error),
@@ -377,8 +372,7 @@ export class DevToolsPanel {
             if (now) { this.onOverlayStateChanged(this.client, now); }
         }
         this.startPropertyPoll();
-        this.startSurfacePoll();
-        this.comments.startPoll();
+        this.startCaptionPoll();
 
         await this.refreshTree();
         await this.refreshSurfaces();
@@ -455,6 +449,11 @@ export class DevToolsPanel {
         });
 
         // A state change, render or unmount can change what the Component section shows.
+        client.on('Comment.changed', () => this.comments.refreshQuietly(false));
+        client.on('Surface.changed', () => {
+            void this.refreshSurfaces().catch(error => this.log(`Surface.list failed: ${error}`));
+        });
+
         client.on('Reactor.changed', () => {
             if (!this.selectedHandle) { return; }
             if (this.reactorRefreshTimer) { clearTimeout(this.reactorRefreshTimer); }
@@ -608,9 +607,7 @@ export class DevToolsPanel {
         const surfaces = result.surfaces ?? [];
         // HWNDs mean nothing to a person; titles only matter once there is a choice to make.
         const untitled = surfaces.some(entry => entry.window && !this.windowTitles.has(entry.window));
-        if (surfaces.length > 1 && untitled && this.processId !== undefined
-            && Date.now() - this.windowTitlesAt >= WINDOW_TITLE_REFRESH_MS) {
-            this.windowTitlesAt = Date.now();
+        if (surfaces.length > 1 && untitled && this.processId !== undefined) {
             for (const [hwnd, title] of await this.cli.windowTitles(this.processId, this.sourceRoot)) {
                 this.windowTitles.set(hwnd, title);
             }
@@ -627,22 +624,22 @@ export class DevToolsPanel {
         this.post({ type: 'surfaces', surfaces: payload });
     }
 
-    private startSurfacePoll(): void {
-        if (this.surfacePoll) { return; }
-        this.surfacePoll = setInterval(() => {
+    private startCaptionPoll(): void {
+        if (this.captionPoll) { return; }
+        this.captionPoll = setInterval(() => {
             if (this.disposed || !this.connected || !this.panel.visible) { return; }
             this.post({ type: 'refreshCaptions' });
-            void this.refreshSurfaces().catch(error => this.log(`Surface.list failed: ${error}`));
-        }, SURFACE_POLL_MS);
+        }, CAPTION_POLL_MS);
     }
 
-    private stopSurfacePoll(): void {
-        if (!this.surfacePoll) { return; }
-        clearInterval(this.surfacePoll);
-        this.surfacePoll = undefined;
+    private stopCaptionPoll(): void {
+        if (!this.captionPoll) { return; }
+        clearInterval(this.captionPoll);
+        this.captionPoll = undefined;
     }
 
-    /** Coalesces bursts of tree-change events into a single reload. */    private scheduleTreeRefresh(): void {
+    /** Coalesces bursts of tree-change events into a single reload. */
+    private scheduleTreeRefresh(): void {
         if (this.refreshTimer) { clearTimeout(this.refreshTimer); }
         this.refreshTimer = setTimeout(() => {
             this.refreshTimer = undefined;
@@ -682,7 +679,6 @@ export class DevToolsPanel {
             this.rawFallback = rawFallback;
             this.lastTree = nodes;
             this.postTree();
-            void this.refreshSurfaces().catch(error => this.log(`Surface.list failed: ${error}`));
             if (this.selectedHandle && !findTreeNode(nodes, this.selectedHandle)) {
                 await this.revealPickedElement(this.selectedHandle, false);
             }
@@ -1116,9 +1112,8 @@ export class DevToolsPanel {
             this.reactorRefreshTimer = undefined;
         }
 
-        this.comments.stopPoll();
         this.stopPropertyPoll();
-        this.stopSurfacePoll();
+        this.stopCaptionPoll();
         if (this.client) {
             const client = this.client;
             this.client = undefined;

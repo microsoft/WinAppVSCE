@@ -306,6 +306,16 @@ test('a comment added from the header shows as a card and in the list, and Edit 
     const row = frame.locator('#comments-host .comment', { hasText: note });
     await expect(row.locator('.comment-dot.live')).toHaveCount(1);
 
+    // Added outside the panel: Comment.changed brings it in, with no poll behind it.
+    const outside = `CLI note ${Date.now()}`;
+    const added = spawnSync(devToolsCliPath(), ['devtools', 'comments', 'add', 'FixtureButton', '-a', 'SmokeFixture', '--text', outside],
+        { encoding: 'utf8', timeout: 60_000 });
+    expect(added.status, added.stderr).toBe(0);
+    const outsideRow = frame.locator('#comments-host .comment', { hasText: outside });
+    await expect(outsideRow).toHaveCount(1, { timeout: 10_000 });
+    await outsideRow.getByRole('button', { name: /^Delete:/ }).click();
+    await expect(outsideRow).toHaveCount(0, { timeout: 10_000 });
+
     await card.getByRole('button', { name: 'Edit comment' }).click();
     await box.fill(note + ' (edited)');
     await box.press('Enter');

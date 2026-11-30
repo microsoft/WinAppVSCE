@@ -55,6 +55,8 @@
       "Overlay.getState",
       "Surface.list",
       "Surface.setActive",
+      "Surface.enable",
+      "Surface.disable",
       "Overlay.enable",
       "Overlay.disable",
       "Window.open",
@@ -93,7 +95,9 @@
       "Comment.list",
       "Comment.add",
       "Comment.resolve",
-      "Comment.delete"
+      "Comment.delete",
+      "Comment.enable",
+      "Comment.disable"
     ],
     "events": [
       "VisualTree.changed",
@@ -104,7 +108,9 @@
       "Property.changed",
       "Overlay.stateChanged",
       "Reactor.changed",
-      "Inspector.openRequested"
+      "Inspector.openRequested",
+      "Comment.changed",
+      "Surface.changed"
     ],
     "access": {
       "DevTools.negotiate": "read",
@@ -136,6 +142,8 @@
       "Overlay.getState": "read",
       "Surface.list": "read",
       "Surface.setActive": "ui",
+      "Surface.enable": "read",
+      "Surface.disable": "read",
       "Overlay.enable": "read",
       "Overlay.disable": "read",
       "Window.open": "ui",
@@ -174,7 +182,9 @@
       "Comment.list": "read",
       "Comment.add": "mutation",
       "Comment.resolve": "mutation",
-      "Comment.delete": "mutation"
+      "Comment.delete": "mutation",
+      "Comment.enable": "read",
+      "Comment.disable": "read"
     }
   },
   "methods": [
@@ -495,6 +505,28 @@
       },
       "result": {
         "$ref": "#/$defs/SurfaceSetActiveResult"
+      }
+    },
+    {
+      "name": "Surface.enable",
+      "capability": "Surface",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Surface.disable",
+      "capability": "Surface",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
       }
     },
     {
@@ -925,6 +957,28 @@
       "result": {
         "$ref": "#/$defs/CommentDeleteResult"
       }
+    },
+    {
+      "name": "Comment.enable",
+      "capability": "Comment",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Comment.disable",
+      "capability": "Comment",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
     }
   ],
   "events": [
@@ -989,6 +1043,20 @@
       "capability": "Inspector",
       "params": {
         "$ref": "#/$defs/InspectorOpenRequestedEvent"
+      }
+    },
+    {
+      "name": "Comment.changed",
+      "capability": "Comment",
+      "params": {
+        "$ref": "#/$defs/CommentChangedEvent"
+      }
+    },
+    {
+      "name": "Surface.changed",
+      "capability": "Surface",
+      "params": {
+        "$ref": "#/$defs/SurfaceChangedEvent"
       }
     }
   ],
@@ -2945,6 +3013,73 @@
         },
         "layoutOwner": {
           "type": "string"
+        }
+      }
+    },
+    "CommentChangedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "total"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "added",
+            "updated",
+            "resolved",
+            "deleted"
+          ],
+          "description": "Missing when more than one comment changed at once; read Comment.list."
+        },
+        "id": {
+          "type": "string",
+          "description": "The comment that changed, when exactly one did."
+        },
+        "total": {
+          "type": "integer",
+          "description": "Open comments now, as Comment.list reports."
+        }
+      }
+    },
+    "SurfaceChangedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "surfaceCount",
+        "activeSurface"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "added",
+            "removed",
+            "active"
+          ],
+          "description": "Missing when surfaces were both added and removed; read Surface.list."
+        },
+        "surfaceCount": {
+          "type": "integer"
+        },
+        "activeSurface": {
+          "type": "string",
+          "description": "The active surface's name, as Surface.list reports it."
         }
       }
     },

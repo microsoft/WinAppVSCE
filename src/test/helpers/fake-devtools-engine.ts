@@ -51,8 +51,10 @@ const DEFAULT_METHODS = [
     'Comment.add',
     'Comment.resolve',
     'Comment.delete',
+    'Comment.enable',
     'Surface.list',
     'Surface.setActive',
+    'Surface.enable',
     'HotReload.setProperty',
 ];
 
@@ -265,6 +267,8 @@ export class FakeDevToolsEngine {
                     'Property.changed',
                     'Focus.changed',
                     'Inspector.openRequested',
+                    'Comment.changed',
+                    'Surface.changed',
                 ],
                 access: {},
             }),

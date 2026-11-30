@@ -7,11 +7,6 @@ import { DevToolsClient } from './devtools-client';
 import { DevToolsCli } from './devtools-cli';
 import { CommentPayload, ExtensionToWebviewMessage, WebviewToExtensionMessage } from './devtools-types';
 
-/** How often the list is re-read while the Comments tab is showing; the protocol has no comment event. */
-const COMMENT_POLL_MS = 1500;
-/** How often the tab badge is refreshed while the tree tab is showing. */
-const COMMENT_BACKGROUND_POLL_MS = 6000;
-
 /** The fields of the engine's `Comment.list` rows the panel uses. */
 interface CommentListResult {
     comments?: {
@@ -36,7 +31,6 @@ export interface CommentsHost {
     client(): DevToolsClient | undefined;
     connected(): boolean;
     disposed(): boolean;
-    panelVisible(): boolean;
     post(message: ExtensionToWebviewMessage): void;
     log(message: string): void;
     reportError(error: unknown): void;
@@ -48,8 +42,6 @@ type CommentMessage = Extract<WebviewToExtensionMessage,
 export class PanelComments {
     /** Whether the Comments tab is showing. */
     visible = false;
-    private poll: NodeJS.Timeout | undefined;
-    private ticks = 0;
     private refreshing = false;
     private lastJson = '';
     private lastLiveJson = '';
@@ -69,26 +61,9 @@ export class PanelComments {
         if (this.visible) { this.refreshQuietly(); }
     }
 
-    refreshQuietly(): void {
-        void this.refresh().catch(error => this.host.reportError(error));
-    }
-
-    /** Polled fast while the tab shows and slowly otherwise, so the badge stays current. */
-    startPoll(): void {
-        if (this.poll) { return; }
-        const slowEvery = Math.max(1, Math.round(COMMENT_BACKGROUND_POLL_MS / COMMENT_POLL_MS));
-        this.poll = setInterval(() => {
-            // Offline, the list comes from a CLI process, so it is re-read only on demand.
-            if (this.host.disposed() || !this.host.panelVisible() || !this.host.connected()) { return; }
-            if (!this.visible && ++this.ticks % slowEvery !== 0) { return; }
-            void this.refresh(false).catch(error => this.host.reportError(error));
-        }, COMMENT_POLL_MS);
-    }
-
-    stopPoll(): void {
-        if (!this.poll) { return; }
-        clearInterval(this.poll);
-        this.poll = undefined;
+    /** Also how `Comment.changed` lands: the engine says something changed, and the list says what. */
+    refreshQuietly(force = true): void {
+        void this.refresh(force).catch(error => this.host.reportError(error));
     }
 
     /** Reads the list from the engine while connected, else from the CLI; posts only changes unless forced. */
@@ -161,7 +136,6 @@ export class PanelComments {
         switch (message.type) {
             case 'loadComments':
                 this.visible = true;
-                this.startPoll();
                 await this.refresh(true);
                 return;
 
