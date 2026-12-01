@@ -791,7 +791,7 @@ function findChildByLocalName(
     if (openEnd < 0 || xml[openEnd - 1] === '/') { return null; }
     const closeStart = xml.lastIndexOf('</', parent.end - 1);
     if (closeStart <= openEnd) { return null; }
-    const namePattern = new RegExp(`^<(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}(?=[\\s/>])`);
+    const namePattern = new RegExp(`^<(?:[^\\s/>:]+:)?${escapeRegex(localName)}(?=[\\s/>])`);
     return findDirectChildElementBounds(xml, openEnd + 1, closeStart)
         .find(child => namePattern.test(xml.substring(child.start, child.end))) ?? null;
 }

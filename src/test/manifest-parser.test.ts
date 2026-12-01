@@ -1363,6 +1363,12 @@ describe('CDATA preservation on edit (#152)', () => {
         assert.ok(trickyResult.includes('<SplashScreen-Docs><SplashScreen-Note>n</SplashScreen-Note></SplashScreen-Docs>'));
         assert.ok(!trickyResult.includes('uap:SplashScreen'));
         assert.ok(parseManifest(trickyResult));
+
+        // Any valid prefix works, e.g. a hyphenated alias for the UAP namespace.
+        const aliased = xml.replace(/uap:/g, 'app-uap:').replace('xmlns:uap=', 'xmlns:app-uap=');
+        const aliasedResult = remove(aliased, 'badgeLogo');
+        assert.ok(!aliasedResult.includes('LockScreen'));
+        assert.ok(parseManifest(aliasedResult));
     });
 
     it('ignores "<!--" inside a processing instruction', () => {
