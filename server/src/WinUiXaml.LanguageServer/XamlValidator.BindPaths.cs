@@ -311,6 +311,16 @@ internal static partial class XamlValidator
             return;
         }
 
+        // x:Bind sees only the underlying ValueTuple fields, so point a C# element name at its ItemN.
+        if (current.GetMembers(baseName).OfType<IFieldSymbol>().FirstOrDefault() is
+            { IsExplicitlyNamedTupleElement: true, CorrespondingTupleField: { } itemField })
+        {
+            diagnostics.Add(Diag(doc, badSpan, SeverityWarning, UnknownBindMemberCode,
+                $"'{baseName}' is a C# tuple element name that x:Bind cannot see. Use '{itemField.Name}'.",
+                new DiagnosticData { Bad = baseName, Suggestions = [itemField.Name] }));
+            return;
+        }
+
         diagnostics.Add(Diag(doc, badSpan, SeverityWarning, UnknownBindMemberCode,
             $"'{baseName}' is not a member of '{current.Name}' bound by x:Bind.",
             SuggestData(

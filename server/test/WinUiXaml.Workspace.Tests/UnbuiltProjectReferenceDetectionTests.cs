@@ -149,6 +149,24 @@ public sealed class UnbuiltProjectReferenceDetectionTests
     }
 
     [Fact]
+    public void WithClassNameKeepsBindingDiagnosticsSetting()
+    {
+        // Dropping the flag would hide WMC1510 in AOT projects after the first XML-only edit.
+        var resolution = new XamlResolution(
+            @"C:\src\App\MainWindow.xaml",
+            @"C:\src\App\App.csproj",
+            className: null,
+            classSymbol: null,
+            Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Probe"),
+            System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.IAssemblySymbol>.Empty,
+            System.Collections.Immutable.ImmutableArray<string>.Empty,
+            applicationDefinitionPath: null,
+            bindingDiagnosticsEnabled: true);
+
+        Assert.True(resolution.WithClassName("App.MainWindow").BindingDiagnosticsEnabled);
+    }
+
+    [Fact]
     public void AHealthyResolutionReportsNoUnresolvedReferences()
     {
         var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Probe");

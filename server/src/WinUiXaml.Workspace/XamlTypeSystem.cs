@@ -1067,7 +1067,7 @@ namespace WinUiXaml.Workspace
                          !contextuallyAccessible &&
                          !rootNonPublic) ||
                         member.IsStatic ||
-                        member is IFieldSymbol { IsExplicitlyNamedTupleElement: true } ||
+                        (member is IFieldSymbol { IsExplicitlyNamedTupleElement: true } && !IsValueTupleItemField(member)) ||
                         (member.IsImplicitlyDeclared && !IsValueTupleItemField(member)))
                     {
                         continue;
@@ -1092,7 +1092,7 @@ namespace WinUiXaml.Workspace
         }
 
         /// <summary>Roslyn marks tuple ItemN fields implicit; only Item1-Item7 are real ValueTuple fields (later ones sit under Rest).</summary>
-        /// <remarks>Explicit element names (Count) are C#-only, so the WinUI compiler rejects them and they are excluded above.</remarks>
+        /// <remarks>Other explicit element names (Count) are C#-only, so the WinUI compiler rejects them and they are excluded above.</remarks>
         private static bool IsValueTupleItemField(ISymbol member) =>
             member is IFieldSymbol { ContainingType.IsTupleType: true, Name: "Item1" or "Item2" or "Item3" or "Item4" or "Item5" or "Item6" or "Item7" };
 
@@ -1108,7 +1108,7 @@ namespace WinUiXaml.Workspace
             }
 
             var seenNames = new HashSet<string>(StringComparer.Ordinal);
-            var seenSignatures = new HashSet<(string Name, int Arity)>();
+            var yielded = new List<IMethodSymbol>();
             foreach (var t in SelfAndBases(type))
             {
                 var methods = t.GetMembers().OfType<IMethodSymbol>()
@@ -1128,7 +1128,7 @@ namespace WinUiXaml.Workspace
                 {
                     if (!seenNames.Contains(method.Name))
                     {
-                        seenSignatures.Add((method.Name, method.Parameters.Length));
+                        yielded.Add(method);
                         yield return method;
                     }
                 }
@@ -1139,8 +1139,8 @@ namespace WinUiXaml.Workspace
                 }
             }
 
-            // SelfAndBases stops before object. The WinUI compiler finds object's public methods on
-            // class and struct receivers, unless an overload with the same parameter count hides them.
+            // SelfAndBases stops before object. The WinUI compiler also finds object's public methods on
+            // class and struct receivers, even beside overloads, so skip only overrides (same parameter types).
             if (type.TypeKind == TypeKind.Interface)
             {
                 yield break;
@@ -1150,12 +1150,18 @@ namespace WinUiXaml.Workspace
                          .GetMembers().OfType<IMethodSymbol>())
             {
                 if (method is { MethodKind: MethodKind.Ordinary, IsStatic: false, DeclaredAccessibility: Accessibility.Public } &&
-                    !seenSignatures.Contains((method.Name, method.Parameters.Length)))
+                    !yielded.Any(seen => HasSameSignature(seen, method)))
                 {
                     yield return method;
                 }
             }
         }
+
+        private static bool HasSameSignature(IMethodSymbol left, IMethodSymbol right) =>
+            left.Name == right.Name &&
+            left.Parameters.Length == right.Parameters.Length &&
+            left.Parameters.Zip(right.Parameters).All(pair =>
+                SymbolEqualityComparer.Default.Equals(pair.First.Type, pair.Second.Type));
 
         public IEnumerable<ISymbol> GetBindableStaticMembers(ITypeSymbol? type, ISymbol? accessWithin = null)
         {
