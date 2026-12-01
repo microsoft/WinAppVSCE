@@ -277,7 +277,7 @@ export function updateExtensionField(
         const tagName = /^<[^\s/>]+/.exec(openTag);
         const attrPattern = /\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/y;
         attrPattern.lastIndex = tagName ? tagName[0].length : 0;
-        const isTarget = (name: string): boolean => !name.startsWith('xmlns') && (name === attrName || name.endsWith(`:${attrName}`));
+        const isTarget = (name: string): boolean => name !== 'xmlns' && !name.startsWith('xmlns:') && (name === attrName || name.endsWith(`:${attrName}`));
         let attrMatch = attrPattern.exec(openTag);
         while (attrMatch && !isTarget(attrMatch[1])) {
             attrMatch = attrPattern.exec(openTag);

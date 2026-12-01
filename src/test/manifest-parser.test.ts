@@ -1225,6 +1225,10 @@ describe('repeated extension elements (#128, #151)', () => {
             assert.ok(result.includes('xmlns:EntryPoint="urn:x" DisplayEntryPoint="keep" Args=\'-EntryPoint="x" &gt; y\' EntryPoint="Tasks.New"'), String(elementPath));
             assert.ok(parseManifest(result));
         }
+        // Only real namespace declarations are skipped, not ordinary names that start with "xmlns".
+        const custom = XML_REPEATED.replace('<Task Type="timer" />', '<Task xmlnsMode="old" Type="timer" />');
+        const task1 = parseManifest(custom).applications[0].extensions[0].fields.find(f => f.label === 'Task.xmlnsMode');
+        assert.ok(updateExtensionField(custom, 0, 0, 'Task.xmlnsMode', 'new', false, task1?.elementPath).includes('xmlnsMode="new"'));
     });
 
     it('edits text after a ">" in the opening tag even without an element path', () => {
@@ -1349,6 +1353,16 @@ describe('CDATA preservation on edit (#152)', () => {
         assert.ok(noSplash.includes('<!-- Notes:'));
         assert.ok(noSplash.includes('configure tiles. -->\n      </uap:VisualElements>'), 'the splash line is removed whole');
         assert.ok(parseManifest(noSplash));
+
+        // Only the VisualElements child is removed: not look-alike names elsewhere, and a
+        // processing instruction mentioning the close tag doesn't end the element early.
+        const tricky = xml
+            .replace('<uap:VisualElements', '<Extensions><Extension Category="x"><SplashScreen-Docs><SplashScreen-Note>n</SplashScreen-Note></SplashScreen-Docs></Extension></Extensions>\n      <uap:VisualElements')
+            .replace('<uap:SplashScreen Image="Assets\\Splash.png"></uap:SplashScreen>', '<uap:SplashScreen Image="Assets\\Splash.png"><?doc </uap:SplashScreen>?></uap:SplashScreen>');
+        const trickyResult = remove(tricky, 'splashScreenImage');
+        assert.ok(trickyResult.includes('<SplashScreen-Docs><SplashScreen-Note>n</SplashScreen-Note></SplashScreen-Docs>'));
+        assert.ok(!trickyResult.includes('uap:SplashScreen'));
+        assert.ok(parseManifest(trickyResult));
     });
 
     it('ignores "<!--" inside a processing instruction', () => {

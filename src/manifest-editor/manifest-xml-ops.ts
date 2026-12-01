@@ -771,25 +771,29 @@ export function removeVisualAsset(xmlText: string, appIndex: number, veField: st
     }
 
     if (veField === 'badgeLogo' || veField === 'splashScreenImage') {
-        // Remove the entire LockScreen / SplashScreen element, leaving anything else on its line
+        // Remove the LockScreen / SplashScreen child of this app's VisualElements, leaving anything
+        // else on its line. Found structurally so look-alike names elsewhere are never matched.
         const localName = veField === 'badgeLogo' ? 'LockScreen' : 'SplashScreen';
-        const open = new RegExp(`<([a-zA-Z0-9]+:)?${localName}\\b`).exec(appXml);
-        if (!open) { return xmlText; }
-        const start = appRegion.start + open.index;
-        const gt = findTagEnd(xmlText, start);
-        if (gt < 0) { return xmlText; }
-        let end = gt + 1;
-        if (xmlText[gt - 1] !== '/') {
-            const closeTag = `</${open[1] ?? ''}${localName}`;
-            const close = xmlText.indexOf(closeTag, end);
-            const closeGt = close < 0 ? -1 : xmlText.indexOf('>', close);
-            if (closeGt < 0 || closeGt > appRegion.end) { return xmlText; }
-            end = closeGt + 1;
-        }
-        return removeElementSpan(xmlText, start, end);
+        const visualElements = findChildByLocalName(xmlText, appRegion, 'VisualElements');
+        const target = visualElements ? findChildByLocalName(xmlText, visualElements, localName) : null;
+        if (!target) { return xmlText; }
+        return removeElementSpan(xmlText, target.start, target.end);
     }
 
     return xmlText;
+}
+
+/** The first direct child element of `parent` whose local name is `localName`. */
+function findChildByLocalName(
+    xml: string, parent: { start: number; end: number }, localName: string,
+): { start: number; end: number } | null {
+    const openEnd = findTagEnd(xml, parent.start);
+    if (openEnd < 0 || xml[openEnd - 1] === '/') { return null; }
+    const closeStart = xml.lastIndexOf('</', parent.end - 1);
+    if (closeStart <= openEnd) { return null; }
+    const namePattern = new RegExp(`^<(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}(?=[\\s/>])`);
+    return findDirectChildElementBounds(xml, openEnd + 1, closeStart)
+        .find(child => namePattern.test(xml.substring(child.start, child.end))) ?? null;
 }
 
 /**
