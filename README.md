@@ -113,7 +113,7 @@ The **WinApp: Initialize Project** command has additional behavior: when no proj
 
 The extension provides a **custom `winapp` debug type** that launches your app with package identity and automatically attaches the appropriate debugger, all from a single **F5** press.
 
-You can press F5 without creating `launch.json` first: WinApp contributes a default configuration and prompts for the run target when needed. When a WinApp workspace has no launch configuration yet, an activation-time notification also offers to add the default entry to `.vscode/launch.json`.
+Add a WinApp configuration to `.vscode/launch.json` before pressing F5. When a WinApp workspace has none, a notification offers to add it, or in **Run and Debug** choose **create a launch.json file** and pick **WinApp**. Without it, VS Code picks the debugger from the file you have open, so F5 may use another debugger (such as C#'s) and skip WinApp, including DevTools.
 
 **How it works:**
 
@@ -215,7 +215,7 @@ You can press F5 without creating `launch.json` first: WinApp contributes a defa
 
 ### WinUI DevTools
 
-For a **WinUI 3 app**, **F5** also starts **WinUI DevTools**: a toolbar over the running app and a panel beside your code showing its live XAML tree. Inspect and edit properties, resources and bindings without rebuilding, pick an element on screen to find its markup, and leave review comments on elements. Reactor apps show their components and hooks. Set `devTools` in `launch.json` to `on`, `headless` or `off`; other app types launch without DevTools.
+For a **WinUI 3 app**, **F5** with a WinApp launch configuration also starts **WinUI DevTools**: a toolbar over the running app and a panel beside your code showing its live XAML tree. Inspect and edit properties, resources and bindings without rebuilding, pick an element on screen to find its markup, and leave review comments on elements. Reactor apps show their components and hooks. Set `devTools` in `launch.json` to `on`, `headless` or `off`; other app types launch without DevTools.
 
 See the [WinUI DevTools guide](docs/devtools.md) for how to use the panel, editing, comments, commands and troubleshooting.
 
@@ -461,7 +461,7 @@ For debugging, install the debugger extension that matches your app's language (
 | **Debugger doesn't attach** | The required debugger extension isn't installed. | Install the matching extension for your language — see [Supported debuggers](#integrated-debugging). |
 | **App launches but changes aren't visible** | `input` points at a build output folder, which WinApp launches as-is without building. | Point `input` at your `.csproj` or `.sln` so WinApp builds before launching, rebuild manually before pressing F5, or add a `preLaunchTask` (see the tip in [Integrated Debugging](#integrated-debugging)). |
 | **Certificate trust error when running** | The development certificate isn't installed or has expired. | Run **WinApp: Generate Certificate** and choose to also install it, or run **WinApp: Install Certificate** with your existing `.pfx` file. Both prompt for admin (UAC) when VS Code isn't elevated. |
-| **DevTools panel doesn't open on F5** | `devTools` is `off`, the app isn't a WinUI 3 app, or the CLI's saved default is off. | Set `"devTools": "on"` for a WinUI 3 app. If you requested DevTools for another app type, a warning explains why it was skipped. |
+| **DevTools panel doesn't open on F5** | There's no WinApp launch configuration, so F5 used another debugger; or `devTools` is `off`, the app isn't a WinUI 3 app, or the CLI's saved default is off. | Add a WinApp configuration to `launch.json` and set `"devTools": "on"` for a WinUI 3 app. If you requested DevTools for another app type, a warning explains why it was skipped. |
 | **DevTools panel opens but never connects** | The app is packaged and App execution aliases are off, or the app closed before DevTools attached. | Enable **App execution aliases** in Windows Settings and relaunch. The panel reports the reason it couldn't connect. |
 | **A property edit disappeared after rebuilding** | Edits in the property grid change the running app only. | Make the change in your XAML to keep it; the grid is for trying things out, not for authoring. |
 | **"Access denied" or permission errors** | Some operations (package registration) require elevation. Certificate install now prompts for admin automatically. | Approve the UAC prompt when it appears, or run VS Code as Administrator. |

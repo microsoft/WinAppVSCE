@@ -9,11 +9,12 @@ DevTools has two halves, and you can use either on its own:
 
 ## Get started
 
-1. Open a WinUI 3 project: a `.csproj` with `UseWinUI`, or a C++ `.vcxproj` that uses the Windows App SDK and has XAML pages.
-2. Press **F5**. The app starts with the toolbar over it, and the **WinUI DevTools** panel opens beside your code.
-3. Select an element in the tree, or click **Pick element** (Ctrl+Shift+C) and click something in the app.
+1. Open a WinUI 3 project.
+2. Add a WinApp launch configuration to `.vscode/launch.json`. Click **Yes** when WinApp offers to add one, or in **Run and Debug** choose **create a launch.json file** and pick **WinApp**. Without it, F5 may start the app with another debugger (such as C#'s), and DevTools won't start.
+3. Press **F5**. The app starts with the toolbar over it, and the **WinUI DevTools** panel opens beside your code.
+4. Select an element in the tree, or click **Pick element** (Ctrl+Shift+C) and click something in the app.
 
-To control DevTools from `launch.json`, set `devTools` in a `winapp` launch configuration:
+To control DevTools, set `devTools` in that `winapp` configuration:
 
 ```jsonc
 {
@@ -106,7 +107,7 @@ For a [Microsoft.UI.Reactor](https://github.com/microsoft/microsoft-ui-reactor) 
 
 | Problem | Likely cause | Fix |
 |---|---|---|
-| The panel doesn't open on F5 | `devTools` is `off`, the app isn't WinUI 3, or the CLI's saved default is off. | Set `"devTools": "on"` for a WinUI 3 app. For other app types, a warning explains why DevTools was skipped. |
+| The panel doesn't open on F5 | There's no WinApp launch configuration, so F5 used another debugger; or `devTools` is `off`, the app isn't WinUI 3, or the CLI's saved default is off. | Add a WinApp configuration to `launch.json` (see [Get started](#get-started)) and set `"devTools": "on"`. For other app types, a warning explains why DevTools was skipped. |
 | The panel opens but never connects | The app is packaged and App execution aliases are off, or the app closed before DevTools attached. | Turn on **App execution aliases** in Windows Settings and relaunch. The panel shows why it couldn't connect. |
 | The tree shows framework elements, not my XAML | DevTools attached after the app started, so there's no XAML source information. | Launch the app with DevTools from the start (F5). |
 | Protocol details | | The **WinUI DevTools** output channel logs the panel's traffic with the app. |
