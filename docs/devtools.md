@@ -1,8 +1,8 @@
 # WinUI DevTools
 
-WinUI DevTools in VS Code is the VS Code version of the [winapp CLI's DevTools](https://github.com/microsoft/winappCli/blob/main/docs/guides/devtools.md). It shows a running WinUI 3 app's live XAML tree beside your code. You can inspect and edit properties, resources and bindings, follow focus, find the markup behind something on screen, and leave review comments on elements.
+WinUI DevTools in VS Code is the VS Code version of the [WinApp CLI's DevTools](https://github.com/microsoft/winappCli/blob/main/docs/guides/devtools.md). It shows a running WinUI 3 app's live XAML tree beside your code. You can inspect and edit properties, resources and bindings, follow focus, find the markup behind something on screen, and leave review comments on elements.
 
-It uses the same DevTools engine as `winapp run --devtools`. The VS Code panel takes the place of the CLI's DevTools window, mirrors its layout and labels, and works alongside the `winapp devtools` commands (see [Use it with the winapp CLI](#use-it-with-the-winapp-cli)).
+It uses the same DevTools engine as `winapp run --devtools`. The VS Code panel takes the place of the CLI's DevTools window, mirrors its layout and labels, and works alongside the `winapp devtools` commands (see [Use it with the WinApp CLI](#use-it-with-the-winapp-cli)).
 
 DevTools has two halves, and you can use either on its own:
 
@@ -12,7 +12,7 @@ DevTools has two halves, and you can use either on its own:
 ## Get started
 
 1. Open a WinUI 3 project.
-2. Add a WinApp launch configuration to `.vscode/launch.json`. Click **Yes** when WinApp offers to add one, or in **Run and Debug** choose **create a launch.json file** and pick **WinApp**. Without it, F5 may start the app with another debugger (such as C#'s), and DevTools won't start.
+2. Add a WinApp launch configuration to `.vscode/launch.json`. Click **Yes** when WinApp offers to add one, or in **Run and Debug** choose **create a launch.json file** and pick **WinApp**. 
 3. Press **F5**. The app starts with the toolbar over it, and the **WinUI DevTools** panel opens beside your code.
 4. Select an element in the tree, or click **Pick element** (Ctrl+Shift+C) and click something in the app.
 
