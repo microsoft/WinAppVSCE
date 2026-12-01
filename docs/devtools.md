@@ -1,6 +1,8 @@
 # WinUI DevTools
 
-WinUI DevTools shows a running WinUI 3 app's live XAML tree inside VS Code. You can inspect and edit properties, resources and bindings, follow focus, find the markup behind something on screen, and leave review comments on elements. It uses the same engine as `winapp run --devtools`, so what you see matches the CLI's DevTools window.
+WinUI DevTools in VS Code is the VS Code version of the [winapp CLI's DevTools](https://github.com/microsoft/winappCli/blob/main/docs/guides/devtools.md). It shows a running WinUI 3 app's live XAML tree beside your code. You can inspect and edit properties, resources and bindings, follow focus, find the markup behind something on screen, and leave review comments on elements.
+
+It uses the same DevTools engine as `winapp run --devtools`. The VS Code panel takes the place of the CLI's DevTools window, mirrors its layout and labels, and works alongside the `winapp devtools` commands (see [Use it with the winapp CLI](#use-it-with-the-winapp-cli)).
 
 DevTools has two halves, and you can use either on its own:
 
@@ -32,19 +34,19 @@ To control DevTools, set `devTools` in that `winapp` configuration:
 | `headless` | DevTools with no toolbar over the app; the VS Code panel still works. Useful for demos and screenshots. |
 | `off` | No DevTools. |
 
-DevTools works with WinUI 3 apps only. WPF, Windows Forms, Electron and other app types still launch, without DevTools, and a warning explains why if you asked for it.
+DevTools works with WinUI 3 apps only. WPF, Windows Forms, Electron and other app types still launch, without DevTools.
 
-**Without a debugger.** DevTools doesn't need one. Set `"noDebug": true`, or use **Run Without Debugging** (Ctrl+F5), and you get the toolbar and the panel with no debugger extension involved.
+**DevTools continues to work if you are running without a debugger.** Set `"noDebug": true`, or use **Run Without Debugging** (Ctrl+F5), and you get the toolbar and the panel with no debugger extension involved.
 
-## The panel
+## DevTools Panel
 
 ### Visual tree
 
-| | |
+| Feature | Description |
 |---|---|
-| **Tree** | The live element tree. Hovering a row highlights the element in the app; selecting it selects it in the app too. Expand a truncated branch to load its children. |
-| **Filter** | Type to match element types, names and on-screen text; start with `#` to search names only. The selected element stays visible while filtering. |
-| **Pick element** (Ctrl+Shift+C) | Click an element in the running app to select it in the tree. Picking clears the filter; an element outside the tree, such as part of a control template, appears as an extra root. |
+| **Tree** | View your app's live element tree. Hover over a row to highlight the element in the app; select an element to select it in the app too. Expand a truncated branch to load its children. |
+| **Filter** | Type to match element types, names and on-screen text; start with `#` to search names only. |
+| **Pick element** (Ctrl+Shift+C) | Click an element in the running app to select it in the tree. |
 | **Track keyboard focus** | Follow focus as you tab through the app, for tab-order and accessibility bugs. |
 | **Layout adorners** | Draw margin, padding and alignment over the selected element, in the app and as a box model in the panel. |
 | **Just my XAML** | Hide framework-internal elements so the tree matches your markup. On by default. If the app has no XAML source information (DevTools attached after it started), the panel says so and shows the full tree. |
@@ -60,7 +62,7 @@ Select an element to see its properties. The header names the element and its an
 
 ### Editing
 
-Expand a property to edit it. The **KIND** menu chooses what the value is, as in the CLI's window:
+Expand a property to edit it. Similar to the WinApp CLI's DevTools Window, the KIND picker choose the type of value:
 
 | KIND | Editor |
 |---|---|
@@ -71,7 +73,7 @@ Expand a property to edit it. The **KIND** menu chooses what the value is, as in
 
 Choosing a different kind stages it; nothing changes in the app until you click **Apply**. **Restore original** puts back what an edit replaced, when the app could save it. A test value written through a binding has no undo; the panel shows the old value so you can write it back.
 
-Edits change the running app only. They don't write to your XAML; rebuild to keep a change.
+**Edits change the running app only.** They don't write to your XAML; rebuild to keep a change.
 
 ### Comments
 
@@ -87,6 +89,31 @@ Comments are saved in `.winapp/ui-comments.json` in the app's repository and fol
 
 For a [Microsoft.UI.Reactor](https://github.com/microsoft/microsoft-ui-reactor) app, tree rows show components, C# names and call sites, and **Just my XAML** becomes **Just my code**. The header links to the C# that created the element. A component section shows its props, hooks and handlers: edit a state hook live, or **Run** a handler that takes no argument. A property set in C# is reapplied when its component re-renders with a changed value, so a live edit to it can be overwritten.
 
+## Use it with the winapp CLI
+
+The panel and the `winapp devtools` commands talk to the same running app, so you can use both at once, from a terminal or an agent. Changes made through the commands show up in the panel:
+
+| From the CLI | In the panel |
+|---|---|
+| `winapp devtools set-property`, `set-resource` | The selected element's properties update. |
+| `winapp devtools comments add`, `update`, `delete` | The Comments tab, the badge and the element's card update right away. |
+| `winapp devtools set-state`, `rerender`, `invoke-handler` (Reactor) | The component section and the tree update. |
+| A window opening or closing in the app | The window picker updates. |
+
+Changes made in the panel are visible to the commands too, for example `winapp devtools get-property` reads a value you just edited. When more than one app has DevTools, add `-a <app>` to choose one.
+
+Useful commands while the panel is open:
+
+```powershell
+winapp devtools search Save                          # find elements by text, type or x:Name
+winapp devtools get-property SaveButton Content      # read a live value and where it came from
+winapp devtools diagnose-binding SaveButton Content  # explain a binding
+winapp devtools comments list                        # open comments, for you or an agent
+winapp devtools comments update <id> --status resolved --note "Fixed"
+```
+
+The winapp CLI guides cover more than this page: running DevTools without VS Code, Windows Sandbox, attaching to a running app, query targeting, comment storage, the protocol, and Reactor details. See [Inspect a WinUI app with DevTools](https://github.com/microsoft/winappCli/blob/main/docs/guides/devtools.md), [Advanced DevTools](https://github.com/microsoft/winappCli/blob/main/docs/guides/devtools-advanced.md) and [Inspect a Reactor app](https://github.com/microsoft/winappCli/blob/main/docs/guides/devtools-reactor.md).
+
 ## Commands
 
 | Command | What it does |
@@ -98,10 +125,8 @@ For a [Microsoft.UI.Reactor](https://github.com/microsoft/microsoft-ui-reactor) 
 
 ## Good to know
 
-- **One inspector.** VS Code takes over as the app's inspector, so the toolbar's inspect button, its comments list and **Open in DevTools** all open the VS Code panel instead of a separate window.
 - **The panel outlives the app.** When debugging stops, the panel stays open with live controls disabled and saved comments still available.
 - **Packaged apps** need **App execution aliases** turned on in Windows Settings for DevTools to attach.
-- **Bindings:** writing a test value through a binding, and restoring an app's original binding, need a .NET app.
 
 ## Troubleshooting
 
