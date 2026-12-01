@@ -859,6 +859,86 @@ internal static class XamlSemanticFacts
         }
     }
 
+    /// <summary>The resource-declared template an ElementName lookup leaves before finding name, or null when the target is statically known.</summary>
+    internal static XamlElement? FindHostDependentElementNameTemplate(
+        TextDocument document,
+        XamlNode? context,
+        string name,
+        XamlTypeSystem typeSystem)
+    {
+        var scopes = new List<XamlNode?> { context };
+        XamlElement? resourceTemplate = null;
+        for (var node = context; node is not null; node = node.Parent)
+        {
+            if (node is not XamlElement element ||
+                !IsNameScopeBoundary(element, typeSystem) ||
+                !IsWithinElementContent(context, element))
+            {
+                continue;
+            }
+
+            if (IsDeclaredInResources(element, typeSystem))
+            {
+                resourceTemplate = element;
+                break;
+            }
+
+            scopes.Add(element);
+        }
+
+        return resourceTemplate is not null &&
+            !scopes.Any(scope => EnumerateNamedElementsInScope(document, scope, typeSystem)
+                .Any(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal)))
+            ? resourceTemplate
+            : null;
+    }
+
+    /// <summary>True when a template is a resource, so the scope it is instantiated in is not its XML parent.</summary>
+    private static bool IsDeclaredInResources(XamlElement template, XamlTypeSystem typeSystem)
+    {
+        for (var node = template.Parent; node is not null; node = node.Parent)
+        {
+            if (node is not XamlElement element)
+            {
+                continue;
+            }
+
+            if (IsResourceDictionaryScope(element, typeSystem) ||
+                IsResourceDictionaryPropertyScope(element, typeSystem))
+            {
+                return true;
+            }
+
+            if (IsNameScopeBoundary(element, typeSystem))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when a resource template can only be used inside this document's element tree.</summary>
+    internal static bool IsDocumentLocalResource(XamlElement resourceTemplate, XamlTypeSystem typeSystem)
+    {
+        if (typeSystem.Capabilities.FrameworkElement is not { } frameworkElement)
+        {
+            return false;
+        }
+
+        for (var node = resourceTemplate.Parent; node is not null; node = node.Parent)
+        {
+            if (node is XamlElement { Name.IsDotted: false } element &&
+                ResolveElementType(element, typeSystem) is { } type &&
+                XamlTypeSystem.IsAssignableTo(type, frameworkElement))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal static INamedTypeSymbol? ResolveNamedElementTypeInScope(
         TextDocument document,
         XamlNode? context,

@@ -130,9 +130,10 @@ public class XamlRenameTests
         const string source = """
             namespace Microsoft.UI.Xaml
             {
-                public class FrameworkElement { public string Name { get; set; } = ""; }
+                public class FrameworkElement { public string Name { get; set; } = ""; public ResourceDictionary Resources { get; set; } = new(); }
                 public class UIElement : FrameworkElement { }
                 public class Setter { }
+                public class Style { }
                 public class FrameworkTemplate { }
                 public class DataTemplate : FrameworkTemplate { }
                 public class ResourceDictionary { }
@@ -158,6 +159,9 @@ public class XamlRenameTests
                 }
                 public class TextBox : Microsoft.UI.Xaml.UIElement { }
                 public class Button : Microsoft.UI.Xaml.UIElement { }
+                public class Page : Microsoft.UI.Xaml.UIElement { }
+                public class StackPanel : Microsoft.UI.Xaml.UIElement { }
+                public class ControlTemplate : Microsoft.UI.Xaml.FrameworkTemplate { }
             }
             namespace Microsoft.UI.Xaml.Media.Animation
             {
@@ -550,6 +554,141 @@ public class XamlRenameTests
         var edit = XamlRename.Rename(doc, offset, "Root", CreateFrameworkTypeSystem());
 
         Assert.Equal(2, Assert.Single(edit!.Changes!).Value.Count);
+    }
+
+    private const string SharedTemplatePage = """
+        <controls:Page xmlns="using:Microsoft.UI.Xaml"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+              xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+          <controls:Page.Resources>
+            <DataTemplate x:Key="ChildTemplate">
+              <controls:TextBox Text="{Binding ElementName=Source}" />
+            </DataTemplate>
+          </controls:Page.Resources>
+          <controls:StackPanel>
+            <controls:TextBox x:Name="{{page}}" />
+            <DataTemplate>
+              <controls:StackPanel>
+                {{row}}
+              </controls:StackPanel>
+            </DataTemplate>
+          </controls:StackPanel>
+        </controls:Page>
+        """;
+
+    private static string SharedTemplate(string page, string row = "") =>
+        SharedTemplatePage.Replace("{{page}}", page).Replace("{{row}}", row);
+
+    // Regression #395: the row's Source wins at runtime when ChildTemplate is hosted in the row template.
+    [Theory]
+    [InlineData("Sou|rce", "<controls:TextBox x:Name=\"Source\" />")]
+    [InlineData("Source", "<controls:TextBox x:Name=\"Sou|rce\" />")]
+    public void Rename_RefusesWhenSharedTemplateElementNameHostIsUnknown(string page, string row)
+    {
+        var (doc, offset) = Caret(SharedTemplate(page, row));
+
+        Assert.Throws<RequestFailedException>(() => XamlRename.PrepareRename(doc, offset, FrameworkTypeSystem));
+        Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "PageSource", FrameworkTypeSystem));
+    }
+
+    [Fact]
+    public void Rename_RefusesForSharedControlTemplateInStyle()
+    {
+        var (doc, offset) = Caret("""
+            <controls:Page xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <controls:Page.Resources>
+                <Style x:Key="Chrome">
+                  <Setter Property="Template">
+                    <Setter.Value>
+                      <controls:ControlTemplate>
+                        <controls:TextBox Text="{Binding ElementName=Source}" />
+                      </controls:ControlTemplate>
+                    </Setter.Value>
+                  </Setter>
+                </Style>
+              </controls:Page.Resources>
+              <controls:TextBox x:Name="Sou|rce" />
+              <DataTemplate>
+                <controls:TextBox x:Name="Source" />
+              </DataTemplate>
+            </controls:Page>
+            """);
+
+        Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "PageSource", FrameworkTypeSystem));
+    }
+
+    [Theory]
+    [InlineData("Sou|rce")]
+    [InlineData("Source")]
+    public void Rename_UniquePageNameFollowsSharedTemplateReference(string page)
+    {
+        var buffer = SharedTemplate(page);
+        if (!page.Contains('|'))
+        {
+            buffer = buffer.Replace("ElementName=Source", "ElementName=Sou|rce");
+        }
+
+        var edits = RenameEdits(buffer, "PageSource");
+
+        Assert.Equal(2, edits.Count);
+        Assert.All(edits, edit => Assert.Equal("PageSource", edit.NewText));
+    }
+
+    // Shadow: an inner Target could hide Source's new name. Capture: the shared template's Target binding could bind to the renamed element.
+    [Theory]
+    [InlineData("<controls:TextBox x:Name=\"Target\" />", "Source")]
+    [InlineData("", "Target")]
+    public void Rename_RefusesWhenNewNameCouldRetargetSharedTemplateReference(string row, string sharedReference)
+    {
+        var (doc, offset) = Caret(SharedTemplate("Sou|rce", row)
+            .Replace("ElementName=Source", $"ElementName={sharedReference}"));
+
+        Assert.Throws<RenameValidationException>(() => XamlRename.Rename(doc, offset, "Target", FrameworkTypeSystem));
+    }
+
+    [Theory]
+    [InlineData("Sou|rce", "<controls:TextBox x:Name=\"Source\" />", 2)]
+    [InlineData("Source", "<controls:TextBox x:Name=\"Sou|rce\" />", 1)]
+    public void Rename_TemplateLocalElementNameIsUnaffected(string template, string page, int expected)
+    {
+        var buffer = $$"""
+            <controls:Page xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <controls:Page.Resources>
+                <DataTemplate x:Key="ChildTemplate">
+                  <controls:StackPanel>
+                    <controls:TextBox x:Name="{{template}}" />
+                    <controls:TextBox Text="{Binding ElementName=Source}" />
+                  </controls:StackPanel>
+                </DataTemplate>
+              </controls:Page.Resources>
+              {{page}}
+            </controls:Page>
+            """;
+
+        Assert.Equal(expected, RenameEdits(buffer, "Renamed").Count);
+    }
+
+    [Fact]
+    public void Rename_RefusesSharedTemplateReferenceInStandaloneDictionary()
+    {
+        var (doc, offset) = Caret("""
+            <ResourceDictionary xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <DataTemplate x:Key="Host">
+                <controls:TextBox x:Name="Sou|rce" />
+              </DataTemplate>
+              <DataTemplate x:Key="Child">
+                <controls:TextBox Text="{Binding ElementName=Source}" />
+              </DataTemplate>
+            </ResourceDictionary>
+            """);
+
+        Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "Renamed", FrameworkTypeSystem));
     }
 
     [Theory]
