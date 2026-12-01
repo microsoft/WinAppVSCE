@@ -14,6 +14,7 @@ import {
     removeNamespaceIfUnused,
     swapAdjacentElements,
     findNthApplicationRegion,
+    findTagEnd,
     detectIndent,
     getCapabilityElementInfo,
 } from './xml-utils';
@@ -769,25 +770,46 @@ export function removeVisualAsset(xmlText: string, appIndex: number, veField: st
         return result;
     }
 
-    if (veField === 'badgeLogo') {
-        // Remove the entire LockScreen element
-        const lsPattern = /[ \t]*<[a-zA-Z0-9]*:?LockScreen\b[^>]*?\/?>[^\n]*\r?\n?/s;
-        const lsMatch = lsPattern.exec(appXml);
-        if (!lsMatch) { return xmlText; }
-        const absPos = appRegion.start + lsMatch.index;
-        return xmlText.substring(0, absPos) + xmlText.substring(absPos + lsMatch[0].length);
-    }
-
-    if (veField === 'splashScreenImage') {
-        // Remove the entire SplashScreen element
-        const ssPattern = /[ \t]*<[a-zA-Z0-9]*:?SplashScreen\b[^>]*?\/?>[^\n]*\r?\n?/s;
-        const ssMatch = ssPattern.exec(appXml);
-        if (!ssMatch) { return xmlText; }
-        const absPos = appRegion.start + ssMatch.index;
-        return xmlText.substring(0, absPos) + xmlText.substring(absPos + ssMatch[0].length);
+    if (veField === 'badgeLogo' || veField === 'splashScreenImage') {
+        // Remove the entire LockScreen / SplashScreen element, leaving anything else on its line
+        const localName = veField === 'badgeLogo' ? 'LockScreen' : 'SplashScreen';
+        const open = new RegExp(`<([a-zA-Z0-9]+:)?${localName}\\b`).exec(appXml);
+        if (!open) { return xmlText; }
+        const start = appRegion.start + open.index;
+        const gt = findTagEnd(xmlText, start);
+        if (gt < 0) { return xmlText; }
+        let end = gt + 1;
+        if (xmlText[gt - 1] !== '/') {
+            const closeTag = `</${open[1] ?? ''}${localName}`;
+            const close = xmlText.indexOf(closeTag, end);
+            const closeGt = close < 0 ? -1 : xmlText.indexOf('>', close);
+            if (closeGt < 0 || closeGt > appRegion.end) { return xmlText; }
+            end = closeGt + 1;
+        }
+        return removeElementSpan(xmlText, start, end);
     }
 
     return xmlText;
+}
+
+/**
+ * Removes [start, end) with its surrounding spaces. The whole line goes only when nothing else
+ * is on it, so a comment or element sharing the line is kept intact.
+ */
+function removeElementSpan(xml: string, start: number, end: number): string {
+    let before = start;
+    while (before > 0 && (xml[before - 1] === ' ' || xml[before - 1] === '\t')) { before--; }
+    let after = end;
+    while (after < xml.length && (xml[after] === ' ' || xml[after] === '\t')) { after++; }
+    const atLineStart = before === 0 || xml[before - 1] === '\n';
+    const atLineEnd = after === xml.length || xml[after] === '\r' || xml[after] === '\n';
+    if (atLineStart && atLineEnd) {
+        if (xml[after] === '\r') { after++; }
+        if (xml[after] === '\n') { after++; }
+        return xml.substring(0, before) + xml.substring(after);
+    }
+    // Keep the line's indentation when the element starts it; otherwise drop the spaces before it.
+    return atLineStart ? xml.substring(0, start) + xml.substring(after) : xml.substring(0, before) + xml.substring(end);
 }
 
 // ─── Re-exports from split files ────────────────────────────────────

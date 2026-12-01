@@ -1321,6 +1321,36 @@ describe('CDATA preservation on edit (#152)', () => {
         assert.ok(result.includes('<uap:SplashScreen Image="Assets\\Splash.png"/>'));
     });
 
+    // Removing the badge or splash screen takes only that element; a comment sharing its line stays.
+    it('removes LockScreen and SplashScreen without cutting a comment on the same line', () => {
+        const xml = `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="App.App">
+      <uap:VisualElements DisplayName="App" Description="d" BackgroundColor="transparent" Square150x150Logo="a.png" Square44x44Logo="b.png">
+        <uap:LockScreen BadgeLogo="Assets\\Badge.png" Notification="badge"/> <!-- Notes:
+          Use <uap:DefaultTile> to configure tiles. -->
+        <uap:SplashScreen Image="Assets\\Splash.png"></uap:SplashScreen>
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+</Package>`;
+        const remove = (input: string, field: string) => {
+            const noise = hideXmlNoise(input);
+            return noise.restore(removeVisualAsset(noise.xml, 0, field));
+        };
+        const noBadge = remove(xml, 'badgeLogo');
+        assert.ok(noBadge.includes('        <!-- Notes:\n          Use <uap:DefaultTile> to configure tiles. -->'));
+        assert.ok(!noBadge.includes('LockScreen'));
+        assert.equal(parseManifest(noBadge).applications[0].visualElements.splashScreenImage, 'Assets\\Splash.png');
+
+        const noSplash = remove(noBadge, 'splashScreenImage');
+        assert.ok(!noSplash.includes('SplashScreen'));
+        assert.ok(noSplash.includes('<!-- Notes:'));
+        assert.ok(noSplash.includes('configure tiles. -->\n      </uap:VisualElements>'), 'the splash line is removed whole');
+        assert.ok(parseManifest(noSplash));
+    });
+
     it('ignores "<!--" inside a processing instruction', () => {
         const xml = withDescription('Old').replace('<Package', '<?test <!--?>\n<Package').replace('</Properties>', '  <!-- legit note -->\n  </Properties>');
         const result = setDescription(xml, 'Updated');
