@@ -919,6 +919,7 @@ internal static class XamlSemanticFacts
     }
 
     /// <summary>True when a resource template can only be used inside this document's element tree.</summary>
+    /// <remarks>The outermost element or dictionary decides, so an element inside an exported template does not count.</remarks>
     internal static bool IsDocumentLocalResource(XamlElement resourceTemplate, XamlTypeSystem typeSystem)
     {
         if (typeSystem.Capabilities.FrameworkElement is not { } frameworkElement)
@@ -926,17 +927,28 @@ internal static class XamlSemanticFacts
             return false;
         }
 
+        var isLocal = false;
         for (var node = resourceTemplate.Parent; node is not null; node = node.Parent)
         {
-            if (node is XamlElement { Name.IsDotted: false } element &&
+            if (node is not XamlElement element)
+            {
+                continue;
+            }
+
+            if (IsResourceDictionaryScope(element, typeSystem) ||
+                IsResourceDictionaryPropertyScope(element, typeSystem))
+            {
+                isLocal = false;
+            }
+            else if (element.Name is { IsDotted: false } &&
                 ResolveElementType(element, typeSystem) is { } type &&
                 XamlTypeSystem.IsAssignableTo(type, frameworkElement))
             {
-                return true;
+                isLocal = true;
             }
         }
 
-        return false;
+        return isLocal;
     }
 
     internal static INamedTypeSymbol? ResolveNamedElementTypeInScope(

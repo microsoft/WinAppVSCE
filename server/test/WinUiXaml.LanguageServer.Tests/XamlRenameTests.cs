@@ -588,7 +588,17 @@ public class XamlRenameTests
         var (doc, offset) = Caret(SharedTemplate(page, row));
 
         Assert.Throws<RequestFailedException>(() => XamlRename.PrepareRename(doc, offset, FrameworkTypeSystem));
-        Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "PageSource", FrameworkTypeSystem));
+        var error = Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "PageSource", FrameworkTypeSystem));
+        Assert.Contains("line 6", error.Message);
+    }
+
+    [Fact]
+    public void FindReferencesFromAmbiguousSharedTemplateBindingIsEmpty()
+    {
+        var (doc, offset) = Caret(SharedTemplate("Source", "<controls:TextBox x:Name=\"Source\" />")
+            .Replace("ElementName=Source", "ElementName=Sou|rce"));
+
+        Assert.Empty(XamlLanguageServer.ResolveOccurrences(doc, doc.Parsed.Root!, offset, FrameworkTypeSystem)!);
     }
 
     [Fact]
@@ -684,6 +694,32 @@ public class XamlRenameTests
               </DataTemplate>
               <DataTemplate x:Key="Child">
                 <controls:TextBox Text="{Binding ElementName=Source}" />
+              </DataTemplate>
+            </ResourceDictionary>
+            """);
+
+        Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "Renamed", FrameworkTypeSystem));
+    }
+
+    // A FrameworkElement inside an exported template does not make its nested resource local to this file.
+    [Fact]
+    public void Rename_RefusesNestedResourceTemplateInStandaloneDictionary()
+    {
+        var (doc, offset) = Caret("""
+            <ResourceDictionary xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <DataTemplate x:Key="Outer">
+                <controls:StackPanel>
+                  <controls:StackPanel.Resources>
+                    <DataTemplate x:Key="Inner">
+                      <controls:TextBox Text="{Binding ElementName=Source}" />
+                    </DataTemplate>
+                  </controls:StackPanel.Resources>
+                </controls:StackPanel>
+              </DataTemplate>
+              <DataTemplate x:Key="Unrelated">
+                <controls:TextBox x:Name="Sou|rce" />
               </DataTemplate>
             </ResourceDictionary>
             """);

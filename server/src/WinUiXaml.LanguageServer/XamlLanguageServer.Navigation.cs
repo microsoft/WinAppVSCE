@@ -97,6 +97,14 @@ internal sealed partial class XamlLanguageServer
         XamlTypeSystem typeSystem,
         List<(Lsp.Range Range, bool IsDeclaration)> occurrences)
     {
+        // From an ambiguous shared-template binding, no declaration is provably the target.
+        if (context is XamlMarkupExtensionArgument { Name.LocalName: "ElementName" } &&
+            XamlSemanticFacts.FindHostDependentElementNameTemplate(doc, context, name, typeSystem) is { } callerTemplate &&
+            !IsSoleHostDependentTarget(doc, callerTemplate, name, typeSystem))
+        {
+            return;
+        }
+
         var declaration = ResolveNameTarget(doc, context, name, typeSystem);
         var scopeContext = (XamlNode?)declaration ?? context;
         var inScope = new HashSet<XamlElement>(XamlSemanticFacts.EnumerateElementsInNameScope(doc, scopeContext, typeSystem));
@@ -147,7 +155,7 @@ internal sealed partial class XamlLanguageServer
                 !IsSoleHostDependentTarget(doc, template, name, typeSystem))
             {
                 throw new RequestFailedException(
-                    $"Rename cannot safely update '{name}': an ElementName binding in a shared template may resolve to a different element depending on where the template is used.");
+                    $"Rename cannot safely update '{name}': the ElementName binding on line {doc.RangeOf(reference.Span).Start.Line + 1} is in a shared template and may resolve to a different element depending on where the template is used. Rename it manually.");
             }
         }
     }
