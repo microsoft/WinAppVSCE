@@ -512,7 +512,7 @@ internal static partial class XamlValidator
         }
         else
         {
-            var firstName = chain.Split('.')[0];
+            var firstName = chain.SplitBindPath()[0];
             if (XamlSemanticFacts.ResolveNamedElementTypeInScope(
                     doc, attribute.Parent, firstName, typeSystem) is { } namedType)
             {
@@ -531,7 +531,7 @@ internal static partial class XamlValidator
         }
 
         bool first = true;
-        foreach (var rawSegment in chain.Split('.'))
+        foreach (var rawSegment in chain.SplitBindPath())
         {
             var bracket = rawSegment.IndexOf('[');
             var name = (bracket < 0 ? rawSegment : rawSegment[..bracket]).Trim();

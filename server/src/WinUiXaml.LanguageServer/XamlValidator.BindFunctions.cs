@@ -38,7 +38,7 @@ internal static partial class XamlValidator
         int receiverSeparator = functionPath.LastIndexOf('.');
         if (receiverSeparator >= 0)
         {
-            var receiverSegments = functionPath.Substring(0, receiverSeparator).Split('.');
+            var receiverSegments = functionPath.Substring(0, receiverSeparator).SplitBindPath();
             if (staticReceiverType is null)
             {
                 ValidateMemberChain(
@@ -312,7 +312,7 @@ internal static partial class XamlValidator
         int receiverSeparator = functionPath.LastIndexOf('.');
         if (receiverSeparator >= 0)
         {
-            foreach (var receiverSegment in functionPath.Substring(0, receiverSeparator).Split('.'))
+            foreach (var receiverSegment in functionPath.Substring(0, receiverSeparator).SplitBindPath())
             {
                 var next = atStaticReceiverRoot
                     ? CompletionProvider.ResolveStaticBindSegmentType(
@@ -534,7 +534,7 @@ internal static partial class XamlValidator
         ITypeSymbol current = bindRoot;
         bool atRoot = true;
         int segStart = 0;
-        var segments = arg.Split('.');
+        var segments = arg.SplitBindPath();
         int firstSegment = 0;
         if (XamlSemanticFacts.ResolveNamedElementTypeInScope(
                 doc,
@@ -546,6 +546,10 @@ internal static partial class XamlValidator
             atRoot = false;
             firstSegment = 1;
             segStart = segments[0].Length + 1;
+        }
+        else if (IsUnresolvedNamedElement(doc, attribute.Parent, segments[0], typeSystem))
+        {
+            return;
         }
 
         for (int i = firstSegment; i < segments.Length; i++)

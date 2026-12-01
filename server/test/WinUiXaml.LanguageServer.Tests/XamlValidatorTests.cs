@@ -2821,6 +2821,11 @@ public class XamlValidatorTests
                 public Missing.Models.Model Model { get; } = null;
                 public string Format(string value) => value;
             }
+
+            public class LabelHost
+            {
+                public System.Collections.Generic.Dictionary<string, string> Labels { get; } = new();
+            }
         }
         """;
 
@@ -2836,6 +2841,10 @@ public class XamlValidatorTests
     [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Card.Refresh()}" />""")]
     [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Card.Format()}" />""")]
     [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Format(Model)}" />""")]
+    [InlineData("""<missing:SettingsCard xmlns:missing="using:Missing.Toolkit" x:Name="Card" /><Child Text="{x:Bind Card.Header}" />""")]
+    [InlineData("""<missing:SettingsCard xmlns:missing="using:Missing.Toolkit" x:Name="Card" /><Child Text="{x:Bind Format(Card)}" />""")]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels['profile.header.title']}" />""")]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels['a.b'].Length}" />""")]
     public void UnresolvedBaseTypes_DoNotReportMissingMembers(string content)
     {
         var diagnostics = ValidateWithSource(PageWithContent(content), Types + UnresolvedBaseTypes);
@@ -2852,6 +2861,7 @@ public class XamlValidatorTests
     [InlineData("""<Child Txet="x" />""", XamlValidator.UnknownAttributeCode)]
     [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Nope}" />""", XamlValidator.UnknownBindMemberCode)]
     [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Format(Card, Card)}" />""", XamlValidator.InvalidBindFunctionCode)]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels['a.b'].Nope}" />""", XamlValidator.UnknownBindMemberCode)]
     public void FullyResolvedTypes_StillReportMissingMembersBesideUnresolvedOnes(string content, string code)
     {
         AssertErrorSurvivesErrorsOnly(

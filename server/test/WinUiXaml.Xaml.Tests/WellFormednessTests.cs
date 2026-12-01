@@ -112,6 +112,8 @@ public sealed class WellFormednessTests
     [InlineData("<Button Content=\"{}{literal}\"/>")]
     [InlineData("<!-- c --><Grid/><!-- c -->")]
     [InlineData("<Grid>\U0001F600</Grid>")]
+    [InlineData("<Page xmlns:u\u0308=\"using:A\"><u\u0308:Button></u\u0308:Button></Page>")]
+    [InlineData("<a\u2163 Cafe\u0301=\"1\" b\u00B7c=\"2\" d\u203Fe=\"3\"></a\u2163>")]
     public void WellFormedDocuments_HaveNoDiagnostics(string text)
     {
         Assert.Empty(XamlParser.Parse(text).Diagnostics);

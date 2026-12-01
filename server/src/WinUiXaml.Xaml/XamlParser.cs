@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace WinUiXaml.Xaml
 {
@@ -1471,8 +1472,18 @@ namespace WinUiXaml.Xaml
 
         private static bool IsWhitespace(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
 
-        private static bool IsNameStartChar(char c) => char.IsLetter(c) || c == '_';
+        // XML 1.0 name characters by Unicode category; surrogates cover supplementary-plane letters.
+        private static bool IsNameStartChar(char c) =>
+            c == '_' || char.IsSurrogate(c) ||
+            CharUnicodeInfo.GetUnicodeCategory(c) is
+                UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter or
+                UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or
+                UnicodeCategory.OtherLetter or UnicodeCategory.LetterNumber;
 
-        private static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c == '_' || c == '-' || c == '.';
+        private static bool IsNameChar(char c) =>
+            IsNameStartChar(c) || c is '-' or '.' or '\u00B7' ||
+            CharUnicodeInfo.GetUnicodeCategory(c) is
+                UnicodeCategory.DecimalDigitNumber or UnicodeCategory.NonSpacingMark or
+                UnicodeCategory.SpacingCombiningMark or UnicodeCategory.ConnectorPunctuation;
     }
 }

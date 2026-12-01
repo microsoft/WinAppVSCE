@@ -407,14 +407,14 @@ internal static partial class XamlValidator
         string[] segments;
         if (TryGetStaticBindRoot(path, scope, typeSystem, out var staticType, out var chain, out _))
         {
-            segments = chain.Split('.');
+            segments = chain.SplitBindPath();
             symbol = typeSystem.GetBindableStaticMembers(staticType, pageClass)
                 .FirstOrDefault(member => member.Name == segments[0].Trim());
             current = symbol is null or IMethodSymbol ? null : GetSymbolType(symbol);
         }
         else
         {
-            segments = path.Split('.');
+            segments = path.SplitBindPath();
             var first = segments[0].Trim();
             symbol = typeSystem.GetBindableMembers(
                     bindRoot,

@@ -67,7 +67,7 @@ internal static partial class XamlValidator
             if (ResolveTypeName(castTypeName, scope, typeSystem) is { } castType)
             {
                 ValidateMemberChain(
-                    castType, castMembers.Split('.'), castMemberOffset, valueSpan,
+                    castType, castMembers.SplitBindPath(), castMemberOffset, valueSpan,
                     skipFirst: false, includeRootNonPublic: false, pageClass,
                     typeSystem, doc, diagnostics);
             }
@@ -200,7 +200,8 @@ internal static partial class XamlValidator
             return;
         }
 
-        if (IsLookupIncomplete(bindRoot))
+        if (IsLookupIncomplete(bindRoot) ||
+            IsUnresolvedNamedElement(doc, attribute.Parent, segment, typeSystem))
         {
             return;
         }
@@ -262,7 +263,7 @@ internal static partial class XamlValidator
         ITypeSymbol current = type;
         int offset = chainOffset;
         bool first = true;
-        foreach (var segment in chain.Split('.'))
+        foreach (var segment in chain.SplitBindPath())
         {
             var trimmed = segment.Trim();
             int bracket = trimmed.IndexOf('[');
@@ -271,7 +272,7 @@ internal static partial class XamlValidator
             if (first)
             {
                 // A bare static method name is reported as WXAML0048 by the bind-target check.
-                if (bracket < 0 && chain.IndexOf('.') < 0 &&
+                if (bracket < 0 && chain.SplitBindPath().Length == 1 &&
                     typeSystem.GetBindableStaticMembers(current, accessWithin)
                         .Any(member => member.Name == name && member is IMethodSymbol))
                 {
@@ -498,7 +499,7 @@ internal static partial class XamlValidator
         {
             ValidateMemberChain(
                 memberType,
-                path.Substring(tailStart).Split('.'),
+                path.Substring(tailStart).SplitBindPath(),
                 tailStart,
                 valueSpan,
                 skipFirst: false,
@@ -510,6 +511,50 @@ internal static partial class XamlValidator
         }
 
         return true;
+    }
+
+    /// <summary>Splits an x:Bind path on member dots, ignoring dots inside indexers and quoted keys (Labels['a.b']).</summary>
+    private static string[] SplitBindPath(this string path)
+    {
+        var segments = new List<string>();
+        int depth = 0;
+        int start = 0;
+        char quote = '\0';
+        for (int i = 0; i < path.Length; i++)
+        {
+            char c = path[i];
+            if (quote != '\0')
+            {
+                if (c is '\\' or '^')
+                {
+                    i++;
+                }
+                else if (c == quote)
+                {
+                    quote = '\0';
+                }
+            }
+            else if (c is '\'' or '"')
+            {
+                quote = c;
+            }
+            else if (c == '[')
+            {
+                depth++;
+            }
+            else if (c == ']' && depth > 0)
+            {
+                depth--;
+            }
+            else if (c == '.' && depth == 0)
+            {
+                segments.Add(path.Substring(start, i - start));
+                start = i + 1;
+            }
+        }
+
+        segments.Add(path.Substring(start));
+        return segments.ToArray();
     }
 
     /// <summary>Walks the dotted segments of an {x:Bind} path after the first (which the caller has already validated)</summary>
@@ -538,7 +583,7 @@ internal static partial class XamlValidator
             return;
         }
 
-        var segments = body.Split('.');
+        var segments = body.SplitBindPath();
         if (segments.Length < 2)
         {
             return; // only one segment — already validated by the caller.
@@ -578,7 +623,7 @@ internal static partial class XamlValidator
             return;
         }
 
-        var segments = body.Split('.');
+        var segments = body.SplitBindPath();
         if (segments.Length < 2)
         {
             return;
