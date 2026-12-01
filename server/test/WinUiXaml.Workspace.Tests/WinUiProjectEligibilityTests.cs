@@ -80,6 +80,34 @@ public sealed class WinUiProjectEligibilityTests
         }
     }
 
+    [Theory]
+    [InlineData("<EnableBindingDiagnostics>true</EnableBindingDiagnostics>", true)]
+    [InlineData("<EnableBindingDiagnostics>false</EnableBindingDiagnostics>", false)]
+    [InlineData("", false)]
+    public void EvaluationReportsWinUiBindingDiagnosticsSetting(string property, bool expected)
+    {
+        // The WinUI targets derive this from IsAotCompatible/PublishAot; the server reads the result.
+        var root = Path.Combine(Path.GetTempPath(), "winui-binding-diagnostics-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var project = Path.Combine(root, "Example.csproj");
+            File.WriteAllText(project, $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework>{property}</PropertyGroup>
+                </Project>
+                """);
+
+            var evaluation = MsBuildCli.Evaluate(project, new Dictionary<string, string>());
+
+            Assert.Equal(expected, evaluation.BindingDiagnosticsEnabled);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void UnknownSdkIsRejectedWithoutResolvingOrExecutingIt()
     {

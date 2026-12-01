@@ -1249,9 +1249,9 @@ export async function runCoreScenarios(ctx) {
     `    <TextBlock Text="{x:Bind helpers:Fmt.Join}" />\n  </StackPanel>\n</Page>`,
     (d) => d.some((x) => x.code === "WXAML0048"),
     "issue-351-352-false-positives");
-  const unexpectedDiag = falsePositiveDiag.filter((x) => x.code !== "WMC1510");
-  if (unexpectedDiag.length !== 1) {
-    fail(`expected only the WXAML0048 sentinel, got ${JSON.stringify(unexpectedDiag.map((x) => `${x.code}:${x.message}`))}`);
+  // The fixture is not AOT, so the WinUI compiler would not report WMC1510 for the untyped template Binding (#354).
+  if (falsePositiveDiag.length !== 1) {
+    fail(`expected only the WXAML0048 sentinel, got ${JSON.stringify(falsePositiveDiag.map((x) => `${x.code}:${x.message}`))}`);
   }
   console.log("[ok] validation(#351/#352): template ElementName and string x:Bind sources are silent; method-without-call is WXAML0048");
 

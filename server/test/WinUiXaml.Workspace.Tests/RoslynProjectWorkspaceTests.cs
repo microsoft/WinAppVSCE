@@ -447,6 +447,33 @@ public sealed class RoslynProjectWorkspaceTests : IDisposable
         Assert.NotNull(viewModel.GetMembers("RefreshCommand").SingleOrDefault());
     }
 
+    [Fact]
+    public async Task ResolutionCarriesTheProjectsBindingDiagnosticsSetting()
+    {
+        // Covers the production evaluate-and-compile path, not only MsBuildCli.Evaluate.
+        Directory.CreateDirectory(_root);
+        var projectPath = Path.Combine(_root, "App.csproj");
+        var xamlPath = Path.Combine(_root, "Page.xaml");
+        await File.WriteAllTextAsync(
+            projectPath,
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <EnableBindingDiagnostics>true</EnableBindingDiagnostics>
+              </PropertyGroup>
+            </Project>
+            """);
+        await File.WriteAllTextAsync(xamlPath, "<Page />");
+        FixtureRestore.Run(projectPath);
+
+        using var resolver = new XamlProjectResolver();
+        var resolution = await resolver.ResolveAsync(xamlPath, _root);
+
+        Assert.NotNull(resolution);
+        Assert.True(resolution!.BindingDiagnosticsEnabled);
+    }
+
     private static string GetWinUiFixturePath(string fileName)
     {
         return Path.GetFullPath(
