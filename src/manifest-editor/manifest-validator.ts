@@ -12,7 +12,6 @@ import { SchemaModel } from '../manifest-schema/schema-model';
 import { validateValueAgainstType, matchesSchemaPattern, isValidSchemaColor } from '../manifest-schema/schema-helpers';
 import {
     executableRequiresEntryPoint,
-    isUwpApplication,
 } from '../manifest-schema/semantic-validation';
 
 // BCP-47: language[-script][-region][-variant] (simplified for common MSIX usage)
@@ -365,11 +364,6 @@ function validateApplications(data: ManifestData, errors: ValidationError[], sch
 
         if (app.executable && !app.entryPoint && executableRequiresEntryPoint(app.runtimeBehavior || null)) {
             errors.push({ field: `${prefix}.entryPoint`, message: 'Entry point is required when Executable is specified.', severity: 'error' });
-        }
-
-        // Console apps must declare SupportsMultipleInstances whatever their app model.
-        if (app.supportsMultipleInstances && !app.isConsole && !(app.isUwp ?? isUwpApplication(app.runtimeBehavior, app.entryPoint))) {
-            errors.push({ field: `${prefix}.supportsMultipleInstances`, message: 'SupportsMultipleInstances only applies to UWP apps (RuntimeBehavior "windowsApp"). Remove it for packaged desktop apps.', severity: 'warning' });
         }
 
         if (!app.visualElements.displayName) {

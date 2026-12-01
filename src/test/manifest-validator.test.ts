@@ -1381,31 +1381,11 @@ describe('Applications Validation', () => {
         expectNoError(validateManifest(m, schema), 'applications.0.visualElements.splashScreenImage');
     });
 
-    it('should warn when a packaged desktop app declares SupportsMultipleInstances (#263)', () => {
+    // Shipped full-trust manifests declare it, so an existing attribute is never flagged (#263
+    // only stops the editor offering to add it).
+    it('should not warn about an existing SupportsMultipleInstances on a desktop app', () => {
         const m = makeValidManifest();
         m.applications[0].supportsMultipleInstances = 'true';
-        const warnings = errorsFor(validateManifest(m, schema), 'applications.0.supportsMultipleInstances');
-        assert.equal(warnings.length, 1);
-        assert.equal(warnings[0].severity, 'warning');
-    });
-
-    it('should accept SupportsMultipleInstances on a UWP app', () => {
-        const m = makeValidManifest();
-        m.applications[0].entryPoint = 'App.App';
-        m.applications[0].supportsMultipleInstances = 'true';
-        expectNoError(validateManifest(m, schema), 'applications.0.supportsMultipleInstances');
-    });
-
-    // Console apps must declare it (see the Application schema remarks), even when full trust.
-    it('should not warn when a console desktop app declares SupportsMultipleInstances', () => {
-        const app = parseManifest(`<?xml version="1.0"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4">
-  <Applications><Application Id="Py" Executable="py.exe" EntryPoint="Windows.FullTrustApplication" desktop4:SupportsMultipleInstances="true" desktop4:Subsystem="console" /></Applications>
-</Package>`).applications[0];
-        assert.equal(app.isUwp, false);
-        assert.equal(app.isConsole, true);
-        const m = makeValidManifest();
-        m.applications[0] = { ...m.applications[0], ...app, visualElements: m.applications[0].visualElements };
         expectNoError(validateManifest(m, schema), 'applications.0.supportsMultipleInstances');
     });
 });

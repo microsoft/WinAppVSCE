@@ -1405,6 +1405,13 @@ describe('Application isUwp (#263)', () => {
         assert.equal(appWith('EntryPoint="App.App"').isUwp, true);
     });
 
+    // Console apps must declare SupportsMultipleInstances, so the editor keeps offering it to them.
+    it('detects Subsystem="console" in any namespace', () => {
+        assert.equal(appWith('EntryPoint="Windows.FullTrustApplication" uap10:Subsystem="console"').isConsole, true);
+        assert.equal(appWith('EntryPoint="Windows.FullTrustApplication" uap10:Subsystem="windows"').isConsole, false);
+        assert.equal(appWith('EntryPoint="Windows.FullTrustApplication"').isConsole, false);
+    });
+
     describe('template EntryPoint="$targetentrypoint$"', () => {
         const templateApp = (capability: string, extensions = '', projectKind?: 'desktop' | 'uwp') => parseManifest(`<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"

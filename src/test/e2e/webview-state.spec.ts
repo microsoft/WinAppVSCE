@@ -541,7 +541,7 @@ test('Supports Multiple Instances is only offered to UWP applications (#263)', a
     await postUpdate(page, consoleApp, true);
     await expect(page.locator('#add-app-0-multiinstance')).toBeVisible();
 
-    // An existing attribute stays visible so the user can see the warning and remove it.
+    // An existing attribute stays visible so the user can still change or remove it.
     const withAttr = JSON.parse(JSON.stringify(dataWithAdvancedAttrs));
     withAttr.applications[0].supportsMultipleInstances = 'true';
     await postUpdate(page, withAttr, true);
