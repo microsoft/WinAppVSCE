@@ -450,6 +450,8 @@ function parseApplications(root: Element, hints: AppModelHints): ApplicationData
                 ?? appEl.getAttribute('iot2:SupportsMultipleInstances')
                 ?? '',
             isUwp: isUwpApplication(runtimeBehavior, entryPoint, { ...hints, hasFullTrustProcess }),
+            isConsole: Array.from({ length: appEl.attributes.length }, (_, i) => appEl.attributes.item(i))
+                .some(attr => attr?.localName === 'Subsystem' && attr.value.trim().toLowerCase() === 'console'),
             parameters: appEl.getAttribute('uap10:Parameters') ?? '',
             visualElements: {
                 displayName: visualEl?.getAttribute('DisplayName') ?? '',

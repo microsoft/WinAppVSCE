@@ -357,8 +357,8 @@ export function getApplicationsScript(): string {
                 toggleOptionalField('app-' + idx + '-trustlevel-group', 'add-app-' + idx + '-trustlevel', app.trustLevel);
                 toggleOptionalField('app-' + idx + '-runtimebehavior-group', 'add-app-' + idx + '-runtimebehavior', app.runtimeBehavior);
                 toggleOptionalField('app-' + idx + '-multiinstance-group', 'add-app-' + idx + '-multiinstance', app.supportsMultipleInstances);
-                // SupportsMultipleInstances is UWP-only: never offer to add it to a desktop app.
-                if (app.isUwp === false && !app.supportsMultipleInstances) {
+                // SupportsMultipleInstances is UWP-only, except console apps, which must declare it.
+                if (app.isUwp === false && !app.isConsole && !app.supportsMultipleInstances) {
                     document.getElementById('app-' + idx + '-multiinstance-group')?.classList.add('hidden-optional');
                     document.getElementById('add-app-' + idx + '-multiinstance')?.classList.add('hidden-optional');
                 }

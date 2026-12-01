@@ -126,6 +126,8 @@ export interface ApplicationData {
     supportsMultipleInstances: string;
     /** False for packaged desktop apps, which do not support UWP-only attributes. */
     isUwp?: boolean;
+    /** Subsystem="console" (any namespace); console apps must declare SupportsMultipleInstances. */
+    isConsole?: boolean;
     parameters: string;
     visualElements: VisualElementsData;
     extensions: ExtensionData[];

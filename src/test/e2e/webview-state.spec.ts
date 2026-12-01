@@ -535,6 +535,12 @@ test('Supports Multiple Instances is only offered to UWP applications (#263)', a
     await expect(page.locator('#add-app-0-multiinstance')).toBeHidden();
     await expect(page.locator('#app-0-multiinstance-group')).toBeHidden();
 
+    // Console apps must declare it, so the option stays available for them.
+    const consoleApp = JSON.parse(JSON.stringify(dataWithAdvancedAttrs));
+    consoleApp.applications[0].isConsole = true;
+    await postUpdate(page, consoleApp, true);
+    await expect(page.locator('#add-app-0-multiinstance')).toBeVisible();
+
     // An existing attribute stays visible so the user can see the warning and remove it.
     const withAttr = JSON.parse(JSON.stringify(dataWithAdvancedAttrs));
     withAttr.applications[0].supportsMultipleInstances = 'true';

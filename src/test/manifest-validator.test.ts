@@ -1395,6 +1395,19 @@ describe('Applications Validation', () => {
         m.applications[0].supportsMultipleInstances = 'true';
         expectNoError(validateManifest(m, schema), 'applications.0.supportsMultipleInstances');
     });
+
+    // Console apps must declare it (see the Application schema remarks), even when full trust.
+    it('should not warn when a console desktop app declares SupportsMultipleInstances', () => {
+        const app = parseManifest(`<?xml version="1.0"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4">
+  <Applications><Application Id="Py" Executable="py.exe" EntryPoint="Windows.FullTrustApplication" desktop4:SupportsMultipleInstances="true" desktop4:Subsystem="console" /></Applications>
+</Package>`).applications[0];
+        assert.equal(app.isUwp, false);
+        assert.equal(app.isConsole, true);
+        const m = makeValidManifest();
+        m.applications[0] = { ...m.applications[0], ...app, visualElements: m.applications[0].visualElements };
+        expectNoError(validateManifest(m, schema), 'applications.0.supportsMultipleInstances');
+    });
 });
 
 // ─── 13. Cross-section: valid manifest produces no errors ──────────────────
