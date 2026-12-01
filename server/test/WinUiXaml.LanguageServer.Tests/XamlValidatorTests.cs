@@ -2781,6 +2781,94 @@ public class XamlValidatorTests
         Assert.Contains("'Width'", diagnostic.Message);
     }
 
+    // Compiler-rejected member lookups must be errors so errorsOnly keeps them (#355).
+    [Theory]
+    [InlineData("""Foo="1" """, XamlValidator.UnknownAttributeCode)]
+    [InlineData("""Grid.Foo="1" """, XamlValidator.UnknownAttachedPropertyCode)]
+    [InlineData("""Text="{x:Bind (Grid.Rwo)}" """, XamlValidator.UnknownAttachedPropertyCode)]
+    [InlineData("""Text="{x:Bind Nope}" """, XamlValidator.UnknownBindMemberCode)]
+    [InlineData("""Text="{x:Bind Child.Nope}" """, XamlValidator.UnknownBindMemberCode)]
+    [InlineData("""Text="{x:Bind BindStatics.Nope}" """, XamlValidator.UnknownBindMemberCode)]
+    [InlineData("""Text="{x:Bind Child.MemberwiseClone()}" """, XamlValidator.InvalidBindFunctionCode)]
+    [InlineData("""Text="{x:Bind Format(Child, Child)}" """, XamlValidator.InvalidBindFunctionCode)]
+    public void UnknownMembers_AreErrorsThatSurviveErrorsOnly(string attribute, string code)
+    {
+        AssertErrorSurvivesErrorsOnly(Validate(Page(attribute)), code);
+    }
+
+    [Fact]
+    public void UnknownPropertyElement_IsAnErrorThatSurvivesErrorsOnly()
+    {
+        AssertErrorSurvivesErrorsOnly(
+            Validate(PageWithContent("<Grid><Grid.Nope /></Grid>")),
+            XamlValidator.UnknownPropertyElementCode);
+    }
+
+    private const string UnresolvedBaseTypes = """
+        namespace TestApp
+        {
+            public class BrokenCard : Missing.Controls.UserControl
+            {
+                public string Title { get; set; } = "";
+                public string Format(string value) => value;
+            }
+
+            public class BrokenOwner : Missing.Controls.Panel { }
+
+            public class BrokenHost
+            {
+                public BrokenCard Card { get; } = null;
+                public Missing.Models.Model Model { get; } = null;
+                public string Format(string value) => value;
+            }
+        }
+        """;
+
+    // A base type that failed to load hides inherited members; reporting them as missing would be a false error.
+    [Theory]
+    [InlineData("""<BrokenCard VerticalContentAlignment="Top" />""")]
+    [InlineData("""<BrokenCard><BrokenCard.Header>Text</BrokenCard.Header></BrokenCard>""")]
+    [InlineData("""<Child BrokenOwner.Row="1" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenCard" Text="{x:Bind HorizontalContentAlignment}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Card.HorizontalContentAlignment}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Model.Name}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind (BrokenOwner.Row)}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Card.Refresh()}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Card.Format()}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Format(Model)}" />""")]
+    public void UnresolvedBaseTypes_DoNotReportMissingMembers(string content)
+    {
+        var diagnostics = ValidateWithSource(PageWithContent(content), Types + UnresolvedBaseTypes);
+
+        Assert.DoesNotContain(diagnostics, d => d.Code is
+            XamlValidator.UnknownAttributeCode or
+            XamlValidator.UnknownAttachedPropertyCode or
+            XamlValidator.UnknownBindMemberCode or
+            XamlValidator.UnknownPropertyElementCode or
+            XamlValidator.InvalidBindFunctionCode);
+    }
+
+    [Theory]
+    [InlineData("""<Child Txet="x" />""", XamlValidator.UnknownAttributeCode)]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Nope}" />""", XamlValidator.UnknownBindMemberCode)]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Format(Card, Card)}" />""", XamlValidator.InvalidBindFunctionCode)]
+    public void FullyResolvedTypes_StillReportMissingMembersBesideUnresolvedOnes(string content, string code)
+    {
+        AssertErrorSurvivesErrorsOnly(
+            ValidateWithSource(PageWithContent(content), Types + UnresolvedBaseTypes),
+            code);
+    }
+
+    private static void AssertErrorSurvivesErrorsOnly(
+        System.Collections.Generic.List<Lsp.Diagnostic> diagnostics,
+        string code)
+    {
+        Assert.Equal(1, Assert.Single(diagnostics, d => d.Code == code).Severity);
+        Assert.Contains(
+            XamlLanguageServer.FilterDiagnosticsForLevel(diagnostics, "errorsOnly"),
+            d => d.Code == code);
+    }
+
     private static string PageWithContent(string content) => Page(string.Empty).Replace("/>", ">" + content + "</Page>");
 
     private static string Page(string attributes) => $$"""

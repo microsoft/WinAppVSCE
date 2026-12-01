@@ -718,7 +718,7 @@ export async function runCoreScenarios(ctx) {
   if (typeDiags.length !== 1) fail(`expected exactly 1 total diagnostic on the fixture, got ${typeDiags.length}: ${JSON.stringify(typeDiags.map((t) => `${t.code}:${t.message}`))}`);
   console.log(`[ok] validation: fixture + <Buton> -> exactly 1 unknown-type error, zero false positives`);
 
-  // Attribute typo on a known element -> unknown-property warning. Injecting into the real fixture also
+  // Attribute typo on a known element -> unknown-property error. Injecting into the real fixture also
   // guards against false positives across every valid attribute (NavigationCacheMode, Foreground, ...).
   const dirtyAttr = xamlText.replace('Text="Smoke Fixture"', 'Texx="Smoke Fixture"');
   if (dirtyAttr === xamlText) fail("could not inject an unknown attribute into the fixture");
@@ -729,9 +729,9 @@ export async function runCoreScenarios(ctx) {
   );
   const unknownAttr = attrDiags.filter((x) => x.code === "WXAML0003");
   if (unknownAttr.length !== 1) fail(`expected exactly 1 unknown-attribute diagnostic, got ${unknownAttr.length}: ${JSON.stringify(attrDiags.map((t) => `${t.code}:${t.message}`))}`);
-  if (unknownAttr[0].severity !== 2) fail(`unknown-attribute should be a warning (severity 2), got ${unknownAttr[0].severity}`);
+  if (unknownAttr[0].severity !== 1) fail(`unknown-attribute should be an error (severity 1), got ${unknownAttr[0].severity}`);
   if (attrDiags.length !== 1) fail(`expected exactly 1 total diagnostic, got ${attrDiags.length}: ${JSON.stringify(attrDiags.map((t) => `${t.code}:${t.message}`))}`);
-  console.log(`[ok] validation: TextBlock Texx="..." -> exactly 1 unknown-attribute warning, zero false positives`);
+  console.log(`[ok] validation: TextBlock Texx="..." -> exactly 1 unknown-attribute error, zero false positives`);
 
   // Attached-property typo (Owner.Member) -> WXAML0004. Injecting one bad member into the real fixture
   // also guards every valid attached property (the remaining Grid.Row's + AutomationProperties.AutomationId).
@@ -744,9 +744,9 @@ export async function runCoreScenarios(ctx) {
   );
   const unknownAttached = attachedDiags.filter((x) => x.code === "WXAML0004");
   if (unknownAttached.length !== 1) fail(`expected exactly 1 attached-property diagnostic, got ${unknownAttached.length}: ${JSON.stringify(attachedDiags.map((t) => `${t.code}:${t.message}`))}`);
-  if (unknownAttached[0].severity !== 2) fail(`attached-property should be a warning (severity 2), got ${unknownAttached[0].severity}`);
+  if (unknownAttached[0].severity !== 1) fail(`attached-property should be an error (severity 1), got ${unknownAttached[0].severity}`);
   if (attachedDiags.length !== 1) fail(`expected exactly 1 total diagnostic, got ${attachedDiags.length}: ${JSON.stringify(attachedDiags.map((t) => `${t.code}:${t.message}`))}`);
-  console.log(`[ok] validation: Grid.Roww="..." -> exactly 1 attached-property warning, zero false positives`);
+  console.log(`[ok] validation: Grid.Roww="..." -> exactly 1 attached-property error, zero false positives`);
 
   // Undeclared namespace prefix -> error.
   const prefixDiags = await validateDoc(
@@ -880,9 +880,22 @@ export async function runCoreScenarios(ctx) {
     "invalid-x:Bind diagnostic");
   const badMember = badBind.filter((x) => x.code === "WXAML0005");
   if (badMember.length !== 1) fail(`expected exactly 1 WXAML0005, got ${badMember.length}: ${JSON.stringify(badBind.map((x) => `${x.code}:${x.message}`))}`);
-  if (badMember[0].severity !== 2) fail(`invalid x:Bind member should be a warning (severity 2), got ${badMember[0].severity}`);
+  if (badMember[0].severity !== 1) fail(`invalid x:Bind member should be an error (severity 1), got ${badMember[0].severity}`);
   if (badBind.length !== 1) fail(`expected exactly 1 total diagnostic for the invalid-x:Bind buffer, got ${badBind.length}`);
-  console.log(`[ok] validation: '{x:Bind DefinitelyMissingMember}' -> exactly 1 WXAML0005 warning`);
+  console.log(`[ok] validation: '{x:Bind DefinitelyMissingMember}' -> exactly 1 WXAML0005 error`);
+
+  // #355: compiler-rejected members must survive errorsOnly instead of being filtered as warnings.
+  send({ method: "workspace/didChangeConfiguration", params: { settings: { diagnosticsLevel: "errorsOnly" } } });
+  const errorsOnlyCodes = ["WXAML0003", "WXAML0004", "WXAML0005"];
+  const errorsOnlyDiags = await validateDoc(
+    `<Page ${NS} x:Class="SmokeFixture.SmokePage">\n  <Button Foo="1" Grid.Foo="1" />\n  <TextBlock Text="{x:Bind DefinitelyMissingMember}" />\n</Page>`,
+    (d) => errorsOnlyCodes.every((code) => d.some((x) => x.code === code)),
+    "errorsOnly member diagnostics");
+  send({ method: "workspace/didChangeConfiguration", params: { settings: { diagnosticsLevel: "warning" } } });
+  if (errorsOnlyDiags.some((x) => x.severity !== 1)) {
+    fail(`errorsOnly published a non-error: ${JSON.stringify(errorsOnlyDiags.map((x) => `${x.code}:${x.severity}`))}`);
+  }
+  console.log("[ok] validation(#355): unknown property, attached property, and x:Bind member are errors under errorsOnly");
 
   const uBool = await completeWith(212, pageCls("<Button IsEnabled=| />"), "unquoted-bool");
   if (!uBool.includes("True") || !uBool.includes("False")) fail(`unquoted 'IsEnabled=' should complete True/False (got ${uBool.join(", ")})`);

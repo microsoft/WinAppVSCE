@@ -129,6 +129,17 @@ public sealed class WellFormednessTests
         Assert.True(doc.Root!.HasEndTag);
     }
 
+    [Theory]
+    [InlineData("<Grid><Button></Grid>", XamlDiagnosticIds.MissingEndTag)]
+    [InlineData("<Grid></Grid></Button>", XamlDiagnosticIds.StrayEndTag)]
+    [InlineData("<Button @ />", XamlDiagnosticIds.UnexpectedCharacter)]
+    [InlineData("<Button Content= />", XamlDiagnosticIds.MissingAttributeValue)]
+    [InlineData("<Button Content=a />", XamlDiagnosticIds.UnquotedAttributeValue)]
+    public void MalformedXml_IsReportedAsError(string text, string id)
+    {
+        Assert.Equal(XamlDiagnosticSeverity.Error, Single(text, id).Severity);
+    }
+
     [Fact]
     public void NestingPastTheLimit_ReportsOnceAndRecovers()
     {
@@ -138,6 +149,8 @@ public sealed class WellFormednessTests
         var doc = XamlParser.Parse(text);
         Assert.Single(doc.Diagnostics);
         Assert.Equal(XamlDiagnosticIds.ElementTooDeep, doc.Diagnostics[0].Id);
+        // An analysis limit, not invalid markup, so it must not surface under errorsOnly.
+        Assert.Equal(XamlDiagnosticSeverity.Warning, doc.Diagnostics[0].Severity);
         Assert.True(doc.Root!.HasEndTag);
         Assert.Equal(text.Length, doc.Root.Span.End);
     }

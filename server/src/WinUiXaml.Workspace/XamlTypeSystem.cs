@@ -1410,6 +1410,35 @@ namespace WinUiXaml.Workspace
             return false;
         }
 
+        /// <summary>True when the type or anything it inherits from failed to resolve, so member lookup on it is incomplete.</summary>
+        public static bool HasUnresolvedInheritance(ITypeSymbol? type)
+        {
+            if (type is null)
+            {
+                return false;
+            }
+
+            if (type.TypeKind == TypeKind.Error)
+            {
+                return true;
+            }
+
+            if (type.TypeKind == TypeKind.Interface)
+            {
+                return type.AllInterfaces.Any(inherited => inherited.TypeKind == TypeKind.Error);
+            }
+
+            for (var t = type.BaseType; t is not null; t = t.BaseType)
+            {
+                if (t.TypeKind == TypeKind.Error)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>The type and its inheritance chain to draw members from: for a class, the base-type chain up to (but excluding) object; for an interface, the interface plus all it inherits.</summary>
         private static IEnumerable<ITypeSymbol> SelfAndBases(ITypeSymbol type)
         {

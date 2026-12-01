@@ -106,7 +106,7 @@ namespace WinUiXaml.Xaml
 
                     // Stray end tag with no matching open element: consume and report.
                     var (_, straySpan) = ReadEndTag();
-                    AddDiagnostic(XamlDiagnosticIds.StrayEndTag, "Unexpected end tag.", straySpan, XamlDiagnosticSeverity.Warning);
+                    AddDiagnostic(XamlDiagnosticIds.StrayEndTag, "Unexpected end tag.", straySpan);
                     continue;
                 }
 
@@ -248,8 +248,7 @@ namespace WinUiXaml.Xaml
                     AddDiagnostic(
                         XamlDiagnosticIds.MissingEndTag,
                         $"Element '{matchKey}' has no matching end tag.",
-                        name?.Span ?? openTagSpan,
-                        XamlDiagnosticSeverity.Warning);
+                        name?.Span ?? openTagSpan);
                 }
             }
             else
@@ -257,8 +256,7 @@ namespace WinUiXaml.Xaml
                 AddDiagnostic(
                     XamlDiagnosticIds.MissingEndTag,
                     $"Element '{matchKey}' has no matching end tag.",
-                    name?.Span ?? openTagSpan,
-                    XamlDiagnosticSeverity.Warning);
+                    name?.Span ?? openTagSpan);
             }
 
             int elementEnd = hasEndTag ? endTagSpan!.Value.End : _pos;
@@ -302,8 +300,7 @@ namespace WinUiXaml.Xaml
                     AddDiagnostic(
                         XamlDiagnosticIds.UnexpectedCharacter,
                         $"Unexpected character '{c}'.",
-                        new TextSpan(_pos, _pos + 1),
-                        XamlDiagnosticSeverity.Warning);
+                        new TextSpan(_pos, _pos + 1));
                     _pos++; // guarantee progress
                     continue;
                 }
@@ -376,12 +373,12 @@ namespace WinUiXaml.Xaml
             int vend = _pos;
             if (vend == vstart)
             {
-                AddDiagnostic(XamlDiagnosticIds.MissingAttributeValue, "Expected an attribute value.", TextSpan.Empty(_pos), XamlDiagnosticSeverity.Warning);
+                AddDiagnostic(XamlDiagnosticIds.MissingAttributeValue, "Expected an attribute value.", TextSpan.Empty(_pos));
                 return new XamlAttributeValue(null, string.Empty, TextSpan.Empty(_pos), null, TextSpan.Empty(_pos));
             }
 
             string unquoted = _text.Substring(vstart, vend - vstart);
-            AddDiagnostic(XamlDiagnosticIds.UnquotedAttributeValue, "Attribute value should be quoted.", TextSpan.FromBounds(vstart, vend), XamlDiagnosticSeverity.Warning);
+            AddDiagnostic(XamlDiagnosticIds.UnquotedAttributeValue, "Attribute value should be quoted.", TextSpan.FromBounds(vstart, vend));
             var unquotedMarkup = TryParseMarkupExtension(unquoted, vstart);
             return new XamlAttributeValue(null, unquoted, TextSpan.FromBounds(vstart, vend), unquotedMarkup, TextSpan.FromBounds(vstart, vend));
         }

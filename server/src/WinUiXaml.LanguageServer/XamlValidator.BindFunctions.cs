@@ -77,12 +77,16 @@ internal static partial class XamlValidator
                 accessWithin,
                 typeSystem)
             .ToList();
-        if (overloads.Count == 0)
+        if (IsLookupIncomplete(receiverType))
+        {
+            // Overloads inherited from an unresolved base are invisible, so no overload check is reliable.
+        }
+        else if (overloads.Count == 0)
         {
             var functionSpan = new TextSpan(
                 valueSpan.Start + parsed.Start,
                 valueSpan.Start + parsed.Open);
-            diagnostics.Add(Diag(doc, functionSpan, SeverityWarning, InvalidBindFunctionCode,
+            diagnostics.Add(Diag(doc, functionSpan, SeverityError, InvalidBindFunctionCode,
                 $"'{functionName}' is not a callable method on '{receiverType.Name}'."));
         }
         else if (!overloads.Any(m => AcceptsArgumentCount(m, parsed.ArgumentRanges.Count)))
@@ -90,7 +94,7 @@ internal static partial class XamlValidator
             var functionSpan = new TextSpan(
                 valueSpan.Start + parsed.Start,
                 valueSpan.Start + parsed.Open);
-            diagnostics.Add(Diag(doc, functionSpan, SeverityWarning, InvalidBindFunctionCode,
+            diagnostics.Add(Diag(doc, functionSpan, SeverityError, InvalidBindFunctionCode,
                 $"No overload of '{functionName}' accepts {parsed.ArgumentRanges.Count} argument(s)."));
         }
         else
@@ -113,7 +117,9 @@ internal static partial class XamlValidator
                 overloads,
                 argumentTypes,
                 typeSystem);
-            if (argumentTypes.All(type => type is not null) && applicable.Length == 0)
+            if (argumentTypes.All(type => type is not null) &&
+                !IsLookupIncomplete(argumentTypes) &&
+                applicable.Length == 0)
             {
                 var functionSpan = new TextSpan(
                     valueSpan.Start + parsed.Start,

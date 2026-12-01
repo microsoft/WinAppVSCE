@@ -200,7 +200,12 @@ internal static partial class XamlValidator
             return;
         }
 
-        diagnostics.Add(Diag(doc, valueSpan, SeverityWarning, UnknownBindMemberCode,
+        if (IsLookupIncomplete(bindRoot))
+        {
+            return;
+        }
+
+        diagnostics.Add(Diag(doc, valueSpan, SeverityError, UnknownBindMemberCode,
             $"'{segment}' is not a member of '{bindRoot.Name}' bound by x:Bind.",
             SuggestData(
                 segment,
@@ -294,9 +299,14 @@ internal static partial class XamlValidator
 
             if (next is null)
             {
+                if (IsLookupIncomplete(current))
+                {
+                    return;
+                }
+
                 diagnostics.Add(Diag(doc,
                     new TextSpan(valueSpan.Start + offset, valueSpan.Start + offset + name.Length),
-                    SeverityWarning, UnknownBindMemberCode,
+                    SeverityError, UnknownBindMemberCode,
                     $"'{name}' is not a bindable member of '{current.Name}'."));
                 return;
             }
@@ -307,7 +317,7 @@ internal static partial class XamlValidator
         }
     }
 
-    /// <summary>Reports a segment that did not resolve: an error when the name exists but is out of reach, otherwise a warning with near-miss suggestions. Shared so path and function-argument chains stay consistent.</summary>
+    /// <summary>Reports a segment that did not resolve: inaccessible or missing. Shared so path and function-argument chains stay consistent.</summary>
     private static void ReportUnresolvedBindMember(
         TextDocument doc,
         List<Diagnostic> diagnostics,
@@ -325,18 +335,23 @@ internal static partial class XamlValidator
             return;
         }
 
+        if (IsLookupIncomplete(current))
+        {
+            return;
+        }
+
         // x:Bind sees only the underlying ValueTuple fields, so point a C# element name at its physical path.
         if (current.GetMembers(baseName).OfType<IFieldSymbol>().FirstOrDefault() is
             { IsExplicitlyNamedTupleElement: true, CorrespondingTupleField: { } itemField } &&
             ValueTupleFieldPath(itemField.Name) is { } physicalPath)
         {
-            diagnostics.Add(Diag(doc, badSpan, SeverityWarning, UnknownBindMemberCode,
+            diagnostics.Add(Diag(doc, badSpan, SeverityError, UnknownBindMemberCode,
                 $"'{baseName}' is a C# tuple element name that x:Bind cannot see. Use '{physicalPath}'.",
                 new DiagnosticData { Bad = baseName, Suggestions = [physicalPath] }));
             return;
         }
 
-        diagnostics.Add(Diag(doc, badSpan, SeverityWarning, UnknownBindMemberCode,
+        diagnostics.Add(Diag(doc, badSpan, SeverityError, UnknownBindMemberCode,
             $"'{baseName}' is not a member of '{current.Name}' bound by x:Bind.",
             SuggestData(
                 baseName,
@@ -442,11 +457,16 @@ internal static partial class XamlValidator
         var memberType = typeSystem.GetAttachedMemberType(owner, memberName);
         if (memberType is null)
         {
+            if (IsLookupIncomplete(owner))
+            {
+                return true;
+            }
+
             int memberOffset = path.IndexOf(memberName, open + 1, System.StringComparison.Ordinal);
             var memberSpan = memberOffset >= 0
                 ? new TextSpan(valueSpan.Start + memberOffset, valueSpan.Start + memberOffset + memberName.Length)
                 : valueSpan;
-            diagnostics.Add(Diag(doc, memberSpan, SeverityWarning, UnknownAttachedPropertyCode,
+            diagnostics.Add(Diag(doc, memberSpan, SeverityError, UnknownAttachedPropertyCode,
                 $"'{memberName}' is not an attached property of '{owner.Name}'.",
                 SuggestData(memberName, typeSystem.GetAttachedProperties(owner).Select(m => m.Name))));
             return true;

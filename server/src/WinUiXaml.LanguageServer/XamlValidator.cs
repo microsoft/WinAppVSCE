@@ -19,16 +19,16 @@ internal static partial class XamlValidator
     /// <summary>A type not found in a known namespace.</summary>
     public const string UnknownTypeCode = "WXAML0002";
 
-    /// <summary>An attribute that is not a member of the element's type — heuristic, so a warning.</summary>
+    /// <summary>An attribute that is not a member of the element's type.</summary>
     public const string UnknownAttributeCode = "WXAML0003";
 
-    /// <summary>A dotted attribute whose member is not an attached property of the owner — a warning.</summary>
+    /// <summary>A dotted attribute whose member is not an attached property of the owner.</summary>
     public const string UnknownAttachedPropertyCode = "WXAML0004";
 
-    /// <summary>An <c>{x:Bind}</c> path whose first segment is not a member of the bind root — a warning.</summary>
+    /// <summary>An <c>{x:Bind}</c> path segment that is not a member of the type it is bound against.</summary>
     public const string UnknownBindMemberCode = "WXAML0005";
 
-    /// <summary>A property element (<c>&lt;Grid.RowDefinitions&gt;</c>) whose member is not found on the owner type — a warning.</summary>
+    /// <summary>A property element (<c>&lt;Grid.RowDefinitions&gt;</c>) whose member is not found on the owner type.</summary>
     public const string UnknownPropertyElementCode = "WXAML0006";
 
     /// <summary>Two elements share an <c>x:Name</c>/<c>Name</c> in the same XAML name scope — a compile error.</summary>
@@ -335,6 +335,10 @@ internal static partial class XamlValidator
             }
             : null;
     }
+
+    /// <summary>A missing member is only certain when every type it was looked up on fully resolved.</summary>
+    private static bool IsLookupIncomplete(params ITypeSymbol?[] types) =>
+        types.Any(XamlTypeSystem.HasUnresolvedInheritance);
 
     private static Diagnostic Diag(TextDocument doc, TextSpan span, int severity, string code, string message) =>
         new()
