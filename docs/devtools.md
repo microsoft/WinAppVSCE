@@ -38,6 +38,23 @@ DevTools works with WinUI 3 apps only. WPF, Windows Forms, Electron and other ap
 
 **DevTools continues to work if you are running without a debugger.** Set `"noDebug": true`, or use **Run Without Debugging** (Ctrl+F5), and you get the toolbar and the panel with no debugger extension involved.
 
+## The in-app toolbar
+
+With `devTools` set to `on` (or omitted), a small toolbar sits in a corner of the running app. It works with the VS Code panel: what you pick or comment on in the app shows up in the panel.
+
+| Feature | Description |
+|---|---|
+| **Select element** | Click an element in the app to select it in the VS Code panel. Picking then turns off, so your next click reaches the app. Press **Esc** before clicking to cancel. This is the same as the panel's **Pick element**. |
+| **Comments** | Click an element to open a comment box next to it in the app, showing where the element is declared. Saved comments appear in the panel's **Comments** tab right away. |
+| **Comment markers** | Saved comments show as markers on their elements. The arrow beside **Comments** lists them and hides or shows the markers. |
+| **Open in DevTools** | Opens the VS Code panel. VS Code takes over as the app's inspector, so the toolbar never opens a separate DevTools window while the panel is attached. |
+| **⋯ menu** | Hide the toolbar, keep it open, or set what happens when the app starts. This changes the same default as `winapp config set run.devtools`. |
+
+- **Ctrl+Shift+F12** brings back a hidden toolbar, including with `devTools` set to `headless`.
+- The toolbar reads **Picking** or **Commenting** while that mode is on, because your clicks go to DevTools instead of the app. Collapsed, it reads **DevTools**.
+- Clicking part of a control's template selects the control from your XAML. Turn off **Just my XAML** in the panel to pick the template parts themselves.
+- In a Reactor app, a red count shows render errors and warnings since launch, and **Highlight updates** outlines components as they re-render.
+
 ## DevTools Panel
 
 ### Visual tree
@@ -59,6 +76,7 @@ Select an element to see its properties. The header names the element and its an
 - **Computed** shows every property's resolved value. **Set** shows only what was authored, grouped by where it came from.
 - Expand a property to see **DERIVED FROM**: what your source says, and every value competing for the property, with the winner marked.
 - **References** lists the element's links to and from other elements, such as `AutomationProperties.LabeledBy` and XY focus targets.
+- **Passwords stay hidden.** A property whose name ends in `Password` shows **(value hidden)** and can't be edited, a Reactor prop or hook holding a password shows `<redacted>`, and a binding path that reads a password is refused. See the CLI's [password rules](https://github.com/microsoft/winappCli/blob/main/docs/guides/devtools.md#find-and-inspect-an-element) for the full list.
 
 ### Editing
 
