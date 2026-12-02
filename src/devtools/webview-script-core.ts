@@ -186,6 +186,7 @@ export const CORE_FRAGMENT = `
         state.propView = persisted.propView === 'set' ? 'set' : 'computed';
         state.propShowAll = persisted.propShowAll === true;
         state.treeHeight = typeof persisted.treeHeight === 'number' ? persisted.treeHeight : undefined;
+        state.identity = persisted.identity;
         el.filter.value = state.filter;
     }
     setPressed(el.jmx, state.authored);
@@ -198,6 +199,7 @@ export const CORE_FRAGMENT = `
             propView: state.propView,
             propShowAll: state.propShowAll,
             treeHeight: state.treeHeight,
+            identity: state.identity,
         });
     }
 

@@ -132,6 +132,8 @@ export type ExtensionToWebviewMessage =
     | { type: 'tree'; tree: TreePayload }
     | { type: 'properties'; properties: PropertiesPayload }
     | { type: 'propertiesError'; handle: string; message: string }
+    /** Which app and project this panel shows; kept in webview state so Reload Window can restore it. */
+    | { type: 'identity'; processId?: number; sourceRoot: string }
     /** The selected element left the app, so nothing is selected now. */
     | { type: 'selectionCleared'; handle: string }
     | { type: 'setPropertyFailed'; handle: string; name: string }

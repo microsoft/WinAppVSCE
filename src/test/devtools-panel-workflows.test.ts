@@ -51,6 +51,7 @@ const stub = {
     },
     window: {
         createWebviewPanel: () => { const panel = new Panel(); panels.push(panel); return panel; },
+        registerWebviewPanelSerializer: () => disposable,
         createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
         showTextDocument: async (_target: unknown, options: Record<string, unknown>) => { shownDocuments.push(options); },
         showWarningMessage: async () => undefined,
@@ -462,6 +463,24 @@ test('saved comments can be opened, resolved and deleted without a running app',
     offline.receive({ type: 'deleteComment', id: 'cmt_1' });
     await until(() => writes.mock.callCount() === 2);
     assert.deepEqual(writes.mock.calls[1].arguments, [process.cwd(), 'cmt_1', 'delete']);
+});
+
+test('Reload Window restores the panel and reconnects to the still-running app', async t => {
+    const pid = process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    const restored = new Panel();
+    DevToolsPanel.restore(restored as never, { identity: { processId: pid, sourceRoot: process.cwd() } }, extensionUri);
+    restored.receive({ type: 'ready' });
+    await until(() => restored.messages.some(m => m.type === 'status' && m.status.state === 'connected'));
+    assert.ok(restored.messages.some(m => m.type === 'identity' && m.processId === pid));
+    assert.ok(engine.received.some(m => m.method === 'Inspector.registerExternal'), 'VS Code is the inspector again');
+
+    const gone = new Panel();
+    let closed = false;
+    gone.dispose = () => { closed = true; };
+    DevToolsPanel.restore(gone as never, { identity: { processId: 0x7ffffff0, sourceRoot: process.cwd() } }, extensionUri);
+    assert.ok(closed, 'a panel whose app has closed is not restored');
 });
 
 test('Show DevTools Panel opens the app this window launched without asking', async t => {

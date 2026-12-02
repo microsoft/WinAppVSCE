@@ -259,9 +259,12 @@ function findWebviewOuterFrame(page: Page) {
  * Cleans up: closes VS Code and removes the temporary workspace.
  */
 export async function teardown(ctx: VSCodeTestContext): Promise<void> {
-    try {
-        await ctx.app.close();
-    } catch { /* already closed */ }
+    // After Developer: Reload Window, close() can wait forever on the reloaded window; kill it then.
+    const closed = ctx.app.close().then(() => true, () => true);
+    const timedOut = new Promise<boolean>(resolve => setTimeout(() => resolve(false), 20_000));
+    if (!await Promise.race([closed, timedOut])) {
+        try { ctx.app.process().kill(); } catch { /* already gone */ }
+    }
     try {
         fs.rmSync(ctx.workspacePath, { recursive: true, force: true });
     } catch { /* best-effort */ }

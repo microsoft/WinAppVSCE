@@ -37,6 +37,7 @@
     "onCommand:winapp.showDevTools",
     "onCommand:winapp.openDevToolsComments",
     "onCommand:winapp.devToolsTogglePick",
+    "onWebviewPanel:winapp.devToolsPanel",
     "onCommand:winapp.new",
     "onCommand:winapp.init",
     "onCommand:winapp.initSparse",

@@ -138,5 +138,8 @@ export function registerDevToolsCommands(context: vscode.ExtensionContext): void
         if (sourceRoot) { await DevToolsPanel.showComments(context.extensionUri, sourceRoot); }
     });
     register('winapp.devToolsTogglePick', async () => { DevToolsPanel.togglePickInActive(); });
+    context.subscriptions.push(vscode.window.registerWebviewPanelSerializer('winapp.devToolsPanel', {
+        deserializeWebviewPanel: async (panel, state) => DevToolsPanel.restore(panel, state, context.extensionUri),
+    }));
     context.subscriptions.push({ dispose: () => DevToolsPanel.disposeAll() });
 }

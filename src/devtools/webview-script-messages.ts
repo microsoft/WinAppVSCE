@@ -160,6 +160,11 @@ export const MESSAGES_FRAGMENT = `
                 renderProperties();
                 break;
 
+            case 'identity':
+                state.identity = { processId: message.processId, sourceRoot: message.sourceRoot };
+                persist();
+                break;
+
             case 'selectionCleared':
                 if (state.selected !== message.handle) { break; }
                 state.selected = null;

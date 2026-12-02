@@ -72,6 +72,10 @@ function focusVsCodeWindow(): void {
     void vscode.commands.executeCommand('workbench.action.focusWindow').then(undefined, () => undefined);
 }
 
+function isRunning(processId: number): boolean {
+    try { process.kill(processId, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
 function isNotFound(err: unknown): boolean {
     return err instanceof DevToolsError && err.code === ENGINE_NOT_FOUND;
 }
@@ -249,6 +253,7 @@ export class DevToolsPanel {
             idle.pendingOpen = request;
             DevToolsPanel.open.set(processId, idle);
             idle.panel.reveal(undefined, true);
+            idle.post({ type: 'identity', processId, sourceRoot });
             idle.post({ type: 'showInspect' });
             void idle.connect();
             return idle;
@@ -270,6 +275,25 @@ export class DevToolsPanel {
         instance.pendingOpen = request;
         DevToolsPanel.open.set(processId, instance);
         return instance;
+    }
+
+    /** Reload Window: reconnects a restored panel to its app if it still runs; a closed app's panel goes. */
+    static restore(panel: vscode.WebviewPanel, state: unknown, extensionUri: vscode.Uri): void {
+        const identity = (state as { identity?: { processId?: unknown; sourceRoot?: unknown } } | undefined)?.identity;
+        const sourceRoot = typeof identity?.sourceRoot === 'string' ? identity.sourceRoot : undefined;
+        const processId = typeof identity?.processId === 'number' ? identity.processId : undefined;
+        if (!sourceRoot || (processId !== undefined && !isRunning(processId))) {
+            panel.dispose();
+            return;
+        }
+        panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'images')] };
+        const instance = new DevToolsPanel(panel, processId, extensionUri, sourceRoot);
+        if (processId === undefined) {
+            DevToolsPanel.commentPanels.set(sourceRoot.toLowerCase(), instance);
+        } else {
+            DevToolsPanel.open.set(processId, instance);
+            DevToolsPanel.sourceRoots.set(processId, sourceRoot);
+        }
     }
 
     /** Records an app this window launched with DevTools, until closeFor. */
@@ -947,6 +971,7 @@ export class DevToolsPanel {
 
         switch (message.type) {
             case 'ready':
+                this.post({ type: 'identity', processId: this.processId, sourceRoot: this.sourceRoot });
                 await this.connect();
                 return;
 

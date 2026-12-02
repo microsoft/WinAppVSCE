@@ -12,6 +12,7 @@ import {
     launchVSCode,
     getWebviewFrameWaitingFor,
     dismissLateStartupDialogs,
+    runCommand,
     teardown,
     type VSCodeTestContext,
 } from './helpers';
@@ -619,12 +620,24 @@ test('the fixture app source is committed without build output @winui-app', asyn
     expect(fs.existsSync(path.join(FIXTURE_APP_DIR, 'DevToolsPage.xaml'))).toBe(true);
 });
 
+// Reload ends the debug session but not the app; the panel must come back connected to it.
+test('after Reload Window the panel returns, connected to the running app @winui-app', async () => {
+    test.setTimeout(300_000);
+    await devToolsFrame();
+    await runCommand(ctx!.page, 'Developer: Reload Window');
+    await ctx!.page.waitForTimeout(5_000);
+    const frame = await devToolsFrame(180_000);
+    await expect(frame.locator('.tree-row').first()).toBeVisible({ timeout: 120_000 });
+    expect(readNativeWindowOpen()).toBe(false);
+    await expect(ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' })).toHaveCount(1);
+});
+
 // Last: it ends the shared app.
-test('stopping the app closes its DevTools panel @winui-app', async () => {
-    test.setTimeout(RUN_EXIT_GRACE_MS + 90_000);
+test('closing the app closes its DevTools panel @winui-app', async () => {
+    test.setTimeout(90_000);
     await devToolsFrame();
     const tab = ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' });
     await expect(tab).toHaveCount(1);
-    await ctx!.page.keyboard.press('Shift+F5');
-    await expect(tab).toHaveCount(0, { timeout: RUN_EXIT_GRACE_MS + 60_000 });
+    process.kill(fixtureProcessId());
+    await expect(tab).toHaveCount(0, { timeout: 60_000 });
 });
