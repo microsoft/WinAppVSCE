@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="SmokeFixture.DevToolsDynamicPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Read by the DevTools E2E specs: elements here are added and removed at run time. -->
+    <StackPanel x:Name="DynamicPanel" Margin="24" Spacing="12">
+        <TextBlock x:Name="DynamicHeading" Text="Dynamic page" FontSize="24" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="AddItemButton" AutomationProperties.AutomationId="AddItemButton" Click="OnAddItem_Click" Content="Add item" />
+            <Button x:Name="RemoveItemButton" AutomationProperties.AutomationId="RemoveItemButton" Click="OnRemoveItem_Click" Content="Remove item" />
+            <Button x:Name="ShowDialogButton" AutomationProperties.AutomationId="ShowDialogButton" Click="OnShowDialog_Click" Content="Show dialog" />
+        </StackPanel>
+        <StackPanel x:Name="DynamicItems" Spacing="4" />
+        <ListView x:Name="FixtureList" Height="160" />
+    </StackPanel>
+</Page>

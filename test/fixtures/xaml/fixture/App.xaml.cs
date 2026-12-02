@@ -50,10 +50,10 @@ public partial class App : Application
     /// <param name="args">Details about the launch request and process.</param>
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
-        // The DevTools E2E specs inspect one window showing DevToolsPage.
+        // The DevTools E2E specs inspect one window: a navigation shell that starts on DevToolsPage.
         if (Environment.GetCommandLineArgs().Contains("--devtools-page"))
         {
-            _mainWindow = new MainWindow(typeof(DevToolsPage));
+            _mainWindow = new MainWindow(typeof(DevToolsShellPage));
             _mainWindow.Activate();
             return;
         }

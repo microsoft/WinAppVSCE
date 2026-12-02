@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="SmokeFixture.DevToolsDetailsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:local="using:SmokeFixture"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Page.Resources>
+        <local:UpperCaseConverter x:Key="FixtureUpperCase" />
+    </Page.Resources>
+
+    <!-- Read by the DevTools E2E specs: renaming an element or changing a value fails them. -->
+    <StackPanel x:Name="DetailsPanel" Margin="24" Spacing="12">
+        <TextBlock x:Name="DetailsHeading" Text="Details page" FontSize="24" />
+        <TextBlock x:Name="BrokenBindingText" Text="{Binding DoesNotExist}" />
+        <TextBlock x:Name="ConverterText" Text="{Binding Title, Converter={StaticResource FixtureUpperCase}}" />
+        <Border x:Name="ClipBorder" Width="120" Height="24" HorizontalAlignment="Left" BorderBrush="Gray" BorderThickness="1">
+            <TextBlock x:Name="ClippedText" Text="This text is much wider than the border that holds it" TextWrapping="NoWrap" />
+        </Border>
+        <Button x:Name="DetailsBackButton" AutomationProperties.AutomationId="DetailsBackButton" Click="OnBack_Click" Content="Back" />
+    </StackPanel>
+</Page>

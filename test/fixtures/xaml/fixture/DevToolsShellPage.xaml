@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="SmokeFixture.DevToolsShellPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- The DevTools E2E specs navigate with these AutomationIds; DevToolsPage is the start page. -->
+    <NavigationView
+        x:Name="FixtureNav"
+        AutomationProperties.AutomationId="FixtureNav"
+        BackRequested="OnBackRequested"
+        IsBackButtonVisible="Visible"
+        IsSettingsVisible="False"
+        ItemInvoked="OnItemInvoked"
+        PaneDisplayMode="Top">
+        <NavigationView.MenuItems>
+            <NavigationViewItem x:Name="NavInspect" AutomationProperties.AutomationId="NavInspect" Content="Inspect" Tag="Inspect" />
+            <NavigationViewItem x:Name="NavDetails" AutomationProperties.AutomationId="NavDetails" Content="Details" Tag="Details" />
+            <NavigationViewItem x:Name="NavDynamic" AutomationProperties.AutomationId="NavDynamic" Content="Dynamic" Tag="Dynamic" />
+        </NavigationView.MenuItems>
+        <Frame x:Name="FixtureContentFrame" Navigated="OnNavigated" />
+    </NavigationView>
+</Page>
