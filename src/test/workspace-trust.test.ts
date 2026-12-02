@@ -29,6 +29,7 @@ function createHost(trusted = false) {
 		},
 		window: {
 			onDidChangeActiveTextEditor: () => disposable,
+			registerWebviewPanelSerializer: () => disposable,
 			showWarningMessage: (message: string) => {
 				warnings.push(message);
 				return Promise.resolve(undefined);

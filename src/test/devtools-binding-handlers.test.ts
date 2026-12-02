@@ -89,6 +89,17 @@ test('a broken binding is reported with its state and not marked ok', async () =
     assert.strictEqual(binding.status, 'path-error');
 });
 
+test('a bad path names the failure in words, with the engine\'s reason and no fake value', async () => {
+    const client = stubClient({ 'Binding.diagnose': {
+        state: 'bad-segment', reason: "no public property or field 'DoesNotExist' on MainViewModel", targetValue: 'DoesNotExist',
+    } });
+
+    const binding = bindingOf(await diagnoseBinding(client, 'h-title', 'Text'));
+    assert.strictEqual(binding.status, 'Broken path');
+    assert.strictEqual(binding.reason, "no public property or field 'DoesNotExist' on MainViewModel");
+    assert.strictEqual(binding.value, undefined);
+});
+
 test('an app with no managed agent says so instead of showing an empty panel', async () => {
     // Native AOT and C++ apps answer nothing at all here.
     const client = stubClient({});

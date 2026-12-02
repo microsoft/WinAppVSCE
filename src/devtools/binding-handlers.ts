@@ -32,6 +32,12 @@ export interface BindingWalkResult {
 const WORKING_STATES = new Set(['evaluated', 'ok', 'silent']);
 /** Engine states for a live binding that resolved badly; still worth capturing. */
 const BROKEN_STATES = new Set(['bad-segment', 'null-link', 'no-datacontext', 'threw']);
+/** Engine state tokens in words; an unknown token is shown as is. */
+const STATE_LABELS: Record<string, string> = {
+    'evaluated': 'Working', 'ok': 'Working', 'silent': 'Working',
+    'bad-segment': 'Broken path', 'null-link': 'A step in the path is null',
+    'no-datacontext': 'No DataContext', 'threw': 'The source threw an exception',
+};
 
 /** Outcome of a restore the engine did not apply, or `undefined` once it did. */
 export type RestoreOutcome = ExtensionToWebviewMessage | { failed: string } | undefined;
@@ -77,12 +83,14 @@ export async function diagnoseBinding(
         handle,
         name,
         binding: {
-            status: result.state,
+            status: STATE_LABELS[state] ?? result.state,
             ok: WORKING_STATES.has(state),
+            reason: BROKEN_STATES.has(state) ? result.reason : undefined,
             source: result.source,
             path: result.path,
             mode: result.mode,
-            value: result.resolvedValue ?? result.targetValue,
+            // A broken binding resolved nothing; the target's text is not its value.
+            value: BROKEN_STATES.has(state) ? result.resolvedValue : result.resolvedValue ?? result.targetValue,
             walk: (walk?.segments ?? []).map((segment) =>
                 segment.path + (segment.value === undefined ? '' : ' = ' + segment.value)),
         },

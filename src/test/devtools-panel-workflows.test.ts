@@ -883,7 +883,9 @@ test('a rejected property write tells the webview so it can drop the edit marker
     const pid = 868000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {
         methods: [...USED_METHODS],
-        handlers: { 'HotReload.setProperty': () => { throw new Error('conversion failed'); } },
+        handlers: { 'HotReload.setProperty': () => {
+            throw new Error("Cannot set property 'Width' to 'abc' (type Double): conversion to the requested XAML type failed (0x80004005)");
+        } },
     });
     t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
     await DevToolsPanel.show(pid, extensionUri);
@@ -893,7 +895,7 @@ test('a rejected property write tells the webview so it can drop the edit marker
     panel.receive({ type: 'setProperty', handle: 'border', name: 'Width', value: 'abc', writeType: 'Double' });
     await until(() => panel.messages.some(m => m.type === 'setPropertyFailed'));
     assert.deepEqual(panel.messages.find(m => m.type === 'setPropertyFailed'),
-        { type: 'setPropertyFailed', handle: 'border', name: 'Width' });
+        { type: 'setPropertyFailed', handle: 'border', name: 'Width', message: '"abc" is not a valid Double for Width.' });
 });
 
 test('a selected element removed by the app is deselected quietly and polling stops', async t => {

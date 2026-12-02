@@ -110,6 +110,90 @@ test('the stacked layout has a keyboard-usable sash, and the filter hint is shor
     assert.match(split.style.getPropertyValue('--tree-height'), /^\d+px$/);
 });
 
+test('after Clear value an Object property keeps its editor and Restore original', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    const content = (over: Record<string, unknown>) => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Content', value: 'Fixture Button', valueType: 'System.Object', editKind: 'text', writeType: 'String',
+        valueSource: 'Local', ...over }] } }) as unknown as ExtensionToWebviewMessage;
+    h.send(content({}));
+    h.expandAllProps();
+    (h.doc.querySelector('#props-viewport button[aria-label="Clear value of Content"]') as HTMLElement).click();
+    h.send(content({ value: '', editKind: '', writeType: undefined, valueSource: 'Default' }));
+    assert.ok(h.doc.querySelector('[aria-label="Kind of value for Content"]'), 'the editor stays');
+    const restore = h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Content"]') as HTMLElement;
+    assert.ok(restore, 'Restore original stays');
+    h.posted.length = 0;
+    restore.click();
+    assert.deepEqual(h.posted.find(m => m.type === 'setProperty'), {
+        type: 'setProperty', handle: LIVE_PROPS.handle, name: 'Content', value: 'Fixture Button', writeType: 'String',
+    });
+});
+
+test('Restore original over a replaced binding restores the binding, not its old text', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Text', value: 'literal over binding', valueType: 'System.String', editKind: 'text', writeType: 'String',
+        valueSource: 'DevTools', authored: '{Binding Title}', authoredKind: 'binding' }] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
+    input.value = 'again';
+    input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    h.posted.length = 0;
+    (h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Text"]') as HTMLElement).click();
+    assert.deepEqual(h.posted, [{ type: 'restoreBinding', handle: LIVE_PROPS.handle, name: 'Text', confirm: false }]);
+});
+
+test('a refused value is explained under its editor until the next write', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'properties', properties: LIVE_PROPS } as ExtensionToWebviewMessage);
+    h.revealAllProps();
+    h.expandAllProps();
+    h.send({ type: 'setPropertyFailed', handle: LIVE_PROPS.handle, name: 'Opacity', message: '"abc" is not a valid Double for Opacity.' });
+    const error = () => h.doc.querySelector('#props-viewport .perror[role="alert"]');
+    assert.equal(error()?.textContent, '"abc" is not a valid Double for Opacity.');
+    const input = h.doc.querySelector('#props-viewport input[aria-label="Opacity"]') as HTMLInputElement;
+    input.value = '0.5';
+    input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.equal(error(), null);
+});
+
+test('a broken binding shows why, in words', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Text', value: '', valueType: 'System.String', editKind: 'text',
+        valueSource: 'Binding', authoredKind: 'binding', binding: '{Binding DoesNotExist}' }] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    h.send({ type: 'binding', handle: LIVE_PROPS.handle, name: 'Text', binding: {
+        status: 'Broken path', ok: false, reason: "no public property or field 'DoesNotExist' on MainViewModel", path: 'DoesNotExist' } });
+    const bad = [...h.doc.querySelectorAll('#props-viewport .pbind-bad')].map(el => el.textContent);
+    assert.deepEqual(bad, ['Broken path', "no public property or field 'DoesNotExist' on MainViewModel"]);
+});
+
+test('a template part names its WinUI template without links, and a clipped element says so', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS,
+        source: { file: 'Microsoft.UI.Xaml/Themes/themeresources.xaml', line: 0 } } } as ExtensionToWebviewMessage);
+    const source = h.doc.querySelector('#props-header .prop-source')!;
+    assert.match(source.textContent ?? '', /Part of a WinUI control template \(themeresources\.xaml\)/);
+    assert.equal(source.querySelectorAll('button').length, 0);
+
+    (h.doc.querySelector('#props-header .lay-head') as HTMLElement).click();
+    h.send({ type: 'layout', layout: { handle: LIVE_PROPS.handle, desired: { w: 117, h: 21 }, actual: { w: 379, h: 22 },
+        render: { w: 379, h: 22 }, offset: { x: 0, y: 0 }, inParent: { x: 0, y: 0 },
+        parent: { type: 'Microsoft.UI.Xaml.Controls.Border', w: 120, h: 24 } } } as unknown as ExtensionToWebviewMessage);
+    assert.match(h.doc.querySelector('#props-header .lay-why')?.textContent ?? '', /379 wide but its parent Border is only 120, so the rest is clipped/);
+});
+
 /** A single-file-per-level tree, for exercising deep ancestor paths. */
 function chain(types: string[]): Record<string, unknown> {
     let node: Record<string, unknown> | null = null;
@@ -1743,6 +1827,8 @@ test('a brush edits as a whole colour while its sub-properties stay read-only', 
     assert.ok(h.drop('Kind of value for Foreground'), 'the brush itself is editable');
     const child = h.doc.querySelector('#props-viewport .prow[data-prop="Foreground.Color"]') as HTMLElement;
     assert.ok(!child.querySelector('input, .pdrop'), 'the engine cannot write a sub-property');
+    assert.ok(!child.querySelector('.pexpand'), 'a sub-property has nothing to expand into');
+    assert.equal(child.querySelector('.pvalue')?.getAttribute('aria-expanded'), null);
     assert.ok(h.drop('Kind of value for Opacity'), 'the element Opacity is unaffected by the child of the same name');
 });
 
@@ -2280,6 +2366,17 @@ test('picking a colour previews live and commits once, on Done', async () => {
     assert.strictEqual(written.length, before + 1, 'exactly one write lands');
     assert.strictEqual(written[written.length - 1].name, 'Background');
     assert.strictEqual(String(written[written.length - 1].value).toLowerCase(), '#0078d4');
+});
+
+test('Cancel restores the original colour and writes nothing', async () => {
+    const { h, swatch } = await openColorPicker();
+    const before = h.posted.filter((m) => m.type === 'setProperty').length;
+    const original = swatch.value;
+    h.doc.querySelectorAll<HTMLElement>('.wcp-preset')[3].click();
+    (h.doc.querySelector('.wcp-cancel') as HTMLElement).click();
+    assert.strictEqual(h.doc.querySelector('.wcp-pop'), null);
+    assert.strictEqual(swatch.value, original);
+    assert.strictEqual(h.posted.filter((m) => m.type === 'setProperty').length, before);
 });
 
 test('Escape restores the original colour and writes nothing', async () => {

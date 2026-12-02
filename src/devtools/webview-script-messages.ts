@@ -177,6 +177,7 @@ export const MESSAGES_FRAGMENT = `
 
             case 'setPropertyFailed': {
                 const key = editKey(message.handle, message.name);
+                if (message.message) { state.editErrors[key] = message.message; }
                 const flight = state.editsInFlight[key];
                 delete state.editsInFlight[key];
                 forgetRejectedEdit(message.handle, message.name, flight);

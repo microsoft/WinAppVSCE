@@ -51,7 +51,9 @@ export function getSharedControlStyles(options: SharedControlOptions = {}): stri
     const primaryButtonSelectors = colorSwatchSelectors
         ? [...(options.primaryButtonSelectors ?? []), '.wcp-done']
         : options.primaryButtonSelectors;
-    const secondaryButtonSelectors = options.secondaryButtonSelectors;
+    const secondaryButtonSelectors = colorSwatchSelectors
+        ? [...(options.secondaryButtonSelectors ?? []), '.wcp-cancel']
+        : options.secondaryButtonSelectors;
 
     const allButtons = [...(primaryButtonSelectors ?? []), ...(secondaryButtonSelectors ?? [])];
 
@@ -415,7 +417,13 @@ export function getSharedColorPickerScript(): string {
             done.className = 'wcp-done';
             done.textContent = 'Done';
             done.addEventListener('click', function () { close(true); });
+            const cancel = document.createElement('button');
+            cancel.type = 'button';
+            cancel.className = 'wcp-cancel';
+            cancel.textContent = 'Cancel';
+            cancel.addEventListener('click', function () { close(false); });
             row.appendChild(hex);
+            row.appendChild(cancel);
             row.appendChild(done);
 
             root.appendChild(sv);

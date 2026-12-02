@@ -72,6 +72,14 @@ function focusVsCodeWindow(): void {
     void vscode.commands.executeCommand('workbench.action.focusWindow').then(undefined, () => undefined);
 }
 
+/** A refused write, in words: no HRESULT, and a conversion failure says what was wrong with the value. */
+export function writeFailure(detail: string, value: string, name: string, writeType: string): string {
+    if (/conversion .*failed/i.test(detail)) {
+        return `"${value}" is not a valid ${writeType.split('.').pop()} for ${name}.`;
+    }
+    return detail.replace(/\s*\(0x[0-9a-f]{8}\)/gi, '').trim() || `${name} could not be changed.`;
+}
+
 function isRunning(processId: number): boolean {
     try { process.kill(processId, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; }
 }
@@ -1132,8 +1140,11 @@ export class DevToolsPanel {
                     });
                 } catch (err) {
                     const detail = err instanceof DevToolsError ? err.message : String(err);
-                    void vscode.window.showWarningMessage(`Could not set ${message.name}: ${detail}`);
-                    this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });
+                    this.log(`HotReload.setProperty ${message.name}: ${detail}`);
+                    this.post({
+                        type: 'setPropertyFailed', handle: message.handle, name: message.name,
+                        message: writeFailure(detail, message.value, message.name, message.writeType),
+                    });
                 }
                 await this.reloadIfSelected(message.handle);
                 return;

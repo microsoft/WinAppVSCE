@@ -546,6 +546,39 @@ async function selectRow(frame: Awaited<ReturnType<typeof devToolsFrame>>, name:
     await expect(frame.locator('#props-header .props-name')).toHaveText('#' + name, { timeout: 30_000 });
 }
 
+function liveValue(element: string, prop: string): string | undefined {
+    try {
+        const parsed = JSON.parse(readLiveProperty(element, prop)) as { properties?: { value?: string }[] };
+        return parsed.properties?.[0]?.value;
+    } catch { return undefined; }
+}
+
+test('Clear value keeps the editor and Restore original, which puts the value back @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureButton', 'Content');
+    await row.getByRole('button', { name: 'Clear value of Content' }).click();
+    await expect(async () => {
+        expect(liveValue('FixtureButton', 'Content')).not.toBe('Fixture Button');
+    }).toPass({ timeout: 15_000 });
+    await expect(row.getByRole('combobox', { name: 'Kind of value for Content' })).toBeVisible({ timeout: 15_000 });
+    await row.getByRole('button', { name: 'Restore original value of Content' }).click();
+    await expect(async () => {
+        expect(liveValue('FixtureButton', 'Content')).toBe('Fixture Button');
+    }).toPass({ timeout: 15_000 });
+});
+
+test('an invalid value is explained under the editor, without a toast @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureHeading', 'Width');
+    const box = row.locator('input[aria-label="Width"]');
+    await box.fill('abc');
+    await box.press('Enter');
+    await expect(row.locator('.perror')).toHaveText('"abc" is not a valid Double for Width.', { timeout: 15_000 });
+    await expect(ctx!.page.locator('.notification-toast', { hasText: 'Could not set' })).toHaveCount(0);
+});
+
 test('Size & spacing starts collapsed and shows the box model when opened @winui-app', async () => {
     test.setTimeout(120_000);
     const frame = await devToolsFrame();

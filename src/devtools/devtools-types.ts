@@ -85,6 +85,8 @@ export interface PreviewPayload {
 export interface BindingPayload {
     status?: string;
     ok?: boolean;
+    /** Why a broken binding failed, in the engine's words. */
+    reason?: string;
     source?: string;
     path?: string;
     mode?: string;
@@ -136,7 +138,8 @@ export type ExtensionToWebviewMessage =
     | { type: 'identity'; processId?: number; sourceRoot: string }
     /** The selected element left the app, so nothing is selected now. */
     | { type: 'selectionCleared'; handle: string }
-    | { type: 'setPropertyFailed'; handle: string; name: string }
+    /** `message` is shown under the editor; resource and binding refusals have their own messages. */
+    | { type: 'setPropertyFailed'; handle: string; name: string; message?: string }
     /** A resource or binding edit landed; `undoable` says whether Restore original can put it back. */
     | { type: 'editApplied'; handle: string; name: string; undoable: boolean; undoReason?: string }
     /** A test value reached the binding's source. There is no undo: the binding may point at another record by then. */

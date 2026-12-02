@@ -151,9 +151,15 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
      * KIND, the selected kind's editor, any staged change, EDITED, then
      * DIAGNOSIS.
      */
-    function buildExpansion(prop, payload) {
+    function buildExpansion(liveProp, payload) {
         const card = document.createElement('div');
         card.className = 'pexpand';
+        // A cleared Object property (Content) reports no edit kind; keep editing it the way it was edited.
+        const record = state.edited[editKey(payload.handle, liveProp.name)];
+        const prop = record && record.editKind && READONLY_EDIT_KINDS.has(liveProp.editKind || '')
+            && !READONLY_EDIT_KINDS.has(record.editKind)
+            ? Object.assign({}, liveProp, { editKind: record.editKind, writeType: liveProp.writeType || record.writeType })
+            : liveProp;
 
         // A brush row edits as a whole colour; its sub-properties cannot be written over the RPC.
         const editable = payload.canEdit
@@ -201,6 +207,13 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 staged && staged.value !== undefined ? Object.assign({}, prop, { value: staged.value }) : prop,
                 payload));
             if (staged) { card.appendChild(buildStaged(prop, staged)); }
+            const refused = state.editErrors[editKey(payload.handle, prop.name)];
+            if (refused) {
+                const error = note(refused);
+                error.classList.add('perror');
+                error.setAttribute('role', 'alert');
+                card.appendChild(error);
+            }
             if (prop.reactor && prop.reactor.warning) { card.appendChild(note(prop.reactor.warning)); }
 
             if (isEdited(payload.handle, prop.name)) {
@@ -439,6 +452,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const grid = document.createElement('div');
         grid.className = 'pbind-grid';
         addPair(grid, 'Status', info.status || 'unknown', info.ok === false);
+        if (info.reason) { addPair(grid, 'Reason', info.reason, true); }
         addPair(grid, 'Source', info.source || '(none)', false);
         addPair(grid, 'Path \\u00B7 Mode', (info.path || '') + ' \\u00B7 ' + (info.mode || ''), false);
         addPair(grid, 'Value', info.value === undefined ? '' : String(info.value), false);
@@ -979,6 +993,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             return;
         }
         const key = editKey(handle, prop.name);
+        delete state.editErrors[key];
         if (opts && opts.restore) {
             delete state.edited[key];
         } else {

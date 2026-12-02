@@ -106,6 +106,8 @@ export const CORE_FRAGMENT = `
         edited: Object.create(null),
         /** Value source before a pending Clear value, keyed by handle|name. */
         clearing: Object.create(null),
+        /** Why the app refused the last write, keyed by handle|name; shown under the editor. */
+        editErrors: Object.create(null),
         /** Binding diagnoses, keyed by property name. */
         bindings: Object.create(null),
         /** Resource-key suggestions, keyed by property name. */

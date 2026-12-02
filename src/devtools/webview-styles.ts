@@ -622,6 +622,7 @@ select.pfield { font-family: var(--vscode-font-family); }
 .pfields { display: flex; gap: 6px; flex-wrap: wrap; }
 .pfields .pfield { width: 72px; min-width: 0; }
 
+.pnote.perror { color: var(--vscode-errorForeground); }
 .pnote {
     margin-top: 3px;
     font-size: 11px;

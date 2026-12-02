@@ -450,6 +450,10 @@ export const PROPERTIES_FRAGMENT = `
                     reason = 'the parent ' + shortTypeName(layout.parent.type) + ' is only ' + num(axis.parent) + ' ' + axis.word;
                 }
                 lines.push('Asked for ' + num(asked) + ' ' + axis.word + ', got ' + num(got) + ': ' + reason + '.');
+            } else if (isFinite(axis.parent) && got > axis.parent + 0.5) {
+                lines.push('It is ' + num(got) + ' ' + axis.word + ' but its parent ' + shortTypeName(layout.parent.type)
+                    + ' is only ' + num(axis.parent) + ', so the rest is clipped. Give the parent more room'
+                    + (axis.key === 'w' ? ', or let the text wrap or trim.' : '.'));
             } else if (!isFinite(asked) && isFinite(wanted) && wanted > got + 0.5) {
                 lines.push('Its content wants ' + num(wanted) + ' ' + axis.word + ' but only gets ' + num(got)
                     + ', so it is clipped. Give it more ' + (axis.key === 'w' ? 'width' : 'height') + ' or let the content wrap.');
@@ -643,9 +647,20 @@ export const PROPERTIES_FRAGMENT = `
         list.appendChild(dd);
     }
 
+    /** WinUI's own template markup, which is not a file the user has or can open. */
+    function isFrameworkSource(file) {
+        const name = String(file || '');
+        return /^ms-appx:/i.test(name) || /(^|[\\\\/])Microsoft\\.UI\\.Xaml[\\\\/]/i.test(name)
+            || /^(themeresources|generic)\\.xaml$/i.test(name);
+    }
+
     function buildSourceLink(source) {
         const wrapper = document.createElement('div');
         wrapper.className = 'prop-source';
+        if (isFrameworkSource(source.file)) {
+            wrapper.textContent = 'Part of a WinUI control template (' + fileLabel(source.file) + ')';
+            return wrapper;
+        }
 
         const label = document.createElement('span');
         label.textContent = source.csharp ? 'C# source in ' : 'Declared in ';
@@ -710,7 +725,9 @@ export const PROPERTIES_FRAGMENT = `
         line.className = 'prow-line';
         line.style.paddingLeft = (4 + depth * INDENT_PX) + 'px';
 
-        const open = state.openProps.has(rowKey(prop));
+        // A read-only sub-property (a brush's Color) has nothing to expand into.
+        const leaf = !!prop.parent && !(prop.children && prop.children.length) && !(prop.chain && prop.chain.length > 1);
+        const open = !leaf && state.openProps.has(rowKey(prop));
         // A live write from any client (this panel, the CLI) counts as a change, not only ours.
         const edited = !prop.parent && (isEdited(payload.handle, prop.name) || prop.valueSource === 'DevTools');
         const toggle = function () { togglePropExpand(prop, payload); };
@@ -721,6 +738,7 @@ export const PROPERTIES_FRAGMENT = `
         chevron.className = 'pchevron' + (open ? ' open' : '');
         chevron.textContent = '\\uE76C';
         chevron.setAttribute('aria-hidden', 'true');
+        if (leaf) { chevron.style.visibility = 'hidden'; }
         line.appendChild(chevron);
 
         const name = document.createElement('span');
@@ -763,12 +781,12 @@ export const PROPERTIES_FRAGMENT = `
             + (prop.redacted ? 'value hidden' : (String(prop.value || '') || 'empty'))
             + (prop.binding ? ', bound to ' + prop.binding : '')
             + (edited ? ', changed' : ''));
-        value.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (!leaf) { value.setAttribute('aria-expanded', open ? 'true' : 'false'); }
         cell.appendChild(value);
         line.appendChild(cell);
 
         // The whole header row expands, matching the native window.
-        line.addEventListener('click', toggle);
+        if (!leaf) { line.addEventListener('click', toggle); }
 
         wrap.appendChild(line);
 
@@ -792,6 +810,8 @@ export const PROPERTIES_FRAGMENT = `
         state.edited[key] = {
             value: prop.value,
             wasSet: sourceIsSetHere(prop.valueSource) || isAuthored(prop),
+            editKind: prop.editKind,
+            writeType: prop.writeType || prop.valueType,
             // Resource and binding edits are undone by the engine's own steps, not by writing the old text.
             engine: !!engine,
         };
@@ -809,6 +829,13 @@ export const PROPERTIES_FRAGMENT = `
         const record = state.edited[key];
         // An undo run while an edit is still on its way could land before it and leave that edit in place.
         if (!record || (record.engine && state.editsInFlight[key])) { return; }
+        // A literal over an authored binding: the original is the binding, not its last value.
+        if (!record.engine && bindingReplaced(prop)) {
+            vscode.postMessage({
+                type: 'restoreBinding', handle: handle, name: prop.name, confirm: state.restoreConfirm === prop.name,
+            });
+            return;
+        }
         delete state.edited[key];
         delete state.assigned[key];
         delete state.applied[prop.name];
