@@ -1,7 +1,7 @@
 /**
  * Webview script fragment: toolbar controls and view switching.
  *
- * Pick, focus, layout adorners, the DevTools window button, the tree and
+ * Pick, focus, the DevTools window button, the tree and
  * comments tabs, and the two filter boxes.
  */
 
@@ -14,26 +14,56 @@ export const CONTROLS_FRAGMENT = `
         vscode.postMessage({ type: 'togglePick', armed: state.picking });
     });
 
+    // ── Stacked-layout sash: trades height between the tree and properties ──
+    const paneSash = document.getElementById('pane-sash');
+    const paneSplit = document.querySelector('.split');
+    const SASH_MIN = 80;
+    const PROPS_MIN = 160;
+
+    function setTreeHeight(px, save) {
+        const room = paneSplit.clientHeight - PROPS_MIN - paneSash.offsetHeight;
+        let height = Math.max(SASH_MIN, Math.round(px));
+        if (room > SASH_MIN) { height = Math.min(height, room); }
+        state.treeHeight = height;
+        paneSplit.style.setProperty('--tree-height', height + 'px');
+        paneSplit.classList.add('sized');
+        paneSash.setAttribute('aria-valuenow', String(height));
+        if (save) { persist(); }
+    }
+    if (state.treeHeight) { setTreeHeight(state.treeHeight, false); }
+
+    paneSash.addEventListener('pointerdown', function (event) {
+        event.preventDefault();
+        const top = document.getElementById('tree-pane').getBoundingClientRect().top;
+        paneSash.classList.add('dragging');
+        if (paneSash.setPointerCapture) { paneSash.setPointerCapture(event.pointerId); }
+        const move = function (e) { setTreeHeight(e.clientY - top, false); };
+        const up = function () {
+            paneSash.classList.remove('dragging');
+            paneSash.removeEventListener('pointermove', move);
+            paneSash.removeEventListener('pointerup', up);
+            paneSash.removeEventListener('pointercancel', up);
+            persist();
+        };
+        paneSash.addEventListener('pointermove', move);
+        paneSash.addEventListener('pointerup', up);
+        paneSash.addEventListener('pointercancel', up);
+    });
+
+    paneSash.addEventListener('keydown', function (event) {
+        const step = event.shiftKey ? 60 : 20;
+        const current = document.getElementById('tree-pane').getBoundingClientRect().height;
+        if (event.key === 'ArrowUp') { setTreeHeight(current - step, true); }
+        else if (event.key === 'ArrowDown') { setTreeHeight(current + step, true); }
+        else { return; }
+        event.preventDefault();
+    });
+
     el.focusBtn.addEventListener('click', function () {
         state.focusTracking = !state.focusTracking;
         setPressed(el.focusBtn, state.focusTracking);
         if (!state.focusTracking) { showFocusNotice(''); }
         vscode.postMessage({ type: 'toggleFocusTracking', armed: state.focusTracking });
-    });
-
-    el.layoutBtn.addEventListener('click', function () {
-        state.layoutOn = !state.layoutOn;
-        setPressed(el.layoutBtn, state.layoutOn);
-        // The box is drawn from state.layout, so dropping the measurement and
-        // re-rendering is what actually takes it off the pane; without this the
-        // adorner vanished from the app but its numbers stayed behind.
-        if (!state.layoutOn) { state.layout = null; }
-        renderProperties();
-        vscode.postMessage({
-            type: 'toggleLayout',
-            armed: state.layoutOn,
-            handle: state.selected,
-        });
     });
 
     el.jmx.addEventListener('click', function () {

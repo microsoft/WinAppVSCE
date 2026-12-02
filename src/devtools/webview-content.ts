@@ -35,10 +35,7 @@ ${getDevToolsStyles(nonce)}
                 <button id="btn-focus" class="icon-btn" aria-pressed="false" title="Track keyboard focus" aria-label="Track keyboard focus">
                     <span class="glyph" aria-hidden="true">&#xE7B3;</span><span class="on-rule"></span>
                 </button>
-                <input type="search" id="filter" class="filter" placeholder="Filter tree &#x2014; type or #name" aria-label="Filter tree" />
-                <button id="btn-layout" class="icon-btn" aria-pressed="false" title="Layout adorners (margin, padding, alignment)" aria-label="Layout adorners">
-                    <span class="glyph" aria-hidden="true">&#xE80A;</span><span class="on-rule"></span>
-                </button>
+                <input type="search" id="filter" class="filter" placeholder="Type or #name" aria-label="Filter tree" />
                 <button id="btn-jmx" class="icon-btn" aria-pressed="true" title="Just my XAML" aria-label="Just my XAML">
                     <span class="glyph" aria-hidden="true">&#xE943;</span><span class="on-rule"></span>
                 </button>
@@ -59,6 +56,9 @@ ${getDevToolsStyles(nonce)}
                 <div id="comments-host"></div>
             </div>
         </div>
+
+        <div id="pane-sash" class="pane-sash" role="separator" aria-orientation="horizontal" tabindex="0"
+             aria-label="Resize tree and properties" title="Drag to resize"></div>
 
         <div class="pane" id="props-pane" role="region" aria-label="Properties">
             <div id="props-header" class="props-header"></div>

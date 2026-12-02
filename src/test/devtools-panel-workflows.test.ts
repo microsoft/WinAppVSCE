@@ -806,7 +806,7 @@ test('a rejected property write tells the webview so it can drop the edit marker
         { type: 'setPropertyFailed', handle: 'border', name: 'Width' });
 });
 
-test('a selected element removed by the app gets a clear message and polling stops', async t => {
+test('a selected element removed by the app is deselected quietly and polling stops', async t => {
     const pid = 867000 + process.pid;
     let gone = false;
     const engine = await FakeDevToolsEngine.start(pid, {
@@ -828,12 +828,61 @@ test('a selected element removed by the app gets a clear message and polling sto
     await until(() => panel.messages.some(m => m.type === 'properties'));
 
     gone = true;
-    await until(() => panel.messages.some(m => m.type === 'propertiesError'));
-    const error = panel.messages.find(m => m.type === 'propertiesError');
-    assert.ok(error?.type === 'propertiesError' && error.message.includes('no longer in the app'));
+    await until(() => panel.messages.some(m => m.type === 'selectionCleared'));
+    assert.deepEqual(panel.messages.find(m => m.type === 'selectionCleared'), { type: 'selectionCleared', handle: 'dynamic0' });
+    assert.ok(!panel.messages.some(m => m.type === 'propertiesError' || (m.type === 'status' && m.status.state === 'error')));
     const gets = engine.received.filter(m => m.method === 'Property.get').length;
     await new Promise(resolve => setTimeout(resolve, 1300));
     assert.equal(engine.received.filter(m => m.method === 'Property.get').length, gets, 'the removed handle is not re-polled');
+});
+
+test('opening Size & spacing reads the layout; the panel never toggles the in-app adorners', async t => {
+    const pid = 866200 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: { 'Layout.get': params => ({ handle: params.handle, actual: { w: 10, h: 10 } }) },
+    });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'box' });
+    await until(() => panel.messages.some(m => m.type === 'properties'));
+    assert.ok(!engine.received.some(m => m.method === 'Layout.get'), 'collapsed: nothing is measured');
+    panel.receive({ type: 'layoutExpanded', handle: 'box', open: true });
+    await until(() => panel.messages.some(m => m.type === 'layout'));
+    assert.ok(!engine.received.some(m => m.method === 'Overlay.layout'));
+});
+
+test('navigating away from the selected element deselects it without a status error', async t => {
+    const pid = 866500 + process.pid;
+    let page = 'inspect';
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: {
+            'VisualTree.enumerate': params => {
+                if (params.rootHandle === 'heading' && page !== 'inspect') {
+                    throw Object.assign(new Error('handle or name not found'), { code: -32009 });
+                }
+                const leaf = page === 'inspect' ? 'heading' : 'details';
+                return { nodes: [{ handle: 'root', type: 'Grid', name: '', childCount: 1, children: [
+                    { handle: leaf, type: 'TextBlock', name: leaf, childCount: 0, children: [] }] }] };
+            },
+        },
+    });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'heading' });
+    await until(() => panel.messages.some(m => m.type === 'properties'));
+
+    page = 'details';
+    engine.emit('VisualTree.changed', {});
+    await until(() => panel.messages.some(m => m.type === 'selectionCleared'));
+    assert.ok(!panel.messages.some(m => m.type === 'status' && m.status.state === 'error'), 'no raw engine error in the status line');
 });
 
 test('an edit saved to an element the user has left does not pull the panel back', async t => {

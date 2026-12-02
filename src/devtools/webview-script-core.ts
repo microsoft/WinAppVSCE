@@ -80,7 +80,8 @@ export const CORE_FRAGMENT = `
         authored: true,
         picking: false,
         focusTracking: false,
-        layoutOn: false,
+        /** Size & spacing starts collapsed for every element, as the window's expander does. */
+        layoutOpen: false,
         view: 'tree',
         caps: { canEdit: false, canPick: false, canHighlight: false },
         properties: null,
@@ -90,6 +91,8 @@ export const CORE_FRAGMENT = `
         propView: 'computed',
         /** Escape hatch past the curated subset. */
         propShowAll: false,
+        /** Tree height in the stacked layout, once the user drags the sash. */
+        treeHeight: undefined,
         /** Free-text filter over property name, value and authored markup. */
         propFilter: '',
         /** Handle the breadcrumb expansion belongs to, and whether it is open. */
@@ -149,7 +152,6 @@ export const CORE_FRAGMENT = `
         status: document.getElementById('status'),
         pick: document.getElementById('btn-pick'),
         focusBtn: document.getElementById('btn-focus'),
-        layoutBtn: document.getElementById('btn-layout'),
         jmx: document.getElementById('btn-jmx'),
         tabTree: document.getElementById('tab-tree'),
         tabComments: document.getElementById('tab-comments'),
@@ -183,6 +185,7 @@ export const CORE_FRAGMENT = `
         state.authored = persisted.authored !== false;
         state.propView = persisted.propView === 'set' ? 'set' : 'computed';
         state.propShowAll = persisted.propShowAll === true;
+        state.treeHeight = typeof persisted.treeHeight === 'number' ? persisted.treeHeight : undefined;
         el.filter.value = state.filter;
     }
     setPressed(el.jmx, state.authored);
@@ -194,6 +197,7 @@ export const CORE_FRAGMENT = `
             authored: state.authored,
             propView: state.propView,
             propShowAll: state.propShowAll,
+            treeHeight: state.treeHeight,
         });
     }
 
@@ -204,7 +208,10 @@ export const CORE_FRAGMENT = `
 
     // ───────────────────────── status ─────────────────────────
 
-    function setStatus(text, kind) {
+    /** A recoverable error is a failed request; the next answer from the app clears it. */
+    let statusRecoverable = false;
+    function setStatus(text, kind, recoverable) {
+        statusRecoverable = !!recoverable;
         if (!text) {
             el.status.className = 'status hidden';
             el.status.textContent = '';
@@ -212,5 +219,9 @@ export const CORE_FRAGMENT = `
         }
         el.status.className = 'status ' + (kind || 'info');
         el.status.textContent = text;
+    }
+
+    function clearRecoveredStatus() {
+        if (statusRecoverable) { setStatus(''); }
     }
 `;

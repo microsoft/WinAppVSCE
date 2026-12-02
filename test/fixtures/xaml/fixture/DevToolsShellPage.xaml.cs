@@ -3,10 +3,7 @@ using Microsoft.UI.Xaml.Navigation;
 
 namespace SmokeFixture;
 
-/// <summary>
-/// The DevTools E2E shell: a NavigationView over DevToolsPage, DevToolsDetailsPage and DevToolsDynamicPage,
-/// so tests can navigate away from a selected element and back.
-/// </summary>
+/// <summary>DevTools E2E shell: a NavigationView over the Inspect, Details and Dynamic pages.</summary>
 public sealed partial class DevToolsShellPage : Page
 {
     public DevToolsShellPage()

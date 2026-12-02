@@ -65,6 +65,10 @@ const PROPERTY_POLL_MS = 1000;
 /** Engine error code for a handle that no longer resolves (token `not-found`). */
 const ENGINE_NOT_FOUND = -32009;
 
+function isNotFound(err: unknown): boolean {
+    return err instanceof DevToolsError && err.code === ENGINE_NOT_FOUND;
+}
+
 /**
  * Shapes of the parity-domain results we consume. These mirror the bundled
  * schema's `$defs`; only the fields the panel renders are declared.
@@ -120,7 +124,8 @@ export class DevToolsPanel {
     private fullTree = false;
     private selectedHandle: string | undefined;
     private focusTracking = false;
-    private layoutOn = false;
+    /** The element whose Size & spacing section is open; its numbers are polled. */
+    private layoutHandle: string | undefined;
     private disposed = false;
     private propertyPoll: NodeJS.Timeout | undefined;
     private propertyPollBusy = false;
@@ -297,10 +302,20 @@ export class DevToolsPanel {
         if (this.comments.visible) { this.comments.refreshQuietly(); }
     }
 
-    private reportError(error: unknown): void {
+    /** A failed request clears from the status line once the app answers again; a setup problem stays. */
+    private reportError(error: unknown, recoverable = true): void {
         const message = error instanceof Error ? error.message : String(error);
-        this.log(message);
-        this.post({ type: 'status', status: { state: 'error', message } });
+        const method = error instanceof DevToolsError ? (error.data as { method?: string } | undefined)?.method : undefined;
+        this.log(method ? `${method}: ${message}` : message);
+        this.post({ type: 'status', status: { state: 'error', message, recoverable } });
+    }
+
+    /** An element that left the app (a page navigated away) is simply no longer selected. */
+    private clearSelection(handle: string): void {
+        if (this.selectedHandle !== handle) { return; }
+        this.selectedHandle = undefined;
+        this.lastPropsKey = undefined;
+        this.post({ type: 'selectionCleared', handle });
     }
 
     // -----------------------------------------------------------------------
@@ -357,12 +372,12 @@ export class DevToolsPanel {
         if (!this.client.supports('Inspector.registerExternal')) {
             this.reportError(new DevToolsError(
                 'This winapp DevTools build cannot route the native inspector to Visual Studio Code.'
-            ));
+            ), false);
         } else {
             try {
                 await this.client.registerExternalInspector('Visual Studio Code');
             } catch (error) {
-                this.reportError(error);
+                this.reportError(error, false);
             }
         }
         // Read before the event streams start: enabling them can itself build a headless app's overlay.
@@ -533,7 +548,12 @@ export class DevToolsPanel {
             const result = await client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
                 rootHandle: handle, authored: this.authoredOnly && !this.rawFallback, depth: DEFAULT_TREE_DEPTH,
                 annotate: this.reactorPresent === true,
+            }).catch((err: unknown) => {
+                // The row's element left the app before it expanded; the next tree read drops the row.
+                if (isNotFound(err)) { this.scheduleTreeRefresh(); return undefined; }
+                throw err;
             });
+            if (!result) { return; }
             if (revision !== this.treeRevision) { return; }
             const replacement = subtreeRoot(result, handle);
             annotateReactorTree([replacement], reactorAnnotationsOf(result));
@@ -562,9 +582,9 @@ export class DevToolsPanel {
     /** A window resize re-lays out the element without any event, so the adorner numbers are polled too. */
     private async refreshLayout(handle: string): Promise<void> {
         const client = this.client;
-        if (!this.layoutOn || !client || this.selectedHandle !== handle) { return; }
+        if (this.layoutHandle !== handle || !client || this.selectedHandle !== handle) { return; }
         const layout = await client.trySend('Layout.get', { handle });
-        if (!layout || this.selectedHandle !== handle || !this.layoutOn) { return; }
+        if (!layout || this.selectedHandle !== handle || this.layoutHandle !== handle) { return; }
         const json = JSON.stringify(layout);
         if (json === this.lastLayoutJson) { return; }
         this.lastLayoutJson = json;
@@ -697,13 +717,18 @@ export class DevToolsPanel {
             this.rawFallback = rawFallback;
             this.lastTree = nodes;
             this.postTree();
-            if (this.selectedHandle && !findTreeNode(nodes, this.selectedHandle)) {
-                await this.revealPickedElement(this.selectedHandle, false);
+            const selected = this.selectedHandle;
+            if (selected && !findTreeNode(nodes, selected)) {
+                try {
+                    await this.revealPickedElement(selected, false);
+                } catch (err) {
+                    if (!isNotFound(err)) { throw err; }
+                    this.clearSelection(selected);
+                }
             }
         } catch (err) {
             if (this.disposed) { return; }
-            const message = err instanceof Error ? err.message : String(err);
-            this.post({ type: 'status', status: { state: 'error', message } });
+            this.reportError(err);
         }
     }
 
@@ -818,10 +843,8 @@ export class DevToolsPanel {
         } catch (err) {
             if (this.disposed) { return; }
             if (this.selectedHandle !== handle || !this.connected) { return; }
-            if (err instanceof DevToolsError && err.code === ENGINE_NOT_FOUND) {
-                this.selectedHandle = undefined;
-                this.lastPropsKey = undefined;
-                this.post({ type: 'propertiesError', handle, message: 'This element is no longer in the app. Select another element.' });
+            if (isNotFound(err)) {
+                this.clearSelection(handle);
                 return;
             }
             const message = err instanceof Error ? err.message : String(err);
@@ -871,11 +894,6 @@ export class DevToolsPanel {
                 this.selectedHandle = message.handle;
                 await this.loadProperties(message.handle);
                 if (this.selectedHandle !== message.handle) { return; }
-                if (this.layoutOn) {
-                    const layout = await client?.trySend('Layout.get', { handle: message.handle });
-                    if (this.selectedHandle !== message.handle) { return; }
-                    if (layout) { this.post({ type: 'layout', layout: layout as never }); }
-                }
                 if (client?.supports('Overlay.highlight')) {
                     await client.trySend('Overlay.highlight', {
                         handle: message.handle,
@@ -935,17 +953,10 @@ export class DevToolsPanel {
                 this.focusTracking = message.armed;
                 return;
 
-            case 'toggleLayout':
-                this.layoutOn = message.armed;
-                if (!client) { return; }
-                await client.trySend('Overlay.layout', {
-                    set: message.armed ? 'on' : 'off',
-                    owner: client.ownerToken,
-                });
-                if (message.armed && message.handle) {
-                    const layout = await client.trySend('Layout.get', { handle: message.handle });
-                    if (layout) { this.post({ type: 'layout', layout: layout as never }); }
-                }
+            case 'layoutExpanded':
+                this.layoutHandle = message.open ? message.handle : undefined;
+                this.lastLayoutJson = '';
+                await this.refreshLayout(message.handle);
                 return;
 
             case 'setSurface':

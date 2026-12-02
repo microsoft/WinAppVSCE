@@ -78,6 +78,38 @@ test('disconnect disables live controls but leaves saved comment actions availab
     assert.ok(h.posted.some(m => m.type === 'resolveComment' && m.id === 'saved'));
 });
 
+test('an element that left the app is deselected, and a request error clears once the app answers', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    await h.sendAndFlush({ type: 'selectHandle', handle: '234881525' });
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, handle: '234881525' } } as ExtensionToWebviewMessage);
+    await h.sendAndFlush({ type: 'selectionCleared', handle: '234881525' });
+    assert.ok(!h.doc.querySelector('#tree-viewport [aria-selected="true"]'));
+    assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /Select an element/);
+
+    const status = h.doc.getElementById('status')!;
+    h.send({ type: 'status', status: { state: 'error', message: 'The app is not responding.', recoverable: true } });
+    assert.ok(!status.className.includes('hidden'));
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    assert.ok(status.className.includes('hidden'), 'a recovered request error is cleared');
+    h.send({ type: 'status', status: { state: 'error', message: 'Setup problem.' } });
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    assert.equal(status.textContent, 'Setup problem.', 'a setup error stays');
+});
+
+test('the stacked layout has a keyboard-usable sash, and the filter hint is short', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    assert.equal((h.doc.getElementById('filter') as HTMLInputElement).placeholder, 'Type or #name');
+    const sash = h.doc.getElementById('pane-sash')!;
+    assert.equal(sash.getAttribute('role'), 'separator');
+    sash.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    const split = h.doc.querySelector('.split') as HTMLElement;
+    assert.ok(split.classList.contains('sized'));
+    assert.match(split.style.getPropertyValue('--tree-height'), /^\d+px$/);
+});
+
 /** A single-file-per-level tree, for exercising deep ancestor paths. */
 function chain(types: string[]): Record<string, unknown> {
     let node: Record<string, unknown> | null = null;
@@ -1417,7 +1449,7 @@ test('a deep ancestor path is elided until the user asks for all of it', async (
     assert.strictEqual(toggle().textContent, 'Show less');
 });
 
-test('the layout box model appears only while the adorner is armed', async () => {
+test('the layout box model is a collapsed Size & spacing section, not an adorner toggle', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
@@ -1425,7 +1457,7 @@ test('the layout box model appears only while the adorner is armed', async () =>
     h.send({ type: 'properties', properties: LIVE_PROPS } as ExtensionToWebviewMessage);
 
     const layout = {
-        handle: '134218229',
+        handle: LIVE_PROPS.handle,
         desired: { w: 800, h: 48 },
         render: { w: 800, h: 48 },
         actual: { w: 796, h: 44 },
@@ -1435,12 +1467,16 @@ test('the layout box model appears only while the adorner is armed', async () =>
         grid: { row: '0', column: '0' },
     };
 
-    // Numbers must not leak in before the user asks for them, or the pane
-    // grows a block nobody requested.
+    // Size & spacing is always there but starts collapsed, as the window's expander does.
+    const layoutHead = h.doc.querySelector('#props-header .lay-head');
+    assert.equal(layoutHead?.getAttribute('aria-expanded'), 'false');
     h.send({ type: 'layout', layout } as unknown as ExtensionToWebviewMessage);
     assert.strictEqual(h.doc.querySelector('#props-pane .lay-box'), null);
+    assert.equal(h.doc.getElementById('btn-layout'), null, 'the panel has no layout adorner button');
 
-    h.doc.getElementById('btn-layout')?.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
+    h.posted.length = 0;
+    (h.doc.querySelector('#props-header .lay-head') as HTMLElement).click();
+    assert.ok(h.posted.some(m => m.type === 'layoutExpanded' && m.open === true));
     h.send({ type: 'layout', layout } as unknown as ExtensionToWebviewMessage);
 
     // The box model is pinned in the header so it survives scrolling the
@@ -1454,14 +1490,12 @@ test('the layout box model appears only while the adorner is armed', async () =>
     assert.ok(!shown.includes('Microsoft.UI.Xaml'), 'the parent type should be short');
     assert.ok(shown.includes('1 of 2'), 'child position should read as 1-based');
 
-    // Turning the adorner off has to take the numbers with it. It used to
-    // leave them stranded until the user happened to select something else.
-    h.doc.getElementById('btn-layout')?.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
-    assert.strictEqual(
-        h.doc.querySelector('#props-header .lay-box'),
-        null,
-        'disarming the adorner clears the box model',
-    );
+    (h.doc.querySelector('#props-header .lay-head') as HTMLElement).click();
+    assert.strictEqual(h.doc.querySelector('#props-header .lay-box'), null, 'collapsing hides the box model');
+    (h.doc.querySelector('#props-header .lay-head') as HTMLElement).click();
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, handle: 'other' } } as ExtensionToWebviewMessage);
+    assert.equal(h.doc.querySelector('#props-header .lay-head')?.getAttribute('aria-expanded'), 'false',
+        'a new element starts collapsed');
 });
 
 test('the box model names margin, padding and content like the in-app adorner', async () => {
@@ -1480,7 +1514,7 @@ test('the box model names margin, padding and content like the in-app adorner', 
         },
     } as unknown as ExtensionToWebviewMessage);
 
-    h.doc.getElementById('btn-layout')?.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
+    (h.doc.querySelector('#props-header .lay-head') as HTMLElement).click();
     h.send({
         type: 'layout',
         layout: {

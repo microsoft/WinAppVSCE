@@ -65,7 +65,6 @@ With `devTools` set to `on` (or omitted), a small toolbar sits in a corner of th
 | **Filter** | Type to match element types, names and on-screen text; start with `#` to search names only. |
 | **Pick element** (Ctrl+Shift+C) | Click an element in the running app to select it in the tree. |
 | **Track keyboard focus** | Follow focus as you tab through the app, for tab-order and accessibility bugs. |
-| **Layout adorners** | Draw margin, padding and alignment over the selected element, in the app and as a box model in the panel. |
 | **Just my XAML** | Hide framework-internal elements so the tree matches your markup. On by default. If the app has no XAML source information (DevTools attached after it started), the panel says so and shows the full tree. |
 | **Windows** | When the app has more than one window, a picker chooses which one the tree shows. |
 
@@ -75,6 +74,7 @@ Select an element to see its properties. The header names the element and its an
 
 - **Computed** shows every property's resolved value. **Set** shows only what was authored, grouped by where it came from.
 - Expand a property to see **DERIVED FROM**: what your source says, and every value competing for the property, with the winner marked.
+- **Size & spacing** (collapsed until you open it) draws the element's margin, padding and content as a box model, with its desired and actual size, its parent, and why it is clipped or smaller than it asked for. To draw the adorners over the app, use the in-app toolbar's layout button.
 - **References** lists the element's links to and from other elements, such as `AutomationProperties.LabeledBy` and XY focus targets.
 - **Passwords stay hidden.** A property whose name ends in `Password` shows **(value hidden)** and can't be edited, a Reactor prop or hook holding a password shows `<redacted>`, and a binding path that reads a password is refused. See the CLI's [password rules](https://github.com/microsoft/winappCli/blob/main/docs/guides/devtools.md#find-and-inspect-an-element) for the full list.
 

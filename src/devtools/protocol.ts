@@ -337,7 +337,6 @@ export const USED_METHODS = [
     'Reactor.setState',
     'Reactor.invokeHandler',
     'Layout.get',
-    'Overlay.layout',
     'Surface.list',
     'Surface.setActive',
     'Surface.enable',

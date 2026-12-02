@@ -182,12 +182,7 @@ export const PROPERTIES_FRAGMENT = `
 
         if (payload.reactor) { el.propsHeader.appendChild(buildReactorComponent(payload)); }
 
-        // The adorner itself is drawn over the live app; this is the numeric
-        // half of it, which the in-app overlay cannot show without covering
-        // the very layout it is describing.
-        if (state.layoutOn && state.layout && state.layout.handle === state.selected) {
-            el.propsHeader.appendChild(buildLayoutBox(state.layout, payload));
-        }
+        el.propsHeader.appendChild(buildLayoutSection(payload));
 
         const all = payload.props || [];
         if (all.length === 0) {
@@ -330,6 +325,39 @@ export const PROPERTIES_FRAGMENT = `
     function num(value) {
         if (value === undefined || value === null) { return '-'; }
         return String(Math.round(value * 100) / 100);
+    }
+
+    /** The window's collapsed "Size & spacing" expander; numbers are read only while it is open. */
+    function buildLayoutSection(payload) {
+        const section = document.createElement('div');
+        section.className = 'lay-section';
+        const head = document.createElement('button');
+        head.type = 'button';
+        head.className = 'lay-head';
+        head.setAttribute('aria-expanded', state.layoutOpen ? 'true' : 'false');
+        const chevron = document.createElement('span');
+        chevron.className = 'pchevron' + (state.layoutOpen ? ' open' : '');
+        chevron.textContent = '\\uE76C';
+        chevron.setAttribute('aria-hidden', 'true');
+        head.appendChild(chevron);
+        head.appendChild(document.createTextNode('Size & spacing'));
+        head.addEventListener('click', function () {
+            state.layoutOpen = !state.layoutOpen;
+            if (!state.layoutOpen) { state.layout = null; }
+            vscode.postMessage({ type: 'layoutExpanded', handle: payload.handle, open: state.layoutOpen });
+            renderProperties();
+        });
+        section.appendChild(head);
+        if (!state.layoutOpen) { return section; }
+        if (state.layout && state.layout.handle === payload.handle) {
+            section.appendChild(buildLayoutBox(state.layout, payload));
+        } else {
+            const wait = document.createElement('div');
+            wait.className = 'props-empty';
+            wait.textContent = 'Measuring\\u2026';
+            section.appendChild(wait);
+        }
+        return section;
     }
 
     /**

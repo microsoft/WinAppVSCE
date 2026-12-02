@@ -44,6 +44,8 @@ export interface PropertiesPayload {
 export interface StatusPayload {
     state: 'connecting' | 'connected' | 'disconnected' | 'error';
     message?: string;
+    /** The error came from a request; it clears once the app answers again. */
+    recoverable?: boolean;
     processId?: number;
     protocolVersion?: string;
     experimental?: boolean;
@@ -130,6 +132,8 @@ export type ExtensionToWebviewMessage =
     | { type: 'tree'; tree: TreePayload }
     | { type: 'properties'; properties: PropertiesPayload }
     | { type: 'propertiesError'; handle: string; message: string }
+    /** The selected element left the app, so nothing is selected now. */
+    | { type: 'selectionCleared'; handle: string }
     | { type: 'setPropertyFailed'; handle: string; name: string }
     /** A resource or binding edit landed; `undoable` says whether Restore original can put it back. */
     | { type: 'editApplied'; handle: string; name: string; undoable: boolean; undoReason?: string }
@@ -173,7 +177,8 @@ export type WebviewToExtensionMessage =
     | { type: 'requestPreviews'; handles: string[] }
     | { type: 'togglePick'; armed: boolean }
     | { type: 'toggleFocusTracking'; armed: boolean }
-    | { type: 'toggleLayout'; armed: boolean; handle?: string }
+    /** The Size & spacing section opened or closed; while open the host keeps its numbers current. */
+    | { type: 'layoutExpanded'; handle: string; open: boolean }
     | { type: 'setSurface'; surface: string }
     | { type: 'loadComments' }
     | { type: 'commentsHidden' }

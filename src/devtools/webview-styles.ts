@@ -246,10 +246,23 @@ body { display: flex; flex-direction: column; }
     background: var(--vscode-editorWidget-background);
 }
 
+.pane-sash { display: none; }
+
 /* Below this width the two panes cannot both be usable side by side, so they
-   stack instead. Without this the props pane is squeezed to a sliver. */
+   stack instead, with a sash between them to trade height. */
 @media (max-width: 620px) {
     .split { flex-direction: column; }
+    .pane-sash {
+        display: block;
+        flex: 0 0 6px;
+        cursor: row-resize;
+        touch-action: none;
+    }
+    .pane-sash:hover, .pane-sash:focus-visible, .pane-sash.dragging {
+        outline: none;
+        background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder));
+    }
+    .split.sized #tree-pane { flex: 0 0 var(--tree-height); min-height: 80px; }
     #tree-pane {
         flex: 1 1 auto;
         min-width: 0;
@@ -804,6 +817,23 @@ select.pfield { font-family: var(--vscode-font-family); }
 
 /* Nested box model drawn like the in-app adorner: margin around padding around content, with each
    rect's edge values on the edge they describe. The side padding reserves room for those numbers. */
+.lay-section { margin: 6px 0 4px 0; }
+.lay-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    padding: 2px 0;
+    border: none;
+    background: transparent;
+    color: var(--vscode-foreground);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+.lay-head:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 .lay-box {
     margin: 2px 0 10px 0;
     padding: 8px 9px;

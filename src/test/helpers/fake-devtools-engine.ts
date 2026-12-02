@@ -38,7 +38,6 @@ const DEFAULT_METHODS = [
     'Selection.disarm',
     'Selection.enable',
     'Overlay.highlight',
-    'Overlay.layout',
     'Overlay.enable',
     'Focus.enable',
     'Layout.get',

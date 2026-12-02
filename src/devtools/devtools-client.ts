@@ -150,7 +150,7 @@ export class DevToolsClient extends EventEmitter {
         return new Promise<T>((resolve, reject) => {
             const timer = setTimeout(() => {
                 this.pending.delete(id);
-                reject(new DevToolsError(`DevTools request ${method} timed out after ${REQUEST_TIMEOUT_MS}ms.`));
+                reject(new DevToolsError('The app is not responding. It may be paused in the debugger.', undefined, { method }));
             }, REQUEST_TIMEOUT_MS);
 
             this.pending.set(id, {

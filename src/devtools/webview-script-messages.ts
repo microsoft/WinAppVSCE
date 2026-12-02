@@ -27,7 +27,7 @@ export const MESSAGES_FRAGMENT = `
                     state.caps = { canEdit: false, canPick: false, canHighlight: false };
                     state.picking = false;
                     state.focusTracking = false;
-                    state.layoutOn = false;
+                    state.layoutOpen = false;
                     state.selected = null;
                     state.focused = null;
                     state.roots = [];
@@ -39,17 +39,15 @@ export const MESSAGES_FRAGMENT = `
                     state.commentBox = null;
                     state.comments.forEach(function (comment) { delete comment.handle; });
                     el.pick.disabled = true;
-                    el.layoutBtn.disabled = true;
                     el.focusBtn.disabled = true;
                     updatePickButton();
                     setPressed(el.focusBtn, false);
-                    setPressed(el.layoutBtn, false);
                     rebuildRows();
                     scheduleRender();
                     renderProperties();
                     renderComments();
                 } else if (status.state === 'error') {
-                    setStatus(status.message || 'DevTools error.', 'error');
+                    setStatus(status.message || 'DevTools error.', 'error', status.recoverable);
                 }
                 break;
             }
@@ -64,11 +62,11 @@ export const MESSAGES_FRAGMENT = `
                 el.pick.title = state.caps.canPick
                     ? 'Pick element (Ctrl+Shift+C)'
                     : 'Element picking is not available in this app';
-                el.layoutBtn.disabled = !state.caps.canHighlight;
                 el.focusBtn.disabled = false;
                 break;
 
             case 'tree': {
+                clearRecoveredStatus();
                 // Switching Just my XAML swaps the whole tree; the window keeps the selection in view across it.
                 const modeChanged = state.treeAuthored !== undefined && state.treeAuthored !== message.tree.authored;
                 state.treeAuthored = message.tree.authored;
@@ -116,6 +114,7 @@ export const MESSAGES_FRAGMENT = `
             }
 
             case 'properties': {
+                clearRecoveredStatus();
                 // Expansion and staging are scoped to one element; carrying
                 // them to the next selection would show another element's
                 // pending edit.
@@ -134,6 +133,8 @@ export const MESSAGES_FRAGMENT = `
                     state.bindingProblem = Object.create(null);
                     if (state.pathTimer) { clearTimeout(state.pathTimer); state.pathTimer = null; }
                     state.restoreConfirm = null;
+                    state.layoutOpen = false;
+                    state.layout = null;
                 }
                 state.properties = {
                     handle: message.properties.handle,
@@ -156,6 +157,16 @@ export const MESSAGES_FRAGMENT = `
 
             case 'propertiesError':
                 state.properties = { error: message.message };
+                renderProperties();
+                break;
+
+            case 'selectionCleared':
+                if (state.selected !== message.handle) { break; }
+                state.selected = null;
+                state.layout = null;
+                if (state.properties && state.properties.handle === message.handle) { state.properties = null; }
+                rebuildRows();
+                scheduleRender();
                 renderProperties();
                 break;
 
