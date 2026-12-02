@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-    devToolsSpawnArgs, requestsDevTools, shouldAttachDebugger, shouldUseDevTools, unsupportedAppTypeReason, withDevToolsOff,
+    devToolsSourceRoot, devToolsSpawnArgs, requestsDevTools, shouldAttachDebugger, shouldUseDevTools, unsupportedAppTypeReason, withDevToolsOff,
 } from '../devtools/launch-options';
 import { checkAppFramework, unsupportedFramework, type ProjectEvaluator, type ProjectFacts } from '../devtools/app-framework';
 
@@ -142,4 +142,17 @@ test('a CLI refusal for the app type turns DevTools off for one relaunch, and no
     assert.strictEqual(unsupportedAppTypeReason(args, 'Build failed.'), undefined);
     assert.strictEqual(unsupportedAppTypeReason(['run', 'App.csproj', '--devtools', 'off'], 'DevTools requires WinUI 3; x.'), undefined);
     assert.deepStrictEqual(withDevToolsOff(args), ['run', 'App.csproj', '--devtools', 'off']);
+});
+
+test('the source root is the launched project folder, not the workspace', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devtools-root-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const app = path.join(dir, 'My App \u00dcn\u00efcode');
+    const output = path.join(app, 'bin', 'Debug');
+    fs.mkdirSync(output, { recursive: true });
+    fs.writeFileSync(path.join(app, 'App.csproj'), '<Project />');
+    assert.equal(devToolsSourceRoot(dir, path.join(app, 'App.csproj')), app);
+    assert.equal(devToolsSourceRoot(dir, app), app);
+    assert.equal(devToolsSourceRoot(dir, 'Solution.sln', path.join(app, 'App.csproj')), app);
+    assert.equal(devToolsSourceRoot(dir, output), dir, 'a build-output folder keeps the workspace');
 });

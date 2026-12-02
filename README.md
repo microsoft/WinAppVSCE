@@ -55,7 +55,7 @@ packaging, and language-service commands.
 | **WinApp: Show XAML Language Server Status** | Show whether the WinUI XAML language server is running, the editor is in syntax-only mode, or IntelliSense is disabled in Settings. |
 | **WinApp: Restart Language Server** | Restart the WinUI XAML language server (e.g. after changing server settings). |
 | **WinApp: Attach DevTools to Running App** | Open [WinUI DevTools](#winui-devtools) for a WinUI 3 app that is already running. |
-| **WinApp: Show DevTools Panel** | Reopen the DevTools panel for an app that still has DevTools attached. |
+| **WinApp: Show DevTools Panel** | Reopen the DevTools panel for the app you're debugging. |
 | **WinApp: Open DevTools Comments** | Read and manage saved DevTools comments without running the app. |
 
 #### Workspace & Multi-Project Support

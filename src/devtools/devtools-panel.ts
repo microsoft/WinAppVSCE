@@ -65,6 +65,13 @@ const PROPERTY_POLL_MS = 1000;
 /** Engine error code for a handle that no longer resolves (token `not-found`). */
 const ENGINE_NOT_FOUND = -32009;
 
+interface StandbyInspector { client: DevToolsClient }
+
+/** Brings VS Code's own window forward; reveal alone only switches tabs inside it. */
+function focusVsCodeWindow(): void {
+    void vscode.commands.executeCommand('workbench.action.focusWindow').then(undefined, () => undefined);
+}
+
 function isNotFound(err: unknown): boolean {
     return err instanceof DevToolsError && err.code === ENGINE_NOT_FOUND;
 }
@@ -116,6 +123,10 @@ export class DevToolsPanel {
     private static readonly commentPanels = new Map<string, DevToolsPanel>();
     /** Source roots of apps a panel was opened for, so a closed panel reopens on the same project. */
     private static readonly sourceRoots = new Map<number, string>();
+    /** Apps this window launched with DevTools, so Show DevTools Panel needs no picker. */
+    private static readonly launched = new Set<number>();
+    /** Connections kept after the user closed a panel, so the app's Open in DevTools still reaches VS Code. */
+    private static readonly standby = new Map<number, StandbyInspector>();
 
     private readonly disposables: vscode.Disposable[] = [];
     private client: DevToolsClient | undefined;
@@ -134,7 +145,10 @@ export class DevToolsPanel {
     private readonly cli: DevToolsCli;
     private connected = false;
     private connecting = false;
-    private ended = false;
+    /** A standby connection handed over when the panel reopens; it is already the app's inspector. */
+    private adoptedClient: DevToolsClient | undefined;
+    /** The app's Open in DevTools request that reopened this panel, applied once connected. */
+    private pendingOpen: InspectorOpenRequestedEvent | undefined;
     private treeRevision = 0;
     private readonly expanding = new Set<string>();
     private readonly bindingInspections = new Map<string, Promise<ExtensionToWebviewMessage>>();
@@ -168,13 +182,14 @@ export class DevToolsPanel {
 
     private constructor(
         private readonly panel: vscode.WebviewPanel,
-        private readonly processId: number | undefined,
+        private processId: number | undefined,
         private readonly extensionUri: vscode.Uri,
         private readonly sourceRoot: string,
     ) {
         this.cli = new DevToolsCli(extensionUri.fsPath, message => this.log(message));
         this.comments = new PanelComments({
-            cli: this.cli, sourceRoot, processId,
+            cli: this.cli, sourceRoot,
+            processId: () => this.processId,
             client: () => this.client,
             connected: () => this.connected,
             disposed: () => this.disposed,
@@ -187,7 +202,7 @@ export class DevToolsPanel {
             crypto.randomBytes(16).toString('hex'),
         );
 
-        this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
+        this.panel.onDidDispose(() => this.dispose(true), null, this.disposables);
         this.panel.webview.onDidReceiveMessage(
             (message: WebviewToExtensionMessage) => void this.handleMessage(message),
             null,
@@ -210,17 +225,33 @@ export class DevToolsPanel {
         extensionUri: vscode.Uri,
         viewColumn: vscode.ViewColumn = vscode.ViewColumn.Active,
         sourceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? extensionUri.fsPath,
+        request?: InspectorOpenRequestedEvent,
     ): Promise<DevToolsPanel> {
         const existing = DevToolsPanel.open.get(processId);
-        if (existing && !existing.disposed && !existing.ended) {
+        if (existing && !existing.disposed) {
             // Reveal it where the user put it; a column here would move it into that editor group.
             existing.panel.reveal(undefined, false);
+            if (request) { existing.applyOpenRequest(request); }
             return existing;
         }
-        existing?.dispose();
-        // A relaunch gets a new PID; the previous run's disconnected panel is now just a stale tab.
-        for (const stale of [...DevToolsPanel.open.values()]) {
-            if (stale.ended && stale.sourceRoot.toLowerCase() === sourceRoot.toLowerCase()) { stale.dispose(); }
+        DevToolsPanel.sourceRoots.set(processId, sourceRoot);
+        const standby = DevToolsPanel.standby.get(processId);
+        DevToolsPanel.standby.delete(processId);
+        standby?.client.removeAllListeners();
+
+        // One panel per project: a comments-only panel for it becomes this app's panel.
+        const key = sourceRoot.toLowerCase();
+        const idle = DevToolsPanel.commentPanels.get(key);
+        if (idle && !idle.disposed) {
+            DevToolsPanel.commentPanels.delete(key);
+            idle.processId = processId;
+            idle.adoptedClient = standby?.client;
+            idle.pendingOpen = request;
+            DevToolsPanel.open.set(processId, idle);
+            idle.panel.reveal(undefined, true);
+            idle.post({ type: 'showInspect' });
+            void idle.connect();
+            return idle;
         }
 
         const panel = vscode.window.createWebviewPanel(
@@ -235,9 +266,42 @@ export class DevToolsPanel {
         );
 
         const instance = new DevToolsPanel(panel, processId, extensionUri, sourceRoot);
+        instance.adoptedClient = standby?.client;
+        instance.pendingOpen = request;
         DevToolsPanel.open.set(processId, instance);
-        DevToolsPanel.sourceRoots.set(processId, sourceRoot);
         return instance;
+    }
+
+    /** Records an app this window launched with DevTools, until closeFor. */
+    static trackLaunch(processId: number): void {
+        DevToolsPanel.launched.add(processId);
+    }
+
+    static launchedApps(): number[] {
+        return [...DevToolsPanel.launched];
+    }
+
+    /** Keeps the closed panel's connection registered as the app's inspector, and reopens on its request. */
+    private static standBy(processId: number, client: DevToolsClient, sourceRoot: string, extensionUri: vscode.Uri): void {
+        client.removeAllListeners();
+        void client.releaseOwnedState();
+        const entry: StandbyInspector = { client };
+        DevToolsPanel.standby.set(processId, entry);
+        client.on('closed', () => {
+            if (DevToolsPanel.standby.get(processId) === entry) { DevToolsPanel.standby.delete(processId); }
+            client.dispose();
+        });
+        client.on('Inspector.openRequested', payload => {
+            if (DevToolsPanel.standby.get(processId) !== entry) { return; }
+            void DevToolsPanel.show(processId, extensionUri, vscode.ViewColumn.Active, sourceRoot,
+                (payload ?? {}) as InspectorOpenRequestedEvent);
+        });
+    }
+
+    private static dropStandby(processId: number): void {
+        const entry = DevToolsPanel.standby.get(processId);
+        DevToolsPanel.standby.delete(processId);
+        entry?.client.dispose();
     }
 
     static knownSourceRoot(processId: number): string | undefined {
@@ -245,8 +309,10 @@ export class DevToolsPanel {
     }
 
 
-    /** Closes the panel for a process, if one is open. */
+    /** The app ended: close its panel and forget it. */
     static closeFor(processId: number): void {
+        DevToolsPanel.launched.delete(processId);
+        DevToolsPanel.dropStandby(processId);
         DevToolsPanel.open.get(processId)?.dispose();
     }
 
@@ -259,7 +325,8 @@ export class DevToolsPanel {
 
     static async showComments(extensionUri: vscode.Uri, sourceRoot: string): Promise<DevToolsPanel> {
         const key = sourceRoot.toLowerCase();
-        const existing = DevToolsPanel.commentPanels.get(key);
+        const existing = [...DevToolsPanel.open.values()].find(panel => panel.sourceRoot.toLowerCase() === key)
+            ?? DevToolsPanel.commentPanels.get(key);
         if (existing && !existing.disposed) {
             existing.panel.reveal(undefined, false);
             existing.post({ type: 'showComments' });
@@ -267,7 +334,7 @@ export class DevToolsPanel {
             return existing;
         }
         const panel = vscode.window.createWebviewPanel(
-            DevToolsPanel.viewType, 'WinUI DevTools Comments',
+            DevToolsPanel.viewType, 'WinUI DevTools',
             { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
             { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] },
         );
@@ -276,30 +343,13 @@ export class DevToolsPanel {
         return instance;
     }
 
-    /** The app owns the pipe, but the workspace owns its saved comments. */
-    static disconnectFor(processId: number): void {
-        const instance = DevToolsPanel.open.get(processId);
-        if (instance) { instance.disconnect(); }
-    }
-
     static disposeAll(): void {
         for (const instance of [...DevToolsPanel.open.values(), ...DevToolsPanel.commentPanels.values()]) {
             instance.dispose();
         }
+        for (const processId of [...DevToolsPanel.standby.keys()]) { DevToolsPanel.dropStandby(processId); }
         DevToolsPanel.output?.dispose();
         DevToolsPanel.output = undefined;
-    }
-
-    private disconnect(): void {
-        this.ended = true;
-        this.connected = false;
-        this.treeRevision++;
-        this.client?.dispose();
-        this.client = undefined;
-        this.lastTree = [];
-        this.selectedHandle = undefined;
-        this.post({ type: 'status', status: { state: 'disconnected', message: 'App disconnected. Saved comments remain available.' } });
-        if (this.comments.visible) { this.comments.refreshQuietly(); }
     }
 
     /** A failed request clears from the status line once the app answers again; a setup problem stays. */
@@ -323,7 +373,7 @@ export class DevToolsPanel {
     /** Connects to the engine and performs the initial load. */
     private async connect(): Promise<void> {
         if (this.connecting || this.connected || this.disposed) { return; }
-        if (this.processId === undefined || this.ended) {
+        if (this.processId === undefined) {
             this.post({ type: 'status', status: { state: 'disconnected', message: 'Saved workspace comments - no running app required.' } });
             this.post({ type: 'showComments' });
             await this.comments.refresh();
@@ -333,8 +383,10 @@ export class DevToolsPanel {
         this.reactorPresent = undefined;
         this.post({ type: 'status', status: { state: 'connecting', processId: this.processId } });
 
+        const adopted = this.adoptedClient;
+        this.adoptedClient = undefined;
         try {
-            this.client = await DevToolsClient.connect(this.processId);
+            this.client = adopted ?? await DevToolsClient.connect(this.processId);
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             this.post({ type: 'status', status: { state: 'error', message } });
@@ -343,7 +395,7 @@ export class DevToolsPanel {
             this.connecting = false;
         }
 
-        if (this.disposed || this.ended) {
+        if (this.disposed) {
             this.client.dispose();
             this.client = undefined;
             return;
@@ -369,7 +421,9 @@ export class DevToolsPanel {
         });
 
         this.registerEventHandlers(this.client);
-        if (!this.client.supports('Inspector.registerExternal')) {
+        if (adopted) {
+            // Still registered from the panel that closed.
+        } else if (!this.client.supports('Inspector.registerExternal')) {
             this.reportError(new DevToolsError(
                 'This winapp DevTools build cannot route the native inspector to Visual Studio Code.'
             ), false);
@@ -395,6 +449,23 @@ export class DevToolsPanel {
         await this.refreshTree();
         await this.refreshSurfaces();
         await this.comments.refresh();
+        const request = this.pendingOpen;
+        this.pendingOpen = undefined;
+        if (request && !this.disposed) { this.applyOpenRequest(request); }
+    }
+
+    /** The app's Open in DevTools button: show this panel, in front of whatever window has focus. */
+    private applyOpenRequest(request: InspectorOpenRequestedEvent): void {
+        this.panel.reveal(this.panel.viewColumn, false);
+        focusVsCodeWindow();
+        if (request.view === 'comments') {
+            this.post({ type: 'showComments' });
+            this.comments.refreshQuietly();
+        } else if (request.handle) {
+            void this.revealPickedElement(request.handle).catch(error => this.reportError(error));
+        } else {
+            this.post({ type: 'showInspect' });
+        }
     }
 
     /**
@@ -433,20 +504,12 @@ export class DevToolsPanel {
             this.post({ type: 'pickStateChanged', armed: false });
             // The engine echoes the panel's own selection; revealing it would steal keyboard focus.
             if (isOwnOrigin(client, (payload as SelectionEvent).origin) || handle === this.selectedHandle) { return; }
+            focusVsCodeWindow();
             void this.revealPickedElement(handle).catch(error => this.reportError(error));
         });
 
         client.on('Inspector.openRequested', (payload) => {
-            const request = payload as InspectorOpenRequestedEvent;
-            this.panel.reveal(this.panel.viewColumn, false);
-            if (request.view === 'comments') {
-                this.post({ type: 'showComments' });
-                this.comments.refreshQuietly();
-            } else if (request.handle) {
-                void this.revealPickedElement(request.handle).catch(error => this.reportError(error));
-            } else {
-                this.post({ type: 'showInspect' });
-            }
+            this.applyOpenRequest((payload ?? {}) as InspectorOpenRequestedEvent);
         });
 
         client.on('Selection.armChanged', (payload) => {
@@ -494,9 +557,11 @@ export class DevToolsPanel {
             void this.loadProperties(focus.handle);
         });
 
+        // The app closed (or dropped DevTools), so its panel closes with it.
         client.on('closed', (err?: Error) => {
             if (err) { this.log(err.message); }
-            this.disconnect();
+            this.connected = false;
+            this.dispose();
         });
     }
 
@@ -1126,7 +1191,8 @@ export class DevToolsPanel {
         void this.panel.webview.postMessage(message);
     }
 
-    dispose(): void {
+    /** keepInspector: the user closed the tab while the app runs, so its toolbar can reopen the panel. */
+    dispose(keepInspector = false): void {
         if (this.disposed) { return; }
         this.disposed = true;
         if (this.processId !== undefined) { DevToolsPanel.open.delete(this.processId); }
@@ -1143,12 +1209,17 @@ export class DevToolsPanel {
 
         this.stopPropertyPoll();
         this.stopCaptionPoll();
+        this.adoptedClient?.dispose();
         if (this.client) {
             const client = this.client;
             this.client = undefined;
-            void client.unregisterExternalInspector()
-                .finally(() => client.releaseOwnedState())
-                .finally(() => client.dispose());
+            if (keepInspector && this.connected && this.processId !== undefined) {
+                DevToolsPanel.standBy(this.processId, client, this.sourceRoot, this.extensionUri);
+            } else {
+                void client.unregisterExternalInspector()
+                    .finally(() => client.releaseOwnedState())
+                    .finally(() => client.dispose());
+            }
         }
 
         for (const disposable of this.disposables) {

@@ -1,3 +1,6 @@
+import * as fs from 'fs';
+import * as path from 'path';
+
 /**
  * Pure launch-configuration logic for the DevTools integration, kept out of
  * extension.ts so the `devTools` launch.json property is unit-testable.
@@ -68,4 +71,19 @@ export function withDevToolsOff(spawnArgs: string[]): string[] {
     const next = [...spawnArgs];
     next[index + 1] = 'off';
     return next;
+}
+const PROJECT_FILE = /\.(csproj|vcxproj|sln|slnx)$/i;
+
+/**
+ * The launched project's folder, where its XAML lives; the workspace may hold another copy of it.
+ * A build-output folder has no project, so the workspace stays the root.
+ */
+export function devToolsSourceRoot(cwd: string, input: string, project?: string): string {
+    if (project) { return path.dirname(path.resolve(cwd, project)); }
+    const target = path.resolve(cwd, input);
+    if (PROJECT_FILE.test(target)) { return path.dirname(target); }
+    try {
+        if (fs.readdirSync(target).some(name => PROJECT_FILE.test(name))) { return target; }
+    } catch { /* not a folder */ }
+    return cwd;
 }

@@ -530,6 +530,79 @@ test('References lists an accessibility label link both ways @winui-app', async 
     await openProperty(frame, 'FixtureHeading', 'Text');
     await expect(refs).toContainText('TextBox #FixtureTwoWayBox \u2192 this (LabeledBy)', { timeout: 30_000 });
 });
+/** Drives the fixture app through UI Automation, as a user clicking in it would. */
+function invokeInApp(automationId: string): void {
+    const result = spawnSync(devToolsCliPath(), ['ui', 'invoke', automationId, '-a', 'SmokeFixture'],
+        { encoding: 'utf-8', timeout: 60_000 });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+}
+
+async function selectRow(frame: Awaited<ReturnType<typeof devToolsFrame>>, name: string) {
+    await frame.locator('#filter').fill(name);
+    const row = frame.locator('.tree-row', { hasText: name }).first();
+    await expect(row).toBeVisible({ timeout: 30_000 });
+    await row.click();
+    await expect(frame.locator('#props-header .props-name')).toHaveText('#' + name, { timeout: 30_000 });
+}
+
+test('Size & spacing starts collapsed and shows the box model when opened @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    await selectRow(frame, 'FixtureHeading');
+    const head = frame.locator('#props-header .lay-head');
+    await expect(head).toHaveAttribute('aria-expanded', 'false');
+    await expect(frame.locator('#btn-layout')).toHaveCount(0);
+    await head.click();
+    await expect(frame.locator('#props-header .lay-box')).toContainText('Desired', { timeout: 30_000 });
+    await head.click();
+});
+
+test('navigating away from the selected element deselects it without an error @winui-app', async () => {
+    test.setTimeout(180_000);
+    const frame = await devToolsFrame();
+    await selectRow(frame, 'FixtureHeading');
+    await frame.locator('#filter').fill('');
+
+    invokeInApp('NavDetails');
+    await expect(frame.locator('#props-viewport')).toContainText('Select an element', { timeout: 30_000 });
+    await expect(frame.locator('.tree-row[aria-selected="true"]')).toHaveCount(0);
+    await expect(frame.locator('#status')).not.toContainText(/not found|handle/i);
+    await frame.locator('#filter').fill('DetailsHeading');
+    await expect(frame.locator('.tree-row', { hasText: 'DetailsHeading' }).first()).toBeVisible({ timeout: 30_000 });
+
+    invokeInApp('NavigationViewBackButton');
+    await frame.locator('#filter').fill('FixtureHeading');
+    await expect(frame.locator('.tree-row', { hasText: 'FixtureHeading' }).first()).toBeVisible({ timeout: 30_000 });
+    await frame.locator('#filter').fill('');
+});
+
+test('elements the app adds appear in the tree, and removing the selected one deselects it @winui-app', async () => {
+    test.setTimeout(240_000);
+    const frame = await devToolsFrame();
+    invokeInApp('NavDynamic');
+    // Code-created elements aren't in any XAML file, so Just my XAML hides them, as in the CLI.
+    const jmx = frame.locator('#btn-jmx');
+    await jmx.click();
+    await expect(jmx).toHaveAttribute('aria-pressed', 'false');
+    try {
+        invokeInApp('AddItemButton');
+        invokeInApp('AddItemButton');
+        await selectRow(frame, 'DynamicItem2');
+        await frame.locator('#filter').fill('DynamicItem');
+        await expect(frame.locator('.tree-row', { hasText: 'DynamicItem1' }).first()).toBeVisible({ timeout: 30_000 });
+
+        invokeInApp('RemoveItemButton');
+        await expect(frame.locator('.tree-row', { hasText: 'DynamicItem2' })).toHaveCount(0, { timeout: 30_000 });
+        await expect(frame.locator('#props-viewport')).toContainText('Select an element', { timeout: 30_000 });
+        await expect(frame.locator('.tree-row', { hasText: 'DynamicItem1' }).first()).toBeVisible();
+        await expect(frame.locator('#status')).not.toContainText(/not found|handle/i);
+    } finally {
+        await frame.locator('#filter').fill('');
+        await jmx.click();
+        invokeInApp('NavInspect');
+    }
+});
+
 test('the fixture app source is committed without build output @winui-app', async () => {
     // Guards the fixture's contract: the app is built on demand, so a committed bin/ would bloat the repo.
     // --cached --others --exclude-standard honours .gitignore and also covers not-yet-committed files.
@@ -544,4 +617,14 @@ test('the fixture app source is committed without build output @winui-app', asyn
     expect(files.length).toBeGreaterThan(0);
     expect(files.filter(f => /(^|\/)(bin|obj)\//.test(f))).toEqual([]);
     expect(fs.existsSync(path.join(FIXTURE_APP_DIR, 'DevToolsPage.xaml'))).toBe(true);
+});
+
+// Last: it ends the shared app.
+test('stopping the app closes its DevTools panel @winui-app', async () => {
+    test.setTimeout(RUN_EXIT_GRACE_MS + 90_000);
+    await devToolsFrame();
+    const tab = ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' });
+    await expect(tab).toHaveCount(1);
+    await ctx!.page.keyboard.press('Shift+F5');
+    await expect(tab).toHaveCount(0, { timeout: RUN_EXIT_GRACE_MS + 60_000 });
 });

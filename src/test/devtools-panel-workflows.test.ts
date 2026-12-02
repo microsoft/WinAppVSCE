@@ -30,6 +30,10 @@ const shownDocuments: Record<string, unknown>[] = [];
 const uri = (fsPath: string) => ({ fsPath, toString: () => fsPath });
 const registered = new Map<string, () => Promise<void>>();
 let projects: ReturnType<typeof uri>[] = [];
+let commentStores: ReturnType<typeof uri>[] = [];
+const executed: string[] = [];
+const quickPicks: unknown[][] = [];
+const infos: string[] = [];
 const stub = {
     ViewColumn: { Active: -1, Beside: -2 },
     ProgressLocation: { Notification: 15 },
@@ -37,12 +41,13 @@ const stub = {
     Range: class { constructor(readonly startLine: number, readonly startColumn: number, readonly endLine: number, readonly endColumn: number) {} },
     workspace: {
         workspaceFolders: [], isTrusted: true, fs: { stat: async () => ({}) },
-        findFiles: async () => projects,
+        findFiles: async (glob: string) => glob.includes('ui-comments') ? commentStores : projects,
         getConfiguration: () => ({ get: () => undefined }),
         onDidSaveTextDocument: () => disposable,
     },
     commands: {
         registerCommand: (name: string, handler: () => Promise<void>) => { registered.set(name, handler); return disposable; },
+        executeCommand: async (name: string) => { executed.push(name); },
     },
     window: {
         createWebviewPanel: () => { const panel = new Panel(); panels.push(panel); return panel; },
@@ -50,7 +55,8 @@ const stub = {
         showTextDocument: async (_target: unknown, options: Record<string, unknown>) => { shownDocuments.push(options); },
         showWarningMessage: async () => undefined,
         showErrorMessage: async () => undefined,
-        showQuickPick: async (items: unknown[]) => items[0],
+        showQuickPick: async (items: unknown[]) => { quickPicks.push(items); return items[0]; },
+        showInformationMessage: async (message: string) => { infos.push(message); return undefined; },
         withProgress: (_options: unknown, task: () => Promise<unknown>) => task(),
     },
 };
@@ -88,20 +94,34 @@ async function until(predicate: () => boolean): Promise<void> {
     }
 }
 
-test('relaunching the same project replaces the previous run\'s disconnected panel', async t => {
-    const first = 830500 + process.pid;
-    const second = first + 1;
-    const engine = await FakeDevToolsEngine.start(second, { methods: [...USED_METHODS] });
+test('the panel closes when its app closes', async t => {
+    const pid = 830500 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
     t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
-    await DevToolsPanel.show(first, extensionUri, 1, process.cwd());
-    const stale = panels.at(-1)!;
-    let staleDisposed = false;
-    const onDispose = stale.onDispose;
-    stale.onDispose = () => { staleDisposed = true; onDispose?.(); };
-    DevToolsPanel.disconnectFor(first);
-    await DevToolsPanel.show(second, extensionUri, 1, process.cwd());
-    assert.ok(staleDisposed, 'the stale panel for the old PID is closed');
-    assert.notEqual(panels.at(-1), stale);
+    await DevToolsPanel.show(pid, extensionUri, 1, process.cwd());
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    await engine.stop();
+    await until(() => panel.onDispose === undefined);
+    assert.ok(!panel.messages.some(m => m.type === 'status' && m.status.state === 'disconnected'));
+});
+
+test('launching a project reuses its comments panel instead of opening a second one', async t => {
+    const pid = 830600 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.showComments(extensionUri, process.cwd());
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    await DevToolsPanel.show(pid, extensionUri, 1, process.cwd().toUpperCase());
+    assert.equal(panels.at(-1), panel, 'no second panel');
+    await until(() => panel.messages.some(m => m.type === 'status' && m.status.state === 'connected'));
+    assert.ok(panel.messages.some(m => m.type === 'showInspect'));
+    assert.ok(engine.received.some(m => m.method === 'Inspector.registerExternal'));
+    await DevToolsPanel.showComments(extensionUri, process.cwd());
+    assert.equal(panels.at(-1), panel, 'Open DevTools Comments shows the live panel');
 });
 
 test('showing an open panel reveals it in its own editor group', async t => {
@@ -390,6 +410,8 @@ test('external inspector registration routes inspect and comments requests to th
     engine.emit('Inspector.openRequested', { view: 'inspect', handle: 'external', origin: null });
     await until(() => panel.messages.some(m => m.type === 'selectHandle' && m.handle === 'external'));
 
+    assert.ok(executed.includes('workbench.action.focusWindow'), 'VS Code comes to the front');
+
     DevToolsPanel.closeFor(pid);
     await until(() => engine.received.some(m => m.method === 'Inspector.unregisterExternal'));
     assert.deepEqual(engine.received.find(m => m.method === 'Inspector.unregisterExternal')?.params, {
@@ -397,33 +419,82 @@ test('external inspector registration routes inspect and comments requests to th
     });
 });
 
-test('comments remain usable after debug teardown and can be opened without a process', async t => {
-    const pid = 840000 + process.pid;
-    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
-    const comments = [{ id: 'cmt_1', text: 'Saved note', status: 'open' }];
-    const reads = t.mock.method(DevToolsCli.prototype, 'comments', async () => comments);
-    const writes = t.mock.method(DevToolsCli.prototype, 'changeComment', async () => {});
+test('after the user closes the panel, the app\'s Open in DevTools reopens it in VS Code', async t => {
+    const pid = 835500 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: {
+            'VisualTree.enumerate': params => ({ nodes: [{
+                handle: params.rootHandle ?? 'root', type: 'Button', name: '', childCount: 0, children: [],
+            }] }),
+        },
+    });
     t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
     await DevToolsPanel.show(pid, extensionUri, 1, process.cwd());
-    const live = panels.at(-1)!;
-    live.receive({ type: 'ready' });
-    await until(() => live.messages.some(m => m.type === 'comments'));
-    DevToolsPanel.disconnectFor(pid);
-    assert.ok(live.messages.some(m => m.type === 'status' && m.status.state === 'disconnected'));
-    live.receive({ type: 'loadComments' });
-    await until(() => reads.mock.callCount() > 0);
-    live.receive({ type: 'resolveComment', id: 'cmt_1' });
-    await until(() => writes.mock.callCount() === 1);
-    assert.deepEqual(writes.mock.calls[0].arguments, [process.cwd(), 'cmt_1', 'resolve']);
+    const first = panels.at(-1)!;
+    first.receive({ type: 'ready' });
+    await until(() => first.messages.some(m => m.type === 'comments'));
+    first.dispose();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(!engine.received.some(m => m.method === 'Inspector.unregisterExternal'), 'still the app\'s inspector');
 
+    engine.emit('Inspector.openRequested', { view: 'inspect', handle: 'picked', origin: null });
+    await until(() => panels.at(-1) !== first);
+    const reopened = panels.at(-1)!;
+    reopened.receive({ type: 'ready' });
+    await until(() => reopened.messages.some(m => m.type === 'selectHandle' && m.handle === 'picked'));
+    assert.equal(engine.received.filter(m => m.method === 'Inspector.registerExternal').length, 1, 'the kept connection is reused');
+});
+
+test('saved comments can be opened, resolved and deleted without a running app', async t => {
+    const comments = [{ id: 'cmt_1', text: 'Saved note', status: 'open' }];
+    t.mock.method(DevToolsCli.prototype, 'comments', async () => comments);
+    const writes = t.mock.method(DevToolsCli.prototype, 'changeComment', async () => {});
+    t.after(() => DevToolsPanel.disposeAll());
     await DevToolsPanel.showComments(extensionUri, process.cwd());
     const offline = panels.at(-1)!;
     offline.receive({ type: 'ready' });
     await until(() => offline.messages.some(m => m.type === 'comments'));
     assert.ok(offline.messages.some(m => m.type === 'showComments'));
+    offline.receive({ type: 'resolveComment', id: 'cmt_1' });
+    await until(() => writes.mock.callCount() === 1);
+    assert.deepEqual(writes.mock.calls[0].arguments, [process.cwd(), 'cmt_1', 'resolve']);
     offline.receive({ type: 'deleteComment', id: 'cmt_1' });
     await until(() => writes.mock.callCount() === 2);
     assert.deepEqual(writes.mock.calls[1].arguments, [process.cwd(), 'cmt_1', 'delete']);
+});
+
+test('Show DevTools Panel opens the app this window launched without asking', async t => {
+    const pid = 841000 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    const run = t.mock.method(DevToolsCli.prototype, 'run', async () => ({ apps: [] }));
+    t.after(async () => { DevToolsPanel.closeFor(pid); DevToolsPanel.disposeAll(); await engine.stop(); });
+    commandsModule.registerDevToolsCommands({ extensionPath: process.cwd(), extensionUri, subscriptions: [] } as never);
+    DevToolsPanel.trackLaunch(pid);
+    quickPicks.length = 0;
+    const before = panels.length;
+    await registered.get('winapp.showDevTools')!();
+    assert.equal(panels.length, before + 1);
+    assert.equal(quickPicks.length, 0, 'no app picker');
+    assert.equal(run.mock.callCount(), 0, 'no app discovery');
+});
+
+test('Open DevTools Comments offers only projects with saved comments', async t => {
+    t.after(() => { commentStores = []; DevToolsPanel.disposeAll(); });
+    commandsModule.registerDevToolsCommands({ extensionPath: process.cwd(), extensionUri, subscriptions: [] } as never);
+    projects = [uri(path.resolve('workspace', 'A', 'A.csproj')), uri(path.resolve('workspace', 'B', 'B.csproj'))];
+    commentStores = [];
+    infos.length = 0;
+    const before = panels.length;
+    await registered.get('winapp.openDevToolsComments')!();
+    assert.equal(panels.length, before, 'nothing to open');
+    assert.match(infos.at(-1) ?? '', /No saved DevTools comments/);
+
+    commentStores = [uri(path.resolve('workspace', 'B', '.winapp', 'ui-comments.json'))];
+    quickPicks.length = 0;
+    await registered.get('winapp.openDevToolsComments')!();
+    assert.equal(quickPicks.length, 0, 'one store opens directly, with no project picker');
+    assert.equal(panels.length, before + 1);
 });
 
 test('source navigation opens a stable adjacent group, not another group on each click', async () => {

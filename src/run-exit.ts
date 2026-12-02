@@ -62,3 +62,22 @@ function summarizeDetail(detail: string | undefined): string | undefined {
 	if (!text) { return undefined; }
 	return text.length > MAX_DETAIL_LENGTH ? `${text.slice(0, MAX_DETAIL_LENGTH - 1)}\u2026` : text;
 }
+
+const currentRuns = new WeakMap<object, object>();
+
+/** Restart reuses the parent debug session for a new run; only the newest run may stop it. */
+export function claimRunSession(session: object): { owns(): boolean } {
+	const token = {};
+	currentRuns.set(session, token);
+	return { owns: () => currentRuns.get(session) === token };
+}
+
+interface EndedSession { id: string; parentSession?: object; configuration: { [key: string]: unknown } }
+
+/** This run's session ended: its parent, or the attach child for its own process (not an older run's). */
+export function endsRun(ended: EndedSession, parent: { id: string }, processId: number): boolean {
+	if (ended.id === parent.id) { return true; }
+	if (ended.parentSession !== parent) { return false; }
+	const attached = ended.configuration.processId;
+	return attached === undefined || Number(attached) === processId;
+}

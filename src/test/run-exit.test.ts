@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import * as assert from 'node:assert';
-import { classifyRunExit, DebugLaunchCancelled, WinAppRunFailure } from '../run-exit';
+import { classifyRunExit, claimRunSession, DebugLaunchCancelled, endsRun, WinAppRunFailure } from '../run-exit';
 
 /**
  * These three outcomes decide whether a user sees a red "Failed to launch and
@@ -56,5 +56,24 @@ describe('classifyRunExit', () => {
 		const error = classifyRunExit({ code: 1, cancelled: false, detail: 'x'.repeat(1000) });
 		assert.ok(error.message.length <= 300);
 		assert.ok(error.message.endsWith('\u2026'));
+	});
+});
+
+describe('restart (one parent session, two runs)', () => {
+	it('only the newest run may stop the reused parent session', () => {
+		const parent = { id: 'p' };
+		const first = claimRunSession(parent);
+		const second = claimRunSession(parent);
+		assert.strictEqual(first.owns(), false);
+		assert.strictEqual(second.owns(), true);
+	});
+
+	it("an older run's attach child ending does not end the new run", () => {
+		const parent = { id: 'p' };
+		const oldChild = { id: 'c1', parentSession: parent, configuration: { processId: 100 } };
+		assert.strictEqual(endsRun(oldChild, parent, 200), false);
+		assert.strictEqual(endsRun({ ...oldChild, configuration: { processId: '200' } }, parent, 200), true);
+		assert.strictEqual(endsRun({ id: 'p', configuration: {} }, parent, 200), true);
+		assert.strictEqual(endsRun({ id: 'x', parentSession: {}, configuration: { processId: 200 } }, parent, 200), false);
 	});
 });

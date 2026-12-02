@@ -27,7 +27,8 @@ interface CommentListResult {
 export interface CommentsHost {
     readonly cli: DevToolsCli;
     readonly sourceRoot: string;
-    readonly processId: number | undefined;
+    /** Changes when a comments-only panel becomes a running app's panel. */
+    processId(): number | undefined;
     client(): DevToolsClient | undefined;
     connected(): boolean;
     disposed(): boolean;
@@ -213,11 +214,11 @@ export class PanelComments {
 
     /** The protocol cannot replace a comment, so Edit uses the CLI writer, as the window does. */
     private async edit(handle: string, id: string, text: string): Promise<string | undefined> {
-        if (this.host.processId === undefined) { return 'Not connected to the app, so the comment cannot be anchored.'; }
+        if (this.host.processId() === undefined) { return 'Not connected to the app, so the comment cannot be anchored.'; }
         try {
             // With --app the CLI writes to the app's own store, where Comment.add put it.
             await this.host.cli.run(['devtools', 'comments', 'add', '--from-element', handle, '--app',
-                String(this.host.processId), '-t', text, '--id', id], this.host.sourceRoot);
+                String(this.host.processId()), '-t', text, '--id', id], this.host.sourceRoot);
             return undefined;
         } catch (err) {
             return err instanceof Error ? err.message : String(err);

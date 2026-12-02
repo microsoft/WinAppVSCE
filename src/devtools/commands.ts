@@ -37,6 +37,9 @@ async function chooseSourceRoot(processName?: string, exePath?: string): Promise
     return picked.root ?? selectFolder('Select the app project folder');
 }
 
+/** Where the CLI saves a project's UI comments, relative to the project folder. */
+const COMMENT_STORE_GLOB = '**/.winapp/ui-comments.json';
+
 /** Slow CLI work shows a notification so the command does not look like it did nothing. */
 function withProgress<T>(title: string, task: () => Promise<T>): Thenable<T> {
     return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `WinUI DevTools: ${title}` }, task);
@@ -89,9 +92,16 @@ export function registerDevToolsCommands(context: vscode.ExtensionContext): void
     });
 
     register('winapp.showDevTools', async () => {
-        // Always offer the attached apps: one app's open panel must not hide another's closed one.
+        // The app this window is debugging is the one the user means; other apps need a choice.
+        const launched = DevToolsPanel.launchedApps();
+        if (launched.length === 1) {
+            await DevToolsPanel.show(launched[0], context.extensionUri, vscode.ViewColumn.Active,
+                DevToolsPanel.knownSourceRoot(launched[0]));
+            return;
+        }
         const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? context.extensionPath;
-        const apps = parseApps(await cli().run(['devtools', 'list'], cwd)).filter(app => app.attached);
+        const apps = parseApps(await cli().run(['devtools', 'list'], cwd))
+            .filter(app => app.attached && (launched.length === 0 || launched.includes(app.processId)));
         if (!apps.length) {
             const attach = 'Attach to Running App';
             const choice = await vscode.window.showInformationMessage('No running app has DevTools attached.', attach);
@@ -111,7 +121,20 @@ export function registerDevToolsCommands(context: vscode.ExtensionContext): void
     });
 
     register('winapp.openDevToolsComments', async () => {
-        const sourceRoot = await chooseSourceRoot();
+        // Only a project with saved comments has anything to open.
+        const stores = await vscode.workspace.findFiles(COMMENT_STORE_GLOB, BUILD_OUTPUT_EXCLUDE_GLOB);
+        const roots = [...new Map(stores.map(uri => {
+            const root = path.dirname(path.dirname(uri.fsPath));
+            return [root.toLowerCase(), root] as const;
+        })).values()];
+        if (!roots.length) {
+            void vscode.window.showInformationMessage(
+                'No saved DevTools comments in this workspace. Add comments from the DevTools panel while your app runs.');
+            return;
+        }
+        const sourceRoot = roots.length === 1 ? roots[0] : (await vscode.window.showQuickPick(
+            roots.map(root => ({ label: path.basename(root), description: root, root })),
+            { placeHolder: 'Open DevTools comments for' }))?.root;
         if (sourceRoot) { await DevToolsPanel.showComments(context.extensionUri, sourceRoot); }
     });
     register('winapp.devToolsTogglePick', async () => { DevToolsPanel.togglePickInActive(); });

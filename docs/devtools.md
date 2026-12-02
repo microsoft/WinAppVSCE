@@ -137,13 +137,13 @@ The winapp CLI guides cover more than this page: running DevTools without VS Cod
 | Command | What it does |
 |---|---|
 | **WinApp: Attach DevTools to Running App** | Open DevTools for a WinUI 3 app that's already running. This attaches DevTools, not a debugger. |
-| **WinApp: Show DevTools Panel** | Reopen the panel for an app that still has DevTools attached. |
-| **WinApp: Open DevTools Comments** | Read and manage saved comments without running the app. |
+| **WinApp: Show DevTools Panel** | Reopen the panel for the app you're debugging, or pick another app that has DevTools attached. |
+| **WinApp: Open DevTools Comments** | Read and manage a project's saved comments without running the app. Lists only projects that have saved comments. |
 | **WinApp: Toggle Pick Element in DevTools** (Ctrl+Shift+C) | Turn pick mode on or off while the panel is focused. |
 
 ## Good to know
 
-- **The panel outlives the app.** When debugging stops, the panel stays open with live controls disabled and saved comments still available.
+- **The panel closes with the app.** Closing the panel yourself keeps VS Code as the app's inspector, so the toolbar's **Open in DevTools** brings the panel back. Launching a project whose comments are open turns that tab into the live panel.
 - **Packaged apps** need **App execution aliases** turned on in Windows Settings for DevTools to attach.
 
 ## Troubleshooting

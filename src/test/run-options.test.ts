@@ -9,6 +9,7 @@ import {
 	parseProcessIdFromJson,
 	parseRunErrorFromJson,
 	parseDevToolsAttachedFromJson,
+	parseDevToolsUnavailableFromJson,
 	PROGRESS_MESSAGE_MAX_LENGTH,
 	resolveDebugInput,
 	resolveRunProject,
@@ -35,6 +36,11 @@ describe('DevTools launch outcome', () => {
 		assert.equal(parseDevToolsAttachedFromJson('{"ProcessId":42}'), false);
 		assert.equal(parseDevToolsAttachedFromJson('{"ProcessId":42,"devTools":{"mode":"off"}}'), false);
 		assert.equal(parseDevToolsAttachedFromJson('{"ProcessId":42,"Error":"attachment failed"}'), false);
+	});
+
+	it('reads why DevTools did not start, so the user is told instead of nothing happening', () => {
+		assert.equal(parseDevToolsUnavailableFromJson('{"ProcessId":42,"devTools":{"mode":"auto","unavailable":" path too long "}}'), 'path too long');
+		assert.equal(parseDevToolsUnavailableFromJson('{"ProcessId":42,"devTools":{"mode":"on","nodeCount":3}}'), undefined);
 	});
 });
 

@@ -397,6 +397,13 @@ export function parseDevToolsAttachedFromJson(output: string): boolean {
 		&& typeof result.nodeCount === 'number';
 }
 
+/** Why the CLI started the app without DevTools, such as an injection limit; absent when it attached. */
+export function parseDevToolsUnavailableFromJson(output: string): string | undefined {
+	const result = extractJsonObject(output)?.devTools;
+	const reason = result && typeof result === 'object' ? (result as { unavailable?: unknown }).unavailable : undefined;
+	return typeof reason === 'string' && reason.trim() ? reason.trim() : undefined;
+}
+
 /** Keeps a notification message to one line's worth of text. */
 export const PROGRESS_MESSAGE_MAX_LENGTH = 120;
 

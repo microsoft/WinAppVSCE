@@ -39,13 +39,13 @@ import {
 import { getWorkspaceRoots, NO_WORKSPACE_MESSAGE } from './workspace';
 import { launchRunProcess } from './run-launch';
 import { endRun } from './process-tree';
-import { DebugLaunchCancelled, WinAppRunFailure } from './run-exit';
+import { DebugLaunchCancelled, WinAppRunFailure, claimRunSession, endsRun } from './run-exit';
 import { resolveProjectDirectory as resolveProjectDirectoryCore } from './project-resolver';
 import { ManifestEditorProvider } from './manifest-editor/manifest-editor-provider';
 import { activateXaml, deactivateXaml } from './xaml/xamlLanguageService';
 import { DevToolsPanel } from './devtools/devtools-panel';
 import {
-	devToolsSpawnArgs, requestsDevTools, shouldAttachDebugger, shouldUseDevTools,
+	devToolsSourceRoot, devToolsSpawnArgs, requestsDevTools, shouldAttachDebugger, shouldUseDevTools,
 	unsupportedAppTypeReason, withDevToolsOff,
 } from './devtools/launch-options';
 import { checkAppFramework } from './devtools/app-framework';
@@ -1506,7 +1506,7 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 				launched = await launchRunProcess({ cliPath, args: withDevToolsOff(baseSpawnArgs), cwd, outputChannel });
 				warnDevToolsUnsupported(reason);
 			}
-			const { processId, runProcess, warning, devToolsAttached } = launched;
+			const { processId, runProcess, warning, devToolsAttached, devToolsUnavailable } = launched;
 			// The app is running; this is a partial failure such as DevTools not attaching.
 			if (warning) {
 				void vscode.window.showWarningMessage(`WinApp launched the app, but reported: ${warning}`);
@@ -1526,6 +1526,7 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 			}
 
 			const parentSession = session;
+			const run = claimRunSession(parentSession);
 
 			// Tear down exactly once, whichever side finishes first: the child debug
 			// session ending or the winapp run process exiting. A user Stop also closes
@@ -1537,16 +1538,19 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 				}
 				teardownRequested = true;
 				disposable.dispose();
-				DevToolsPanel.disconnectFor(processId);
+				DevToolsPanel.closeFor(processId);
 				endRun(runProcess, processId, stopApp);
-				vscode.debug.stopDebugging(parentSession);
+				// After a restart the session belongs to the newer run; stopping it would end that run too.
+				if (run.owns()) {
+					vscode.debug.stopDebugging(parentSession);
+				}
 			};
 
 			// When the child debug session ends, tear down the run process and parent session. With no child
 			// (noDebug), the parent ending is the signal; teardownRequested makes our own stopDebugging re-entry
 			// harmless.
 			const disposable = vscode.debug.onDidTerminateDebugSession((ended) => {
-				if (ended.parentSession === parentSession || ended.id === parentSession.id) {
+				if (endsRun(ended, parentSession, processId)) {
 					teardown(true);
 				}
 			});
@@ -1556,11 +1560,9 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 				teardown();
 			});
 
-			// Start the real debug session as a child of the winapp session.
-			// startDebugging resolves false when the child debugger can't attach —
-			// most commonly because the installed debugger extension doesn't match
-			// the project type (e.g. a C# extension was reused for a C/C++ app).
-			// If it throws, tear down so the winapp run process is not left orphaned.
+			// The real debug session runs as a child. startDebugging resolves false when the debugger can't
+			// attach, usually a debugger extension that doesn't match the project type; if it throws, tear
+			// down so the winapp run process is not orphaned.
 			try {
 				if (attachDebugger) {
 					const started = await vscode.debug.startDebugging(folder, debugConfiguration, { parentSession: session });
@@ -1583,12 +1585,16 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 
 			// With the app running, debugger attached or not, surface the DevTools panel for the same process.
 			// Failures are reported inside the panel so a DevTools problem never takes down a working session.
+			if (!devToolsAttached && devToolsUnavailable && shouldUseDevTools(config) && !warning) {
+				void vscode.window.showWarningMessage(`The app is running, but WinUI DevTools didn't start: ${devToolsUnavailable}`);
+			}
 			if (devToolsAttached && shouldUseDevTools(config)) {
+				DevToolsPanel.trackLaunch(processId);
 				void DevToolsPanel.show(
 					processId,
 					vscode.Uri.file(this.extensionPath),
 					vscode.ViewColumn.Active,
-					cwd,
+					devToolsSourceRoot(cwd, runOptions.input, runOptions.project),
 				);
 			}
 
@@ -1617,7 +1623,8 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 			} else {
 				vscode.window.showErrorMessage(`Failed to launch and attach: ${message}`);
 			}
-			throw error;
+			// The toast already explains it; a plain rethrow adds VS Code's own modal with "Open 'launch.json'".
+			throw new DebugLaunchCancelled();
 		}
 	}
 }
