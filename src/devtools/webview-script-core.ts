@@ -162,6 +162,7 @@ export const CORE_FRAGMENT = `
         focusNotice: document.getElementById('focus-notice'),
         treeNotice: document.getElementById('tree-notice'),
         filter: document.getElementById('filter'),
+        filterStatus: document.getElementById('filter-status'),
         treeHeader: document.getElementById('tree-header'),
         treeViewport: document.getElementById('tree-viewport'),
         treeControls: document.getElementById('tree-controls'),

@@ -650,7 +650,7 @@ export const PROPERTIES_FRAGMENT = `
     /** WinUI's own template markup, which is not a file the user has or can open. */
     function isFrameworkSource(file) {
         const name = String(file || '');
-        return /^ms-appx:/i.test(name) || /(^|[\\\\/])Microsoft\\.UI\\.Xaml[\\\\/]/i.test(name)
+        return /(^|[\\\\/])Microsoft\\.UI\\.Xaml[\\\\/]/i.test(name)
             || /^(themeresources|generic)\\.xaml$/i.test(name);
     }
 
@@ -701,6 +701,13 @@ export const PROPERTIES_FRAGMENT = `
             vscode.postMessage({ type: 'copySourcePath', file: source.file });
         });
         wrapper.appendChild(copy);
+
+        if (source.stale) {
+            const stale = document.createElement('div');
+            stale.className = 'pnote';
+            stale.textContent = 'Line unknown: this XAML changed since the app was built. Rebuild and relaunch to see where it is declared now.';
+            wrapper.appendChild(stale);
+        }
 
         if (source.statement) {
             const statement = document.createElement('div');

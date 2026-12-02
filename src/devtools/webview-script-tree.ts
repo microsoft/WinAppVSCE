@@ -29,11 +29,14 @@ export const TREE_FRAGMENT = `    // ──────────────�
      */
     function computeFilterSet(needle) {
         const keep = new Set();
+        state.filterMatches = 0;
 
         function walk(node, ancestors) {
             const branch = ancestors.concat(node.handle);
+            const matches = nodeMatches(node, needle);
+            if (matches) { state.filterMatches++; }
             // The selected row stays visible so filtering never hides what the properties pane shows.
-            if (nodeMatches(node, needle) || node.handle === state.selected) {
+            if (matches || node.handle === state.selected) {
                 for (const handle of branch) { keep.add(handle); }
             }
             const children = node.children || [];
@@ -80,6 +83,17 @@ export const TREE_FRAGMENT = `    // ──────────────�
         const roots = visible(state.roots);
         roots.forEach(function (root, i) { walk(root, 0, i + 1, roots.length); });
         state.rows = rows;
+        updateFilterStatus(filtering);
+    }
+
+    /** Says when nothing matches, even while the pinned selection keeps rows on screen; announced politely. */
+    function updateFilterStatus(filtering) {
+        const none = filtering && state.filterMatches === 0;
+        const text = none
+            ? 'No elements match \u201C' + state.filter.trim() + '\u201D.' + (state.rows.length ? ' Showing the selected element.' : '')
+            : '';
+        if (el.filterStatus.textContent !== text) { el.filterStatus.textContent = text; }
+        el.filterStatus.classList.toggle('hidden', !none || state.view !== 'tree');
     }
 
     // ───────────────────────── tree rendering ─────────────────────────
@@ -109,12 +123,12 @@ export const TREE_FRAGMENT = `    // ──────────────�
         el.treeHeader.textContent = 'VISUAL TREE \\u00B7 ' + countNodes(state.roots) + ' NODES';
         if (total === 0) {
             el.treeSizer.textContent = '';
-            const empty = document.createElement('div');
-            empty.className = 'tree-empty';
-            empty.textContent = state.filter
-                ? 'No elements match "' + state.filter + '".'
-                : 'No elements to show.';
-            el.treeSizer.appendChild(empty);
+            if (!state.filter.trim()) {
+                const empty = document.createElement('div');
+                empty.className = 'tree-empty';
+                empty.textContent = 'No elements to show.';
+                el.treeSizer.appendChild(empty);
+            }
             el.treeViewport.removeAttribute('aria-activedescendant');
             return;
         }
@@ -124,13 +138,24 @@ export const TREE_FRAGMENT = `    // ──────────────�
         const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
         const last = Math.min(total - 1, Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + OVERSCAN);
 
-        const fragment = document.createDocumentFragment();
-        for (let i = first; i <= last; i++) {
-            fragment.appendChild(buildRow(state.rows[i], i, total));
+        // An unchanged row keeps its DOM node, so a caption poll doesn't re-create every row for assistive tech.
+        const existing = new Map();
+        for (const child of Array.from(el.treeSizer.children)) {
+            if (child.dataset && child.dataset.handle) { existing.set(child.dataset.handle, child); }
+            else { el.treeSizer.removeChild(child); }
         }
-
-        el.treeSizer.textContent = '';
-        el.treeSizer.appendChild(fragment);
+        const kept = new Set();
+        let cursor = el.treeSizer.firstChild;
+        for (let i = first; i <= last; i++) {
+            const built = buildRow(state.rows[i], i, total);
+            const old = existing.get(built.dataset.handle);
+            const row = old && old.outerHTML === built.outerHTML ? old : built;
+            kept.add(row);
+            if (row === cursor) { cursor = cursor.nextSibling; } else { el.treeSizer.insertBefore(row, cursor); }
+        }
+        for (const child of Array.from(el.treeSizer.children)) {
+            if (!kept.has(child)) { el.treeSizer.removeChild(child); }
+        }
         requestPreviews(first, last);
 
         if (state.focused) {

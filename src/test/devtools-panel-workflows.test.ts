@@ -983,6 +983,22 @@ test('a selected element removed by the app is deselected quietly and polling st
     assert.equal(engine.received.filter(m => m.method === 'Property.get').length, gets, 'the removed handle is not re-polled');
 });
 
+test('a XAML file saved since the build gives a declaration with no line', async t => {
+    const pid = 866100 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Source.get': () => ({ handle: 'h', kind: 'xaml', fileName: 'ms-appx:///MainPage.xaml', lineNumber: 15, columnNumber: 9, authoredState: 'stale' }),
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'h' });
+    await until(() => panel.messages.some(m => m.type === 'properties'));
+    const props = panel.messages.find(m => m.type === 'properties');
+    assert.deepEqual(props?.type === 'properties' && props.properties.source, { file: 'ms-appx:///MainPage.xaml', stale: true });
+});
+
 test('opening Size & spacing reads the layout; the panel never toggles the in-app adorners', async t => {
     const pid = 866200 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {

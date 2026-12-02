@@ -967,6 +967,8 @@ export class DevToolsPanel {
         const file = result.authoredFileName || result.fileName;
         if (!file) { return undefined; }
 
+        // Saved since the build: the compiled line may now hold something else, so none is offered.
+        if (result.authoredState === 'stale' && result.kind !== 'csharp') { return { file, stale: true }; }
         const line = result.authoredFileName ? result.authoredLineNumber : result.lineNumber;
         const column = result.authoredFileName ? result.authoredColumnNumber : result.columnNumber;
         // A Reactor element's source is the C# call site that created it, with the statement there.

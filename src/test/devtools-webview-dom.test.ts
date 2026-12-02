@@ -194,6 +194,47 @@ test('a template part names its WinUI template without links, and a clipped elem
     assert.match(h.doc.querySelector('#props-header .lay-why')?.textContent ?? '', /379 wide but its parent Border is only 120, so the rest is clipped/);
 });
 
+test('a caption poll keeps unchanged tree rows as the same DOM nodes', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    const row = h.doc.querySelector('#tree-viewport [role="treeitem"]');
+    assert.ok(row);
+    await h.sendAndFlush({ type: 'previews', previews: [] });
+    await h.sendAndFlush({ type: 'refreshCaptions' });
+    assert.equal(h.doc.querySelector('#tree-viewport [role="treeitem"]'), row, 'the row was not re-created');
+    await h.sendAndFlush({ type: 'previews', previews: [{ handle: row.getAttribute('data-handle')!, preview: 'New text' }] });
+    assert.match(h.doc.querySelector('#tree-viewport [role="treeitem"]')?.textContent ?? '', /New text/, 'a changed row updates');
+});
+
+test('a filter that matches nothing says so, even while the selected element stays pinned', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    await h.sendAndFlush({ type: 'selectHandle', handle: '234881525' });
+    const filter = h.doc.getElementById('filter') as HTMLInputElement;
+    filter.value = 'zzz-not-present';
+    filter.dispatchEvent(new h.dom.window.Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 250));
+    await h.flush();
+    const status = h.doc.getElementById('filter-status')!;
+    assert.ok(h.rowTexts().length > 0, 'the selected element stays pinned');
+    assert.equal(status.getAttribute('role'), 'status');
+    assert.match(status.textContent ?? '', /No elements match .zzz-not-present.\. Showing the selected element\./);
+    assert.ok(!status.classList.contains('hidden'));
+});
+
+test('a declaration saved since the build shows no line and says why', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, source: { file: 'ms-appx:///MainPage.xaml', stale: true } } });
+    const source = h.doc.querySelector('#props-header .prop-source')!;
+    assert.match(source.textContent ?? '', /Declared in MainPage\.xaml/);
+    assert.ok(!/MainPage\.xaml:\d/.test(source.textContent ?? ''), 'no stale line number');
+    assert.match(source.textContent ?? '', /changed since the app was built/);
+});
+
 /** A single-file-per-level tree, for exercising deep ancestor paths. */
 function chain(types: string[]): Record<string, unknown> {
     let node: Record<string, unknown> | null = null;
@@ -982,7 +1023,7 @@ test('the tree filter matches element captions and follows caption changes', asy
 
     await h.sendAndFlush({ type: 'previews', previews: [{ handle: '134218229', preview: 'Account' }] });
     assert.ok(!h.rowTexts().some(text => text.includes('AppTitleBar')), 'a stale caption must not keep matching');
-    assert.ok((h.doc.getElementById('tree-viewport')?.textContent ?? '').includes('No elements match'));
+    assert.ok((h.doc.getElementById('filter-status')?.textContent ?? '').includes('No elements match'));
 });
 
 test('reloading the same element refreshes its caption and open diagnostics', async () => {
@@ -2366,6 +2407,20 @@ test('picking a colour previews live and commits once, on Done', async () => {
     assert.strictEqual(written.length, before + 1, 'exactly one write lands');
     assert.strictEqual(written[written.length - 1].name, 'Background');
     assert.strictEqual(String(written[written.length - 1].value).toLowerCase(), '#0078d4');
+});
+
+test('the picker area and hue are keyboard sliders, and the swatch names its full value', async () => {
+    const { h, swatch } = await openColorPicker();
+    assert.match(swatch.getAttribute('aria-label') ?? '', /^Background color #FF3FBF6F$/i);
+    const hue = h.doc.querySelector('.wcp-hue') as HTMLElement;
+    const area = h.doc.querySelector('.wcp-sv') as HTMLElement;
+    assert.equal(hue.getAttribute('role'), 'slider');
+    assert.equal(area.getAttribute('role'), 'slider');
+    const before = swatch.value;
+    hue.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
+    assert.notEqual(swatch.value, before, 'the hue moved');
+    area.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    assert.match(area.getAttribute('aria-valuetext') ?? '', /^saturation \d+%, brightness \d+%$/);
 });
 
 test('Cancel restores the original colour and writes nothing', async () => {

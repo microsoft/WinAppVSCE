@@ -101,6 +101,7 @@ export const CONTROLS_FRAGMENT = `
         // rather than leave controls acting on nothing.
         el.treeControls.classList.toggle('hidden', !onTree);
         el.treeNotice.classList.toggle('hidden', !onTree || !el.treeNotice.textContent);
+        el.filterStatus.classList.toggle('hidden', !onTree || !el.filterStatus.textContent);
         if (onTree) {
             vscode.postMessage({ type: 'commentsHidden' });
         } else {

@@ -45,6 +45,7 @@ ${getDevToolsStyles(nonce)}
 
             <div id="focus-notice" class="focus-notice hidden" role="status" aria-live="polite"></div>
             <div id="tree-notice" class="focus-notice hidden" role="note"></div>
+            <div id="filter-status" class="focus-notice hidden" role="status" aria-live="polite"></div>
             <div id="status" class="status hidden" role="status" aria-live="polite"></div>
 
             <div id="tree-viewport" class="tree-viewport"             role="tree" aria-label="UI elements" tabindex="0">

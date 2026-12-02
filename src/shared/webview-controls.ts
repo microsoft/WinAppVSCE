@@ -340,6 +340,21 @@ export function getSharedColorPickerScript(): string {
             pop.hueDot.style.left = (hsv.h * 100) + '%';
             pop.hueDot.style.top = '50%';
             if (syncHexField) { pop.hex.value = hex; }
+            pop.sv.setAttribute('aria-valuetext', 'saturation ' + Math.round(hsv.s * 100) + '%, brightness ' + Math.round(hsv.v * 100) + '%');
+            pop.hue.setAttribute('aria-valuenow', String(Math.round(hsv.h * 360)));
+        }
+
+        /** Arrow keys move a picker surface, so it works without a mouse. */
+        function keys(surface, onKey) {
+            surface.addEventListener('keydown', function (event) {
+                const step = event.shiftKey ? 0.1 : 0.02;
+                const dx = event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0;
+                const dy = event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0;
+                if (!dx && !dy) { return; }
+                event.preventDefault();
+                onKey(dx, dy);
+                apply(true);
+            });
         }
 
         function drag(surface, onMove) {
@@ -375,12 +390,20 @@ export function getSharedColorPickerScript(): string {
 
             const sv = document.createElement('div');
             sv.className = 'wcp-sv';
+            sv.tabIndex = 0;
+            sv.setAttribute('role', 'slider');
+            sv.setAttribute('aria-label', 'Saturation and brightness');
             const svDot = document.createElement('div');
             svDot.className = 'wcp-dot';
             sv.appendChild(svDot);
 
             const hue = document.createElement('div');
             hue.className = 'wcp-hue';
+            hue.tabIndex = 0;
+            hue.setAttribute('role', 'slider');
+            hue.setAttribute('aria-label', 'Hue');
+            hue.setAttribute('aria-valuemin', '0');
+            hue.setAttribute('aria-valuemax', '360');
             const hueDot = document.createElement('div');
             hueDot.className = 'wcp-dot';
             hue.appendChild(hueDot);
@@ -433,8 +456,10 @@ export function getSharedColorPickerScript(): string {
 
             drag(sv, function (x, y) { hsv.s = x; hsv.v = 1 - y; });
             drag(hue, function (x) { hsv.h = x; });
+            keys(sv, function (dx, dy) { hsv.s = clamp(hsv.s + dx, 0, 1); hsv.v = clamp(hsv.v + dy, 0, 1); });
+            keys(hue, function (dx, dy) { hsv.h = clamp(hsv.h + dx + dy, 0, 1); });
 
-            return { root: root, sv: sv, svDot: svDot, hueDot: hueDot, hex: hex };
+            return { root: root, sv: sv, hue: hue, svDot: svDot, hueDot: hueDot, hex: hex };
         }
 
         function place(input) {

@@ -574,7 +574,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const swatch = document.createElement('input');
         swatch.type = 'color';
         swatch.className = 'pswatch';
-        swatch.setAttribute('aria-label', prop.name + ' color');
+        // Chromium names a colour input by RGB only; the label carries the full value, alpha included.
+        swatch.setAttribute('aria-label', prop.name + ' color ' + (prop.value || ''));
         if (hex) { swatch.value = hex; }
         host.appendChild(swatch);
 

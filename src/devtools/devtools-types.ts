@@ -26,6 +26,8 @@ export interface SourceLocation {
     /** A Reactor element's C# call site, with the statement there. */
     csharp?: boolean;
     statement?: string;
+    /** The XAML changed since the app was built, so the line is not known. */
+    stale?: boolean;
 }
 
 export interface PropertiesPayload {
