@@ -122,6 +122,11 @@ test.afterAll(async () => {
  * Acquires the DevTools webview, failing with a useful message when the panel never appeared instead of
  * an opaque frame-not-found error. The default budget covers a cold WinUI app start plus the handshake.
  */
+/** Delete asks first, in VS Code's own modal. */
+async function confirmDelete(): Promise<void> {
+    await ctx!.page.locator('.monaco-dialog-box').getByRole('button', { name: 'Delete', exact: true }).click();
+}
+
 async function devToolsFrame(timeout = 180_000) {
     if (launchFailure) {
         test.skip(true, `DevTools E2E skipped: ${launchFailure}`);
@@ -315,6 +320,7 @@ test('a comment added from the header shows as a card and in the list, and Edit 
     const outsideRow = frame.locator('#comments-host .comment', { hasText: outside });
     await expect(outsideRow).toHaveCount(1, { timeout: 10_000 });
     await outsideRow.getByRole('button', { name: /^Delete:/ }).click();
+    await confirmDelete();
     await expect(outsideRow).toHaveCount(0, { timeout: 10_000 });
 
     await card.getByRole('button', { name: 'Edit comment' }).click();
@@ -323,6 +329,7 @@ test('a comment added from the header shows as a card and in the list, and Edit 
     await expect(card.locator('.comment-card-text')).toHaveText(note + ' (edited)', { timeout: 60_000 });
 
     await frame.locator('#comments-host .comment', { hasText: note }).getByRole('button', { name: /^Delete:/ }).click();
+    await confirmDelete();
     await expect(frame.locator('#comments-host .comment', { hasText: note })).toHaveCount(0, { timeout: 30_000 });
     await frame.locator('#tab-tree').click();
 });

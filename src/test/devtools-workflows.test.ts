@@ -36,8 +36,9 @@ test('saved comments use repository-relative anchors and never invent live handl
     }, path.join(root, 'App'));
     assert.deepEqual(comments, [{
         id: 'cmt_1', text: '<b>literal</b>', status: 'open', requiresConfirmation: true,
-        file: path.join(root, 'App', 'MainPage.xaml'), line: 21, element: 'Heading', anchored: true,
-        diagnostic: 'Current source candidates need confirmation.',
+        file: path.join(root, 'App', 'MainPage.xaml'), line: undefined, element: 'Heading', anchored: true,
+        diagnostic: 'The element may have been removed or renamed, so this comment is not linked to a line. '
+            + 'If the element still exists, add the comment to it again.',
     }]);
     assert.throws(() => parseSavedComments({}, root), /did not return comments/);
     assert.throws(() => parseSavedComments({ comments: [{ id: 'cmt_1', text: 'x' }] }, root), /invalid object/);

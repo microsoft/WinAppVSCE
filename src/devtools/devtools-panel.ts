@@ -208,6 +208,8 @@ export class DevToolsPanel {
             post: message => this.post(message),
             log: message => this.log(message),
             reportError: error => this.reportError(error),
+            confirm: async (message, action) =>
+                await vscode.window.showWarningMessage(message, { modal: true }, action) === action,
         });
         this.panel.webview.html = getDevToolsWebviewContent(
             this.panel.webview,
@@ -224,6 +226,11 @@ export class DevToolsPanel {
         vscode.workspace.onDidSaveTextDocument(document => {
             if (/\.xaml$/i.test(document.fileName)) { this.comments.sourceSaved(); }
         }, null, this.disposables);
+        // A store fixed or changed outside the panel (an editor, git) is re-read.
+        const store = vscode.workspace.createFileSystemWatcher(
+            new vscode.RelativePattern(vscode.Uri.file(sourceRoot), '.winapp/ui-comments.json'));
+        const reread = () => { if (this.comments.visible) { this.comments.refreshQuietly(); } };
+        this.disposables.push(store, store.onDidChange(reread), store.onDidCreate(reread), store.onDidDelete(reread));
     }
 
     /**

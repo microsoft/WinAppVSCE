@@ -47,6 +47,9 @@ export function cliErrorText(result: Record<string, unknown> | undefined): strin
     return undefined;
 }
 
+const CONFIRMATION_NOTE = 'The element may have been removed or renamed, so this comment is not linked to a line. '
+    + 'If the element still exists, add the comment to it again.';
+
 /** Mirrors the CLI's CommentViewBuilder.AnchorHealthWarning, which `--json` does not serialize. */
 function placementDiagnostic(row: Record<string, unknown>, anchor: Record<string, unknown>,
     identity: Record<string, unknown>, hitCount: number): string | undefined {
@@ -61,12 +64,11 @@ function placementDiagnostic(row: Record<string, unknown>, anchor: Record<string
     }
     if (!sourceFile) {
         return hitCount > 0
-            ? 'Not linked to source. Candidates come from a source-wide search and need confirmation.'
+            ? 'Not linked to its XAML. A search found possible matches, but none is certain.'
             : 'Not linked to source, and no source candidates were found.';
     }
     if (row.requiresConfirmation === true) {
-        const reason = typeof row.candidatesReason === 'string' ? ` (${row.candidatesReason})` : '';
-        return `Current source candidates need confirmation${reason}.`;
+        return CONFIRMATION_NOTE;
     }
     if (hitCount === 0) {
         return 'No current source match. The source may be unavailable, or the element was renamed or removed.';
@@ -94,8 +96,9 @@ export function parseSavedComments(value: unknown, sourceRoot: string): CommentP
         const reported = current ? current.file : anchor.sourceFile;
         const file = typeof reported === 'string' && reported
             ? path.resolve(repositoryRoot, reported) : undefined;
+        // An unconfirmed anchor's saved line may now hold a different element, so it is not offered.
         const line = current && typeof current.line === 'number' ? current.line
-            : typeof anchor.line === 'number' ? anchor.line : undefined;
+            : typeof anchor.line === 'number' && row.requiresConfirmation !== true ? anchor.line : undefined;
         return {
             id: row.id,
             text: row.text,

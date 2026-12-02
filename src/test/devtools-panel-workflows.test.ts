@@ -34,16 +34,21 @@ let commentStores: ReturnType<typeof uri>[] = [];
 const executed: string[] = [];
 const quickPicks: unknown[][] = [];
 const infos: string[] = [];
+/** The answer to a modal confirmation, such as Delete. */
+let confirmAnswer: string | undefined = 'Delete';
+const watcher = () => ({ onDidChange: () => disposable, onDidCreate: () => disposable, onDidDelete: () => disposable, dispose() {} });
 const stub = {
     ViewColumn: { Active: -1, Beside: -2 },
     ProgressLocation: { Notification: 15 },
     Uri: { file: uri, joinPath: (base: { fsPath: string }, ...parts: string[]) => uri(path.join(base.fsPath, ...parts)) },
+    RelativePattern: class { constructor(readonly base: unknown, readonly pattern: string) {} },
     Range: class { constructor(readonly startLine: number, readonly startColumn: number, readonly endLine: number, readonly endColumn: number) {} },
     workspace: {
         workspaceFolders: [], isTrusted: true, fs: { stat: async () => ({}) },
         findFiles: async (glob: string) => glob.includes('ui-comments') ? commentStores : projects,
         getConfiguration: () => ({ get: () => undefined }),
         onDidSaveTextDocument: () => disposable,
+        createFileSystemWatcher: watcher,
     },
     commands: {
         registerCommand: (name: string, handler: () => Promise<void>) => { registered.set(name, handler); return disposable; },
@@ -54,7 +59,7 @@ const stub = {
         registerWebviewPanelSerializer: () => disposable,
         createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
         showTextDocument: async (_target: unknown, options: Record<string, unknown>) => { shownDocuments.push(options); },
-        showWarningMessage: async () => undefined,
+        showWarningMessage: async (_message: string, options?: { modal?: boolean }) => options?.modal ? confirmAnswer : undefined,
         showErrorMessage: async () => undefined,
         showQuickPick: async (items: unknown[]) => { quickPicks.push(items); return items[0]; },
         showInformationMessage: async (message: string) => { infos.push(message); return undefined; },
@@ -481,6 +486,56 @@ test('Reload Window restores the panel and reconnects to the still-running app',
     gone.dispose = () => { closed = true; };
     DevToolsPanel.restore(gone as never, { identity: { processId: 0x7ffffff0, sourceRoot: process.cwd() } }, extensionUri);
     assert.ok(closed, 'a panel whose app has closed is not restored');
+});
+
+test('Delete asks first; Resolve or Delete on a read-only store says why it failed', async t => {
+    t.mock.method(DevToolsCli.prototype, 'comments', async () => [{ id: 'cmt_1', text: 'Saved note', status: 'open' }]);
+    const writes = t.mock.method(DevToolsCli.prototype, 'changeComment', async () => {
+        throw new Error('winapp devtools comments update failed');
+    });
+    t.mock.method(DevToolsCli.prototype, 'commentStoreProblem', async () => 'The comment store C:\\x\\ui-comments.json is read-only.');
+    t.after(() => { confirmAnswer = 'Delete'; DevToolsPanel.disposeAll(); });
+    await DevToolsPanel.showComments(extensionUri, process.cwd());
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+
+    confirmAnswer = undefined;
+    panel.receive({ type: 'deleteComment', id: 'cmt_1' });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(writes.mock.callCount(), 0, 'declining deletes nothing');
+
+    panel.receive({ type: 'resolveComment', id: 'cmt_1' });
+    await until(() => panel.messages.some(m => m.type === 'commentError'));
+    const error = panel.messages.find(m => m.type === 'commentError');
+    assert.equal(error?.type === 'commentError' && error.message,
+        'The comment store C:\\x\\ui-comments.json is read-only. Nothing was changed.');
+});
+
+test('a corrupt comment store is reported while connected, and the error clears once the file is fixed', async t => {
+    const pid = 842000 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS],
+        handlers: { 'Comment.list': () => ({ comments: [{ id: 'cached', text: 'stale', status: 'open' }] }) } });
+    let corrupt = true;
+    t.mock.method(DevToolsCli.prototype, 'comments', async () => {
+        if (corrupt) { throw new Error('UI comments store is corrupt (invalid JSON).'); }
+        return [];
+    });
+    t.mock.method(DevToolsCli.prototype, 'commentStoreProblem', async () =>
+        corrupt ? 'UI comments store is corrupt (invalid JSON).' : undefined);
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri, 1, process.cwd());
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    panel.receive({ type: 'loadComments' });
+    const last = () => panel.messages.filter(m => m.type === 'comments').at(-1);
+    await until(() => { const m = last(); return m?.type === 'comments' && !!m.storeError; });
+    const broken = last();
+    assert.ok(broken?.type === 'comments' && broken.comments.length === 0, 'no stale cached list');
+
+    corrupt = false;
+    panel.receive({ type: 'loadComments' });
+    await until(() => { const m = last(); return m?.type === 'comments' && !m.storeError && m.comments.length === 1; });
 });
 
 test('Show DevTools Panel opens the app this window launched without asking', async t => {

@@ -73,6 +73,8 @@ function prepareUserDataDir(): string {
             'extensions.autoCheckUpdates': false,
             'telemetry.telemetryLevel': 'off',
             'security.workspace.trust.enabled': false,
+            // Modal prompts render in the page, where tests can answer them, instead of as OS dialogs.
+            'window.dialogStyle': 'custom',
         }, null, 2),
     );
     return userDataDir;

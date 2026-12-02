@@ -35,6 +35,8 @@ export interface CommentsHost {
     post(message: ExtensionToWebviewMessage): void;
     log(message: string): void;
     reportError(error: unknown): void;
+    /** Asks before something that can't be undone; true to go ahead. */
+    confirm(message: string, action: string): Promise<boolean>;
 }
 
 type CommentMessage = Extract<WebviewToExtensionMessage,
@@ -51,6 +53,8 @@ export class PanelComments {
     /** The CLI's view of each comment (current line, placement note), keyed by id. */
     private details = new Map<string, CommentPayload>();
     private detailsStale = true;
+    /** Why the saved store could not be read (corrupt, unreadable); cleared by the next good read. */
+    private detailsError: string | undefined;
 
     constructor(private readonly host: CommentsHost) {}
 
@@ -104,14 +108,17 @@ export class PanelComments {
             if (!this.host.connected()) { return; }
             const changed = JSON.stringify(comments) !== this.lastLiveJson;
             this.lastLiveJson = JSON.stringify(comments);
-            if (force || changed || this.detailsStale) { await this.loadDetails(); }
+            // While the store is broken, every read re-checks it, so fixing the file clears the error.
+            if (force || changed || this.detailsStale || this.detailsError) { await this.loadDetails(); }
+            storeError = this.detailsError;
+            if (storeError) { comments = []; }
             // The engine reports where a comment was made; the CLI knows where that element is now.
             comments = comments.map(comment => {
                 const detail = this.details.get(comment.id);
                 return detail ? {
                     ...comment,
                     file: detail.file ?? comment.file,
-                    line: detail.line ?? comment.line,
+                    line: detail.requiresConfirmation ? undefined : detail.line ?? comment.line,
                     requiresConfirmation: detail.requiresConfirmation,
                     diagnostic: !comment.handle || detail.requiresConfirmation ? detail.diagnostic : undefined,
                 } : comment;
@@ -134,14 +141,18 @@ export class PanelComments {
         this.host.post({ type: 'comments', comments, storeError });
     }
 
-    /** The engine's list stays authoritative, so a failed CLI read only keeps the old details. */
+    /** The engine caches its list, so only the CLI's read of the file can say the store is broken. */
     private async loadDetails(): Promise<void> {
         this.detailsStale = false;
         try {
             const details = await this.host.cli.comments(this.host.sourceRoot);
             this.details = new Map(details.map(detail => [detail.id, detail]));
+            this.detailsError = undefined;
         } catch (error) {
-            this.host.log(`Reading saved comment details failed: ${error instanceof Error ? error.message : String(error)}`);
+            const message = error instanceof Error ? error.message : String(error);
+            this.host.log(`Reading saved comment details failed: ${message}`);
+            // Only a store the CLI read and rejected is the user's to fix; a failed CLI call is not.
+            this.detailsError = await this.host.cli.commentStoreProblem(this.host.sourceRoot).catch(() => undefined);
         }
     }
 
@@ -178,6 +189,10 @@ export class PanelComments {
             case 'resolveComment':
             case 'deleteComment': {
                 const resolve = message.type === 'resolveComment';
+                if (!resolve && !await this.host.confirm(
+                    'Delete this comment? It is removed from the saved comments. To keep it as done, use Resolve.', 'Delete')) {
+                    return;
+                }
                 try {
                     if (client && this.host.connected()) {
                         await client.send(resolve ? 'Comment.resolve' : 'Comment.delete', { id: message.id });
@@ -188,7 +203,9 @@ export class PanelComments {
                 } catch (err) {
                     const text = err instanceof Error ? err.message : String(err);
                     this.host.log(`Comment.${resolve ? 'resolve' : 'delete'} failed: ${text}`);
-                    this.host.post({ type: 'commentError', message: text });
+                    // The failure itself is generic; the store says why (read-only, corrupt).
+                    const problem = await this.host.cli.commentStoreProblem(this.host.sourceRoot).catch(() => undefined);
+                    this.host.post({ type: 'commentError', message: problem ? `${problem} Nothing was changed.` : text });
                 }
                 await this.refresh(true);
                 return;
