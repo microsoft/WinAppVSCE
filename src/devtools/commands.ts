@@ -1,10 +1,11 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { BUILD_OUTPUT_EXCLUDE_GLOB } from '../project-detection';
 import { getWinappOutputChannel, selectFolder } from '../winapp-host';
 import { resolveWindowsPowerShellPath } from '../winapp-cli-utils';
-import { DevToolsCli, parseApps } from './devtools-cli';
+import { commentStoreRoot, DevToolsCli, parseApps } from './devtools-cli';
 import { DevToolsPanel } from './devtools-panel';
 import { registerTrustedCommand } from '../workspace-trust';
 import { existingSourceRoot, matchSourceRoot } from './source-resolver';
@@ -37,8 +38,28 @@ async function chooseSourceRoot(processName?: string, exePath?: string): Promise
     return picked.root ?? selectFolder('Select the app project folder');
 }
 
-/** Where the CLI saves a project's UI comments, relative to the project folder. */
+const COMMENT_STORE = path.join('.winapp', 'ui-comments.json');
 const COMMENT_STORE_GLOB = '**/.winapp/ui-comments.json';
+/** Not BUILD_OUTPUT_EXCLUDE_GLOB: that skips .winapp, the folder being searched for. */
+const COMMENT_STORE_EXCLUDE = '{**/node_modules/**,**/bin/**,**/obj/**}';
+
+/**
+ * Folders with a comments file the CLI would actually use. A workspace inside a repo has its file at the
+ * repo root, above the workspace; a file anywhere else is one the CLI ignores, so it is not offered.
+ */
+async function savedCommentRoots(): Promise<string[]> {
+    const stores = await vscode.workspace.findFiles(COMMENT_STORE_GLOB, COMMENT_STORE_EXCLUDE);
+    const candidates = [
+        ...stores.map(uri => path.dirname(path.dirname(uri.fsPath))),
+        ...(vscode.workspace.workspaceFolders ?? []).map(folder => commentStoreRoot(folder.uri.fsPath)),
+    ];
+    const roots = new Map<string, string>();
+    for (const root of candidates) {
+        if (commentStoreRoot(root).toLowerCase() !== root.toLowerCase()) { continue; }
+        if (fs.existsSync(path.join(root, COMMENT_STORE))) { roots.set(root.toLowerCase(), root); }
+    }
+    return [...roots.values()];
+}
 
 /** Slow CLI work shows a notification so the command does not look like it did nothing. */
 function withProgress<T>(title: string, task: () => Promise<T>): Thenable<T> {
@@ -121,12 +142,7 @@ export function registerDevToolsCommands(context: vscode.ExtensionContext): void
     });
 
     register('winapp.openDevToolsComments', async () => {
-        // Only a project with saved comments has anything to open.
-        const stores = await vscode.workspace.findFiles(COMMENT_STORE_GLOB, BUILD_OUTPUT_EXCLUDE_GLOB);
-        const roots = [...new Map(stores.map(uri => {
-            const root = path.dirname(path.dirname(uri.fsPath));
-            return [root.toLowerCase(), root] as const;
-        })).values()];
+        const roots = await savedCommentRoots();
         if (!roots.length) {
             void vscode.window.showInformationMessage(
                 'No saved DevTools comments in this workspace. Add comments from the DevTools panel while your app runs.');

@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import type * as vscode from 'vscode';
 import { FakeDevToolsEngine } from './helpers/fake-devtools-engine';
@@ -36,7 +38,9 @@ const quickPicks: unknown[][] = [];
 const infos: string[] = [];
 /** The answer to a modal confirmation, such as Delete. */
 let confirmAnswer: string | undefined = 'Delete';
-const watcher = () => ({ onDidChange: () => disposable, onDidCreate: () => disposable, onDidDelete: () => disposable, dispose() {} });
+const findExcludes: string[] = [];
+const watchedFolders: string[] = [];
+const watcher = (pattern: { base: { fsPath: string } }) => (watchedFolders.push(pattern.base.fsPath), { onDidChange: () => disposable, onDidCreate: () => disposable, onDidDelete: () => disposable, dispose() {} });
 const stub = {
     ViewColumn: { Active: -1, Beside: -2 },
     ProgressLocation: { Notification: 15 },
@@ -45,7 +49,11 @@ const stub = {
     Range: class { constructor(readonly startLine: number, readonly startColumn: number, readonly endLine: number, readonly endColumn: number) {} },
     workspace: {
         workspaceFolders: [], isTrusted: true, fs: { stat: async () => ({}) },
-        findFiles: async (glob: string) => glob.includes('ui-comments') ? commentStores : projects,
+        findFiles: async (glob: string, exclude?: string) => {
+            if (!glob.includes('ui-comments')) { return projects; }
+            findExcludes.push(exclude ?? '');
+            return commentStores;
+        },
         getConfiguration: () => ({ get: () => undefined }),
         onDidSaveTextDocument: () => disposable,
         createFileSystemWatcher: watcher,
@@ -538,6 +546,30 @@ test('a corrupt comment store is reported while connected, and the error clears 
     await until(() => { const m = last(); return m?.type === 'comments' && !m.storeError && m.comments.length === 1; });
 });
 
+test('properties come back after the app stops responding, even when nothing changed', async t => {
+    const pid = 899200 + process.pid;
+    let paused = false;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Property.get': () => {
+            if (paused) { throw new Error('The app is not responding. It may be paused in the debugger.'); }
+            return { props: [{ name: 'Text', value: 'a', type: 'String' }] };
+        },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.visible = true;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'h' });
+    await until(() => panel.messages.some(m => m.type === 'properties'));
+    paused = true;
+    await until(() => panel.messages.some(m => m.type === 'propertiesError'));
+    paused = false;
+    const at = panel.messages.length;
+    await until(() => panel.messages.slice(at).some(m => m.type === 'properties'));
+});
+
 test('Show DevTools Panel opens the app this window launched without asking', async t => {
     const pid = 841000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
@@ -553,22 +585,58 @@ test('Show DevTools Panel opens the app this window launched without asking', as
     assert.equal(run.mock.callCount(), 0, 'no app discovery');
 });
 
-test('Open DevTools Comments offers only projects with saved comments', async t => {
-    t.after(() => { commentStores = []; DevToolsPanel.disposeAll(); });
+/** A git repo with an app in src/App, laid out the way the CLI decides where comments live. */
+function makeRepo(t: { after(fn: () => void): void }): { repo: string; app: string; store: string } {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'devtools-repo-'));
+    t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+    const app = path.join(repo, 'src', 'App');
+    fs.mkdirSync(app, { recursive: true });
+    fs.mkdirSync(path.join(repo, '.git'));
+    return { repo, app, store: path.join(repo, '.winapp', 'ui-comments.json') };
+}
+
+test('Open DevTools Comments finds the file the CLI uses, even above the workspace folder', async t => {
+    const { repo, app, store } = makeRepo(t);
+    const folders = stub.workspace.workspaceFolders;
+    t.after(() => { commentStores = []; stub.workspace.workspaceFolders = folders; DevToolsPanel.disposeAll(); });
     commandsModule.registerDevToolsCommands({ extensionPath: process.cwd(), extensionUri, subscriptions: [] } as never);
-    projects = [uri(path.resolve('workspace', 'A', 'A.csproj')), uri(path.resolve('workspace', 'B', 'B.csproj'))];
+    stub.workspace.workspaceFolders = [{ uri: uri(app) }] as never;
     commentStores = [];
     infos.length = 0;
     const before = panels.length;
     await registered.get('winapp.openDevToolsComments')!();
-    assert.equal(panels.length, before, 'nothing to open');
+    assert.equal(panels.length, before, 'nothing to open yet');
     assert.match(infos.at(-1) ?? '', /No saved DevTools comments/);
+    assert.ok(!findExcludes.at(-1)?.includes('.winapp'), 'the search must not exclude the folder it looks for');
 
-    commentStores = [uri(path.resolve('workspace', 'B', '.winapp', 'ui-comments.json'))];
+    // A leftover file in the project folder is one the CLI never reads, so it is not offered.
+    fs.mkdirSync(path.join(app, '.winapp'));
+    fs.writeFileSync(path.join(app, '.winapp', 'ui-comments.json'), '{}');
+    commentStores = [uri(path.join(app, '.winapp', 'ui-comments.json'))];
+    await registered.get('winapp.openDevToolsComments')!();
+    assert.equal(panels.length, before, 'the project-folder file is ignored');
+
+    fs.mkdirSync(path.dirname(store));
+    fs.writeFileSync(store, '{}');
     quickPicks.length = 0;
     await registered.get('winapp.openDevToolsComments')!();
-    assert.equal(quickPicks.length, 0, 'one store opens directly, with no project picker');
+    assert.equal(quickPicks.length, 0, 'one store opens directly, with no picker');
     assert.equal(panels.length, before + 1);
+    assert.equal(watchedFolders.at(-1), repo, 'the panel watches the file the CLI writes');
+});
+
+test('a comments tab at the repo root becomes the live panel for an app in a subfolder, and the reverse', async t => {
+    const { repo, app } = makeRepo(t);
+    const pid = 899100 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.showComments(extensionUri, repo);
+    const tab = panels.at(-1)!;
+    await DevToolsPanel.show(pid, extensionUri, 1, app);
+    assert.equal(panels.at(-1), tab, 'F5 reuses the comments tab');
+    assert.ok(tab.messages.some(m => m.type === 'identity' && m.sourceRoot === app), 'source links use the project');
+    await DevToolsPanel.showComments(extensionUri, repo);
+    assert.equal(panels.at(-1), tab, 'Open DevTools Comments shows the live panel');
 });
 
 test('source navigation opens a stable adjacent group, not another group on each click', async () => {

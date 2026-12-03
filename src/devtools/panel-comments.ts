@@ -26,7 +26,8 @@ interface CommentListResult {
 /** What the comments need from the panel that owns them. */
 export interface CommentsHost {
     readonly cli: DevToolsCli;
-    readonly sourceRoot: string;
+    /** Changes when a comments-only panel becomes a running app's panel. */
+    sourceRoot(): string;
     /** Changes when a comments-only panel becomes a running app's panel. */
     processId(): number | undefined;
     client(): DevToolsClient | undefined;
@@ -125,7 +126,7 @@ export class PanelComments {
             });
         } else {
             try {
-                comments = await this.host.cli.comments(this.host.sourceRoot);
+                comments = await this.host.cli.comments(this.host.sourceRoot());
             } catch (error) {
                 comments = [];
                 storeError = error instanceof Error ? error.message : String(error);
@@ -145,14 +146,14 @@ export class PanelComments {
     private async loadDetails(): Promise<void> {
         this.detailsStale = false;
         try {
-            const details = await this.host.cli.comments(this.host.sourceRoot);
+            const details = await this.host.cli.comments(this.host.sourceRoot());
             this.details = new Map(details.map(detail => [detail.id, detail]));
             this.detailsError = undefined;
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             this.host.log(`Reading saved comment details failed: ${message}`);
             // Only a store the CLI read and rejected is the user's to fix; a failed CLI call is not.
-            this.detailsError = await this.host.cli.commentStoreProblem(this.host.sourceRoot).catch(() => undefined);
+            this.detailsError = await this.host.cli.commentStoreProblem(this.host.sourceRoot()).catch(() => undefined);
         }
     }
 
@@ -197,14 +198,14 @@ export class PanelComments {
                     if (client && this.host.connected()) {
                         await client.send(resolve ? 'Comment.resolve' : 'Comment.delete', { id: message.id });
                     } else {
-                        await this.host.cli.changeComment(this.host.sourceRoot, message.id, resolve ? 'resolve' : 'delete');
+                        await this.host.cli.changeComment(this.host.sourceRoot(), message.id, resolve ? 'resolve' : 'delete');
                     }
                     if (resolve) { this.host.post({ type: 'commentResolved', id: message.id }); }
                 } catch (err) {
                     const text = err instanceof Error ? err.message : String(err);
                     this.host.log(`Comment.${resolve ? 'resolve' : 'delete'} failed: ${text}`);
                     // The failure itself is generic; the store says why (read-only, corrupt).
-                    const problem = await this.host.cli.commentStoreProblem(this.host.sourceRoot).catch(() => undefined);
+                    const problem = await this.host.cli.commentStoreProblem(this.host.sourceRoot()).catch(() => undefined);
                     this.host.post({ type: 'commentError', message: problem ? `${problem} Nothing was changed.` : text });
                 }
                 await this.refresh(true);
@@ -224,7 +225,7 @@ export class PanelComments {
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             // The engine's failure is generic; the store itself says why (read-only, corrupt).
-            const problem = await this.host.cli.commentStoreProblem(this.host.sourceRoot).catch(() => undefined);
+            const problem = await this.host.cli.commentStoreProblem(this.host.sourceRoot()).catch(() => undefined);
             return problem ? `${problem} The comment was not saved.` : message;
         }
     }
@@ -235,7 +236,7 @@ export class PanelComments {
         try {
             // With --app the CLI writes to the app's own store, where Comment.add put it.
             await this.host.cli.run(['devtools', 'comments', 'add', '--from-element', handle, '--app',
-                String(this.host.processId()), '-t', text, '--id', id], this.host.sourceRoot);
+                String(this.host.processId()), '-t', text, '--id', id], this.host.sourceRoot());
             return undefined;
         } catch (err) {
             return err instanceof Error ? err.message : String(err);

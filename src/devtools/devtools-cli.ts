@@ -4,6 +4,18 @@ import * as path from 'path';
 import { extractJsonObject, getWinappCliPath, WINAPP_CLI_CALLER_VALUE } from '../winapp-cli-utils';
 import { CommentPayload } from './devtools-types';
 
+/**
+ * The folder whose .winapp/ui-comments.json the CLI and engine use: the nearest folder at or above `start`
+ * holding a .git file or folder (a worktree marks it with a file), else `start`. Mirrors CommentStoreLocator.
+ */
+export function commentStoreRoot(start: string): string {
+    const from = path.resolve(start);
+    for (let dir = from; ; dir = path.dirname(dir)) {
+        if (fs.existsSync(path.join(dir, '.git'))) { return dir; }
+        if (path.dirname(dir) === dir) { return from; }
+    }
+}
+
 export interface DevToolsApp {
     processId: number;
     processName: string;

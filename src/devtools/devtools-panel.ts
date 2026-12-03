@@ -35,7 +35,7 @@ import { copySourcePath, openSourceLocation, revealSourceLocation } from './sour
 import { annotateReactorTree, mergeReactorFacts, reactorAnnotationsOf, reactorComponentView, reactorEditProblem } from './reactor';
 import { diagnoseBinding, resolveResource, restoreBinding } from './binding-handlers';
 import { highlightTarget } from './overlay';
-import { DevToolsCli } from './devtools-cli';
+import { commentStoreRoot, DevToolsCli } from './devtools-cli';
 import { PanelComments } from './panel-comments';
 import { findTreeNode, replaceSubtree, subtreeRoot } from './tree-model';
 
@@ -196,11 +196,12 @@ export class DevToolsPanel {
         private readonly panel: vscode.WebviewPanel,
         private processId: number | undefined,
         private readonly extensionUri: vscode.Uri,
-        private readonly sourceRoot: string,
+        private sourceRoot: string,
     ) {
         this.cli = new DevToolsCli(extensionUri.fsPath, message => this.log(message));
         this.comments = new PanelComments({
-            cli: this.cli, sourceRoot,
+            cli: this.cli,
+            sourceRoot: () => this.sourceRoot,
             processId: () => this.processId,
             client: () => this.client,
             connected: () => this.connected,
@@ -228,7 +229,7 @@ export class DevToolsPanel {
         }, null, this.disposables);
         // A store fixed or changed outside the panel (an editor, git) is re-read.
         const store = vscode.workspace.createFileSystemWatcher(
-            new vscode.RelativePattern(vscode.Uri.file(sourceRoot), '.winapp/ui-comments.json'));
+            new vscode.RelativePattern(vscode.Uri.file(commentStoreRoot(sourceRoot)), '.winapp/ui-comments.json'));
         const reread = () => { if (this.comments.visible) { this.comments.refreshQuietly(); } };
         this.disposables.push(store, store.onDidChange(reread), store.onDidCreate(reread), store.onDidDelete(reread));
     }
@@ -259,11 +260,13 @@ export class DevToolsPanel {
         standby?.client.removeAllListeners();
 
         // One panel per project: a comments-only panel for it becomes this app's panel.
-        const key = sourceRoot.toLowerCase();
+        const key = DevToolsPanel.storeKey(sourceRoot);
         const idle = DevToolsPanel.commentPanels.get(key);
         if (idle && !idle.disposed) {
             DevToolsPanel.commentPanels.delete(key);
             idle.processId = processId;
+            // Same comments file; source links now search the launched project.
+            idle.sourceRoot = sourceRoot;
             idle.adoptedClient = standby?.client;
             idle.pendingOpen = request;
             DevToolsPanel.open.set(processId, idle);
@@ -304,7 +307,7 @@ export class DevToolsPanel {
         panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'images')] };
         const instance = new DevToolsPanel(panel, processId, extensionUri, sourceRoot);
         if (processId === undefined) {
-            DevToolsPanel.commentPanels.set(sourceRoot.toLowerCase(), instance);
+            DevToolsPanel.commentPanels.set(DevToolsPanel.storeKey(sourceRoot), instance);
         } else {
             DevToolsPanel.open.set(processId, instance);
             DevToolsPanel.sourceRoots.set(processId, sourceRoot);
@@ -362,9 +365,14 @@ export class DevToolsPanel {
         }
     }
 
+    /** Panels for one comments file are one project's, however each was opened. */
+    private static storeKey(sourceRoot: string): string {
+        return commentStoreRoot(sourceRoot).toLowerCase();
+    }
+
     static async showComments(extensionUri: vscode.Uri, sourceRoot: string): Promise<DevToolsPanel> {
-        const key = sourceRoot.toLowerCase();
-        const existing = [...DevToolsPanel.open.values()].find(panel => panel.sourceRoot.toLowerCase() === key)
+        const key = DevToolsPanel.storeKey(sourceRoot);
+        const existing = [...DevToolsPanel.open.values()].find(panel => DevToolsPanel.storeKey(panel.sourceRoot) === key)
             ?? DevToolsPanel.commentPanels.get(key);
         if (existing && !existing.disposed) {
             existing.panel.reveal(undefined, false);
@@ -952,6 +960,8 @@ export class DevToolsPanel {
                 return;
             }
             const message = err instanceof Error ? err.message : String(err);
+            // The error replaced the pane, so the next good read must post even if nothing changed.
+            this.lastPropsKey = undefined;
             this.post({ type: 'propertiesError', handle, message });
         }
     }
@@ -1241,7 +1251,7 @@ export class DevToolsPanel {
         if (this.disposed) { return; }
         this.disposed = true;
         if (this.processId !== undefined) { DevToolsPanel.open.delete(this.processId); }
-        else { DevToolsPanel.commentPanels.delete(this.sourceRoot.toLowerCase()); }
+        else { DevToolsPanel.commentPanels.delete(DevToolsPanel.storeKey(this.sourceRoot)); }
 
         if (this.refreshTimer) {
             clearTimeout(this.refreshTimer);

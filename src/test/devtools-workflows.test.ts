@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as path from 'path';
-import { cliErrorText, parseApps, parseSavedComments } from '../devtools/devtools-cli';
+import { cliErrorText, commentStoreRoot, parseApps, parseSavedComments } from '../devtools/devtools-cli';
 import { existingSourceRoot, matchSourceRoot } from '../devtools/source-resolver';
 import { findTreeNode, replaceSubtree, subtreeRoot } from '../devtools/tree-model';
 import { createDevToolsWorkspace } from './e2e/devtools-fixture';
-import { readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 test('the live fixture asks the owning CLI to unregister on exit', () => {
     const workspace = createDevToolsWorkspace(process.cwd());
@@ -111,4 +112,16 @@ test('expanding an ancestor removes a picked extra root once it is reachable nor
     assert.equal(tree.length, 1);
     assert.equal(findTreeNode(tree, 'picked'), leaf);
     assert.throws(() => replaceSubtree([], leaf), /no longer in the tree/);
+});
+
+test('comments live where the CLI puts them: the nearest git root, else the project folder', t => {
+    const root = mkdtempSync(path.join(tmpdir(), 'store-root-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const app = path.join(root, 'repo', 'src', 'App');
+    mkdirSync(app, { recursive: true });
+    assert.equal(commentStoreRoot(app), app, 'no repo: the project folder');
+    writeFileSync(path.join(root, 'repo', '.git'), 'gitdir: elsewhere');
+    assert.equal(commentStoreRoot(app), path.join(root, 'repo'), 'a worktree marks .git with a file');
+    mkdirSync(path.join(app, '.git'));
+    assert.equal(commentStoreRoot(app), app, 'the nearest repo wins');
 });
