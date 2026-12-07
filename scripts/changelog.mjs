@@ -18,8 +18,18 @@ function sections(content) {
   return [...content.matchAll(/^## \[([^\]\r\n]+)\]([^\r\n]*)\r?\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)];
 }
 
+// Repeat until stable: one pass can leave a new "<!--" behind, e.g. "<!<!---->--".
+function stripComments(text) {
+  let previous;
+  do {
+    previous = text;
+    text = text.replace(/<!--[\s\S]*?-->/g, "");
+  } while (text !== previous);
+  return text;
+}
+
 function hasNotes(body) {
-  return /^\s*[-*] \S.*$/m.test(body.replace(/<!--[\s\S]*?-->/g, ""));
+  return /^\s*[-*] \S.*$/m.test(stripComments(body));
 }
 
 export function latestReleaseVersion(content) {
@@ -49,7 +59,7 @@ export function validateChangelog(content, version) {
 // Turns GitHub generated release notes into changelog Markdown.
 export function formatGeneratedNotes(body) {
   const output = [];
-  for (const line of body.replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/)) {
+  for (const line of stripComments(body).split(/\r?\n/)) {
     if (/^#+ New Contributors/.test(line) || /^\*\*Full Changelog\*\*/.test(line)) { break; }
     if (/^#+ What's Changed/.test(line)) { continue; }
     const heading = line.match(/^#{2,4} (.+)$/);

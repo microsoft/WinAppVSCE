@@ -30,6 +30,7 @@ const formatted = "### Bug Fixes\n\n- Fix a crash ([#12](https://github.com/micr
 test("generated release notes become changelog Markdown without contributor noise", () => {
   assert.equal(formatGeneratedNotes(generated), formatted);
   assert.equal(formatGeneratedNotes("## What's Changed\n\n**Full Changelog**: x"), "");
+  assert.equal(formatGeneratedNotes("<!<!---->-- hidden -->- Visible."), "- Visible.");
 });
 
 test("release preparation adds a dated entry above history and refuses duplicates", () => {
