@@ -1233,3 +1233,33 @@ test('a literal write waits for the pending binding capture', async t => {
     assert.ok(engine.received.findIndex(m => m.method === 'Binding.capture')
         < engine.received.findIndex(m => m.method === 'HotReload.setProperty'));
 });
+
+test('Restore binding clicked right after Apply waits for the capture and the literal write', async t => {
+    const pid = 869100 + process.pid;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: {
+            'Binding.diagnose': () => ({ state: 'evaluated' }),
+            'Binding.walk': async () => { await held; return { segments: [] }; },
+            'Binding.capture': () => ({ state: 'captured', restoreKind: 'binding' }),
+            'Binding.restore': () => ({ state: 'restored' }),
+        },
+    });
+    t.after(async () => { release(); DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'diagnoseBinding', handle: 'h-title', name: 'Text' });
+    await until(() => engine.received.some(m => m.method === 'Binding.walk'));
+    panel.receive({ type: 'setProperty', handle: 'h-title', name: 'Text', value: 'literal', writeType: 'String' });
+    panel.receive({ type: 'restoreBinding', handle: 'h-title', name: 'Text', confirm: false });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(!engine.received.some(m => m.method === 'Binding.restore'), 'the restore waits');
+    release();
+    await until(() => engine.received.some(m => m.method === 'Binding.restore'));
+    const order = engine.received.map(m => m.method).filter(m => ['Binding.capture', 'HotReload.setProperty', 'Binding.restore'].includes(m));
+    assert.deepEqual(order, ['Binding.capture', 'HotReload.setProperty', 'Binding.restore']);
+});

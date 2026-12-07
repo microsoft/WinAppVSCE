@@ -22,6 +22,8 @@ export interface BindingDiagnoseResult {
     restoreOwner?: string;
     rebindScope?: string;
     bound?: string;
+    /** Binding.capture: `binding` or `rebind` when it saved something Binding.restore can put back. */
+    restoreKind?: string;
 }
 
 export interface BindingWalkResult {
@@ -74,8 +76,10 @@ export async function diagnoseBinding(
     const state = result.state ?? '';
     // As the native window does, save a live binding so Restore binding has
     // something to put back after a literal edit replaces it.
+    let captured = false;
     if (WORKING_STATES.has(state) || BROKEN_STATES.has(state)) {
-        await client.trySend('Binding.capture', { handle, prop: name });
+        const saved = await client.trySend('Binding.capture', { handle, prop: name }) as BindingDiagnoseResult | undefined;
+        captured = saved?.restoreKind === 'binding' || saved?.restoreKind === 'rebind';
     }
 
     return {
@@ -85,6 +89,7 @@ export async function diagnoseBinding(
         binding: {
             status: STATE_LABELS[state] ?? result.state,
             ok: WORKING_STATES.has(state),
+            captured,
             reason: BROKEN_STATES.has(state) ? result.reason : undefined,
             source: result.source,
             path: result.path,

@@ -71,6 +71,17 @@ test('a live binding is captured so Restore binding can put it back later', asyn
     assert.deepStrictEqual(capture?.params, { handle: 'h-title', prop: 'Text' });
 });
 
+test('a binding counts as saved only when capture says what it can restore', async () => {
+    const saved = bindingOf(await diagnoseBinding(stubClient({
+        'Binding.diagnose': { state: 'evaluated' }, 'Binding.capture': { state: 'captured', restoreKind: 'binding' },
+    }), 'h-title', 'Text'));
+    assert.strictEqual(saved.captured, true);
+    const nothing = bindingOf(await diagnoseBinding(stubClient({
+        'Binding.diagnose': { state: 'evaluated' }, 'Binding.capture': { state: 'captured' },
+    }), 'h-title', 'Text'));
+    assert.strictEqual(nothing.captured, false, 'capture found no binding to save');
+});
+
 test('nothing is captured when no live binding was observed', async () => {
     const client = stubClient({ 'Binding.diagnose': { state: 'unavailable' } });
 

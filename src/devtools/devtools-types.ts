@@ -89,6 +89,8 @@ export interface BindingPayload {
     ok?: boolean;
     /** Why a broken binding failed, in the engine's words. */
     reason?: string;
+    /** The engine saved this binding, so Restore can put it back after a literal replaces it. */
+    captured?: boolean;
     source?: string;
     path?: string;
     mode?: string;

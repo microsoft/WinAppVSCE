@@ -819,8 +819,9 @@ export const PROPERTIES_FRAGMENT = `
             wasSet: sourceIsSetHere(prop.valueSource) || isAuthored(prop),
             editKind: prop.editKind,
             writeType: prop.writeType || prop.valueType,
-            // A live binding (XAML or C#) is what Restore original must bring back, not its last value.
-            bound: !!prop.binding || prop.authoredKind === 'binding' || prop.authoredKind === 'xBind',
+            // A binding is what Restore original brings back: an authored one, or one set in C# the engine saved.
+            bound: prop.authoredKind === 'binding' || prop.authoredKind === 'xBind'
+                || (!!prop.binding && !!state.bindings[prop.name] && state.bindings[prop.name].captured === true),
             // Resource and binding edits are undone by the engine's own steps, not by writing the old text.
             engine: !!engine,
         };

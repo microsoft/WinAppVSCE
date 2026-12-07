@@ -156,6 +156,7 @@ test('Restore original over a binding set in C# restores the binding, and Restor
         name: 'Text', value: 'Bound title', valueType: 'System.String', editKind: 'text', writeType: 'String', ...over }] } }) as unknown as ExtensionToWebviewMessage;
     h.send(text({ valueSource: 'Binding', binding: '{Binding Title}' }));
     h.expandAllProps();
+    h.send({ type: 'binding', handle: LIVE_PROPS.handle, name: 'Text', binding: { status: 'Working', ok: true, captured: true } });
     h.pickDrop('Kind of value for Text', 'literal');
     const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
     input.value = 'literal';
@@ -169,6 +170,29 @@ test('Restore original over a binding set in C# restores the binding, and Restor
     h.posted.length = 0;
     (h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Text"]') as HTMLElement).click();
     assert.deepEqual(h.posted, [{ type: 'restoreBinding', handle: LIVE_PROPS.handle, name: 'Text', confirm: false }]);
+});
+
+test('Restore original writes the old text back when the app could not save the binding', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    const text = (over: Record<string, unknown>) => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Text', value: 'hello', valueType: 'System.String', editKind: 'text', writeType: 'String', ...over }] } }) as unknown as ExtensionToWebviewMessage;
+    h.send(text({ valueSource: 'Binding', binding: '{Binding Title}' }));
+    h.expandAllProps();
+    // A C++ or Native AOT app has no managed agent, so nothing could be captured.
+    h.send({ type: 'binding', handle: LIVE_PROPS.handle, name: 'Text', binding: { unavailable: true, message: 'Binding diagnosis needs a managed (.NET) app.' } });
+    h.pickDrop('Kind of value for Text', 'literal');
+    const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
+    input.value = 'literal';
+    input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Apply') as HTMLElement).click();
+    h.send(text({ value: 'literal', valueSource: 'DevTools' }));
+    assert.ok(![...h.doc.querySelectorAll('#props-viewport button')].some(b => b.textContent === 'Restore binding'),
+        'no Restore binding that cannot work');
+    h.posted.length = 0;
+    (h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Text"]') as HTMLElement).click();
+    assert.deepEqual(h.posted, [{ type: 'setProperty', handle: LIVE_PROPS.handle, name: 'Text', value: 'hello', writeType: 'String' }]);
 });
 
 test('a refused value is explained under its editor until the next write', async t => {

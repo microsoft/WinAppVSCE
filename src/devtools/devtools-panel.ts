@@ -1107,6 +1107,8 @@ export class DevToolsPanel {
 
             case 'restoreBinding': {
                 if (!client) { return; }
+                // A literal applied just before waits on this inspection; the restore must not overtake it.
+                await this.bindingInspections.get(JSON.stringify([message.handle, message.name]));
                 const confirmation = await restoreBinding(
                     client, message.handle, message.name, message.confirm);
                 if (confirmation && 'failed' in confirmation) {
