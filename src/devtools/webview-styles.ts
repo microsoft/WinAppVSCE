@@ -690,6 +690,11 @@ select.pfield { font-family: var(--vscode-font-family); }
 .link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
 .link:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 
+.badge.broken {
+    background: transparent;
+    color: var(--vscode-errorForeground);
+    border: 1px solid var(--vscode-errorForeground);
+}
 .badge {
     display: inline-block;
     margin-left: 6px;
@@ -934,6 +939,27 @@ select.pfield { font-family: var(--vscode-font-family); }
     .pview-btn.active { outline: 2px solid Highlight; outline-offset: -2px; }
     .tree-row.selected { outline: 1px solid Highlight; outline-offset: -1px; }
     .view-tab[aria-selected="true"] { text-decoration: underline; }
+}
+
+/* VS Code's own High Contrast themes keep backgrounds faint and mark state with the contrast border
+   colours instead, as its lists and toggles do. */
+body.vscode-high-contrast .tree-row.selected,
+body.vscode-high-contrast-light .tree-row.selected {
+    outline: 1px solid var(--vscode-list-focusOutline, var(--vscode-contrastActiveBorder));
+    outline-offset: -1px;
+}
+body.vscode-high-contrast .tree-row:hover,
+body.vscode-high-contrast-light .tree-row:hover {
+    outline: 1px dashed var(--vscode-contrastActiveBorder);
+    outline-offset: -1px;
+}
+body.vscode-high-contrast .pview-btn.active,
+body.vscode-high-contrast-light .pview-btn.active,
+body.vscode-high-contrast .icon-btn[aria-pressed="true"],
+body.vscode-high-contrast-light .icon-btn[aria-pressed="true"] {
+    outline: 2px solid var(--vscode-contrastActiveBorder);
+    outline-offset: -2px;
+    font-weight: 600;
 }
 </style>`;
 }

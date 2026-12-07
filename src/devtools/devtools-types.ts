@@ -44,7 +44,7 @@ export interface PropertiesPayload {
 }
 
 export interface StatusPayload {
-    state: 'connecting' | 'connected' | 'disconnected' | 'error';
+    state: 'connecting' | 'connected' | 'disconnected' | 'error' | 'notice';
     message?: string;
     /** The error came from a request; it clears once the app answers again. */
     recoverable?: boolean;
@@ -140,6 +140,10 @@ export type ExtensionToWebviewMessage =
     | { type: 'propertiesError'; handle: string; message: string }
     /** Which app and project this panel shows; kept in webview state so Reload Window can restore it. */
     | { type: 'identity'; processId?: number; sourceRoot: string }
+    /** Which of an element's bindings fail, so their collapsed rows can say so. */
+    | { type: 'bindingHealth'; handle: string; broken: string[] }
+    /** Answers the webview's ping: the extension still receives this tab's messages. */
+    | { type: 'pong' }
     /** The selected element left the app, so nothing is selected now. */
     | { type: 'selectionCleared'; handle: string }
     /** `message` is shown under the editor; resource and binding refusals have their own messages. */
@@ -177,6 +181,8 @@ export type ExtensionToWebviewMessage =
 /** Messages the webview sends to the extension host. */
 export type WebviewToExtensionMessage =
     | { type: 'ready' }
+    /** Sent every few seconds; no pong means nothing answers this tab any more. */
+    | { type: 'ping' }
     | { type: 'refreshTree'; authored: boolean }
     | { type: 'selectNode'; handle: string }
     | { type: 'hoverNode'; handle: string | undefined }

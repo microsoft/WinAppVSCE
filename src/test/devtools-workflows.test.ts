@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as path from 'path';
 import { cliErrorText, commentStoreRoot, parseApps, parseSavedComments } from '../devtools/devtools-cli';
-import { existingSourceRoot, matchSourceRoot } from '../devtools/source-resolver';
+import { existingSourceRoot, matchSourceRoot, sourceRootChoices } from '../devtools/source-resolver';
 import { findTreeNode, replaceSubtree, subtreeRoot } from '../devtools/tree-model';
 import { createDevToolsWorkspace } from './e2e/devtools-fixture';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -124,4 +124,18 @@ test('comments live where the CLI puts them: the nearest git root, else the proj
     assert.equal(commentStoreRoot(app), path.join(root, 'repo'), 'a worktree marks .git with a file');
     mkdirSync(path.join(app, '.git'));
     assert.equal(commentStoreRoot(app), app, 'the nearest repo wins');
+});
+
+test('the source-root picker lists WinUI projects first and each folder once', () => {
+    const ws = path.resolve('ws');
+    const lib = path.join(ws, 'Lib', 'Lib.csproj');
+    const app = path.join(ws, 'App', 'App.csproj');
+    const text: Record<string, string> = {
+        [lib]: '<Project Sdk="Microsoft.NET.Sdk"></Project>',
+        [app]: '<Project><PropertyGroup><UseWinUI>true</UseWinUI></PropertyGroup></Project>',
+    };
+    const choices = sourceRootChoices([lib, app], [{ name: 'App', path: path.join(ws, 'App') }, { name: 'ws', path: ws }],
+        file => text[file]);
+    assert.deepEqual(choices.map(c => c.label), ['App.csproj', 'Lib.csproj', 'ws']);
+    assert.match(choices[1].description, /not a WinUI project/);
 });

@@ -1116,6 +1116,141 @@ test('navigating away from the selected element deselects it without a status er
     assert.ok(!panel.messages.some(m => m.type === 'status' && m.status.state === 'error'), 'no raw engine error in the status line');
 });
 
+test('a handle whose slot was reused after navigation is deselected quietly too', async t => {
+    const pid = 866600 + process.pid;
+    let gone = false;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Property.get': () => {
+            if (gone) { throw Object.assign(new Error('handle slot reused since minted'), { code: -32001 }); }
+            return { props: [] };
+        },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.visible = true;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'h' });
+    await until(() => panel.messages.some(m => m.type === 'properties'));
+    gone = true;
+    await until(() => panel.messages.some(m => m.type === 'selectionCleared'));
+    assert.ok(!panel.messages.some(m => m.type === 'propertiesError' || (m.type === 'status' && m.status.state === 'error')));
+});
+
+test('a webview reloaded by moving it to a new window gets the tree and selection again', async t => {
+    const pid = 866700 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'h' });
+    await until(() => panel.messages.some(m => m.type === 'properties'));
+    const at = panel.messages.length;
+    panel.receive({ type: 'ready' });
+    const after = () => panel.messages.slice(at).map(m => m.type);
+    await until(() => after().includes('properties'));
+    for (const type of ['status', 'capabilities', 'tree', 'comments', 'selectHandle', 'properties']) {
+        assert.ok(after().includes(type as never), `${type} is sent again`);
+    }
+    assert.equal(engine.received.filter(m => m.method === 'Inspector.registerExternal').length, 1, 'the connection is reused');
+});
+
+test('an element with no row in the tree keeps its properties and gets a plain note, not a raw error', async t => {
+    const pid = 866800 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'VisualTree.enumerate': params => params.rootHandle === 'part' ? { nodes: [] }
+            : { nodes: [{ handle: 'root', type: 'Grid', name: '', childCount: 0, children: [] }] },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'part' });
+    await until(() => panel.messages.some(m => m.type === 'properties'));
+    const at = panel.messages.length;
+    panel.receive({ type: 'refreshTree', authored: true });
+    await until(() => panel.messages.slice(at).some(m => m.type === 'status'));
+    const later = panel.messages.slice(at);
+    assert.ok(!later.some(m => m.type === 'status' && m.status.state === 'error'), 'no raw engine error');
+    assert.ok(later.some(m => m.type === 'status' && m.status.state === 'notice' && /popup, or Just my XAML/.test(m.status.message ?? '')));
+    assert.ok(!later.some(m => m.type === 'selectionCleared'), 'the element is still selected');
+});
+
+test('focus tracking names the element instead of showing its handle', async t => {
+    const pid = 866900 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'VisualTree.enumerate': () => ({ nodes: [{ handle: 'root', type: 'Grid', name: '', childCount: 1, children: [
+            { handle: 'btn', type: 'Microsoft.UI.Xaml.Controls.Button', name: 'SubmitButton', childCount: 0, children: [] }] }] }),
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'tree'));
+    panel.receive({ type: 'toggleFocusTracking', armed: true });
+    engine.emit('Focus.changed', { handle: 'btn', origin: null, generation: 1 });
+    await until(() => panel.messages.some(m => m.type === 'focusChanged'));
+    const focus = panel.messages.find(m => m.type === 'focusChanged');
+    assert.equal(focus?.type === 'focusChanged' && focus.label, 'Button #SubmitButton');
+});
+
+test('the panel answers its webview\'s ping, so the tab knows the extension still hears it', async t => {
+    const pid = 867100 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ping' });
+    await until(() => panel.messages.some(m => m.type === 'pong'));
+});
+
+test('a broken binding is reported for its collapsed row, once per element', async t => {
+    const pid = 867200 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Property.get': () => ({ props: [
+            { name: 'Text', value: '', valueType: 'String', binding: '{Binding DoesNotExist}' },
+            { name: 'Tag', value: 'x', valueType: 'String', binding: '{Binding Title}' },
+            { name: 'Width', value: '10', valueType: 'Double' }] }),
+        'Binding.diagnose': params => ({ state: params.prop === 'Text' ? 'bad-segment' : 'evaluated' }),
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.visible = true;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'h' });
+    await until(() => panel.messages.some(m => m.type === 'bindingHealth'));
+    assert.deepEqual(panel.messages.find(m => m.type === 'bindingHealth'), { type: 'bindingHealth', handle: 'h', broken: ['Text'] });
+    assert.ok(!engine.received.some(m => m.method === 'Binding.capture'), 'the check changes nothing in the app');
+    const diagnoses = engine.received.filter(m => m.method === 'Binding.diagnose').length;
+    assert.equal(diagnoses, 2);
+    panel.receive({ type: 'selectNode', handle: 'h' });
+    await new Promise(resolve => setTimeout(resolve, 1300));
+    assert.equal(engine.received.filter(m => m.method === 'Binding.diagnose').length, diagnoses, 'not re-checked on reload or poll');
+});
+
+test('a window the engine cannot switch to is explained, not silently undone', async t => {
+    const pid = 867300 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Surface.setActive': () => { throw Object.assign(new Error('internal error'), { code: -32603 }); },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'setSurface', surface: 'Second window' });
+    await until(() => panel.messages.some(m => m.type === 'status' && m.status.state === 'notice'));
+    const status = panel.messages.find(m => m.type === 'status' && m.status.state === 'notice');
+    assert.equal(status?.type === 'status' && status.status.message,
+        'DevTools couldn\'t switch to "Second window", so the tree still shows the previous window.');
+});
+
 test('an edit saved to an element the user has left does not pull the panel back', async t => {
     const pid = 864000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });

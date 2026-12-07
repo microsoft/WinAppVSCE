@@ -27,6 +27,30 @@ export function matchSourceRoot(projects: string[], processName?: string, exePat
     return undefined;
 }
 
+export interface SourceRootChoice { label: string; description: string; root: string }
+
+/** A quick read of a project file; MSBuild evaluation is too slow for a picker. */
+export function looksLikeWinUI(projectText: string): boolean {
+    return /<UseWinUI>\s*true\s*<\/UseWinUI>/i.test(projectText) || /Microsoft\.WindowsAppSDK/i.test(projectText);
+}
+
+/** WinUI projects first, then other projects, then workspace folders that aren't already a project's folder. */
+export function sourceRootChoices(projects: string[], folders: { name: string; path: string }[],
+    readProject: (file: string) => string | undefined): SourceRootChoice[] {
+    const entries = projects.map(project => ({
+        label: path.basename(project),
+        root: path.dirname(project),
+        winui: looksLikeWinUI(readProject(project) ?? ''),
+    }));
+    const ordered = [...entries.filter(e => e.winui), ...entries.filter(e => !e.winui)];
+    const taken = new Set(ordered.map(e => e.root.toLowerCase()));
+    return [
+        ...ordered.map(e => ({ label: e.label, description: e.winui ? e.root : e.root + ' (not a WinUI project)', root: e.root })),
+        ...folders.filter(folder => !taken.has(folder.path.toLowerCase()))
+            .map(folder => ({ label: folder.name, description: folder.path, root: folder.path })),
+    ];
+}
+
 /** The folder the engine already reports for an app, from its "already uses the project folder" refusal. */
 export function existingSourceRoot(message: string): string | undefined {
     const match = /already uses the project folder (.+?)\.?\s*$/i.exec(message.trim());

@@ -8,7 +8,7 @@ import { resolveWindowsPowerShellPath } from '../winapp-cli-utils';
 import { commentStoreRoot, DevToolsCli, parseApps } from './devtools-cli';
 import { DevToolsPanel } from './devtools-panel';
 import { registerTrustedCommand } from '../workspace-trust';
-import { existingSourceRoot, matchSourceRoot } from './source-resolver';
+import { existingSourceRoot, matchSourceRoot, sourceRootChoices } from './source-resolver';
 
 /** The running exe's path, which tells apart two projects that build the same exe name. */
 function processImagePath(processId: number): Promise<string | undefined> {
@@ -28,9 +28,10 @@ async function chooseSourceRoot(processName?: string, exePath?: string): Promise
     if (match) { return match; }
     const folders = vscode.workspace.workspaceFolders ?? [];
     if (projects.length === 0 && folders.length === 1) { return folders[0].uri.fsPath; }
-    const items = [
-        ...projects.map(uri => ({ label: path.basename(uri.fsPath), description: path.dirname(uri.fsPath), root: path.dirname(uri.fsPath) })),
-        ...folders.map(folder => ({ label: folder.name, description: folder.uri.fsPath, root: folder.uri.fsPath })),
+    const readProject = (file: string) => { try { return fs.readFileSync(file, 'utf8'); } catch { return undefined; } };
+    const items: { label: string; description: string; root: string | undefined }[] = [
+        ...sourceRootChoices(projects.map(uri => uri.fsPath),
+            folders.map(folder => ({ name: folder.name, path: folder.uri.fsPath })), readProject),
         { label: 'Browse for a project folder...', description: '', root: undefined },
     ];
     const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Select the app project folder (source root)' });

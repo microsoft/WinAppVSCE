@@ -375,6 +375,7 @@ export const TREE_FRAGMENT = `    // ──────────────�
      * the pane once per row. Enter, Space and clicks select at once.
      */
     function selectHandle(handle, opts) {
+        if (state.selected !== handle) { clearSelectionNote(); }
         state.selected = handle;
         state.focused = handle;
         if (selectTimer) { clearTimeout(selectTimer); selectTimer = null; }
@@ -483,9 +484,10 @@ export const TREE_FRAGMENT = `    // ──────────────�
                 break;
             case 'ArrowRight':
                 event.preventDefault();
+                // ARIA tree: closed opens, open moves to the first child, a leaf does nothing.
                 if (row.hasChildren && !state.expanded.has(row.node.handle)) {
                     toggleExpand(row.node.handle, true);
-                } else {
+                } else if (row.hasChildren) {
                     moveFocus(Math.min(state.rows.length - 1, index + 1));
                 }
                 break;

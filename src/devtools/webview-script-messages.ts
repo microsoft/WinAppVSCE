@@ -6,8 +6,28 @@
 export const MESSAGES_FRAGMENT = `
     // ───────────────────────── host messages ─────────────────────────
 
+    // Restarting or disabling the extension can leave this tab behind: an old extension host may still post to it,
+    // but nothing receives what it sends. Only a reply to its own ping proves the extension still hears it.
+    const HOST_SILENCE_MS = 10000;
+    let lastPong = Date.now();
+    let hostLost = false;
+    setInterval(function () {
+        vscode.postMessage({ type: 'ping' });
+        if (hostLost || Date.now() - lastPong < HOST_SILENCE_MS) { return; }
+        hostLost = true;
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'status', local: true, status: {
+            state: 'disconnected',
+            message: 'The WinApp extension stopped (it was restarted or disabled). Close this tab, then run WinApp: Show DevTools Panel.',
+        } } }));
+    }, 2000);
+
     window.addEventListener('message', function (event) {
         const message = event.data;
+        if (message.type === 'pong') {
+            lastPong = Date.now();
+            // The extension answers again (a long pause, not a restart): start over with it.
+            if (hostLost) { hostLost = false; setStatus(''); vscode.postMessage({ type: 'ready' }); }
+        }
 
         switch (message.type) {
             case 'status': {
@@ -48,6 +68,8 @@ export const MESSAGES_FRAGMENT = `
                     renderComments();
                 } else if (status.state === 'error') {
                     setStatus(status.message || 'DevTools error.', 'error', status.recoverable);
+                } else if (status.state === 'notice') {
+                    setStatus(status.message || '', 'info', false, true);
                 }
                 break;
             }
@@ -165,8 +187,17 @@ export const MESSAGES_FRAGMENT = `
                 persist();
                 break;
 
+            case 'pong':
+                break;
+
+            case 'bindingHealth':
+                state.brokenBindings = { handle: message.handle, names: new Set(message.broken) };
+                if (state.properties && state.properties.handle === message.handle) { renderProperties(); }
+                break;
+
             case 'selectionCleared':
                 if (state.selected !== message.handle) { break; }
+                clearSelectionNote();
                 state.selected = null;
                 state.layout = null;
                 if (state.properties && state.properties.handle === message.handle) { state.properties = null; }
@@ -326,7 +357,7 @@ export const MESSAGES_FRAGMENT = `
 
             case 'focusChanged':
                 if (state.focusTracking && message.handle) {
-                    showFocusNotice('Focus moved to ' + (message.label || message.handle));
+                    showFocusNotice('Focus moved to ' + (message.label || 'an element with no name'));
                     selectHandle(message.handle, { silent: false });
                     revealHandle(message.handle);
                 }

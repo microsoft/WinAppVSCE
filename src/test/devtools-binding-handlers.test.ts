@@ -82,6 +82,16 @@ test('a binding counts as saved only when capture says what it can restore', asy
     assert.strictEqual(nothing.captured, false, 'capture found no binding to save');
 });
 
+test('an x:Bind owner rebind counts as restored, though the engine cannot verify the one property', async () => {
+    const outcome = await restoreBinding(stubClient({ 'Binding.restore': {
+        state: 'unavailable', ownerUpdated: 'True',
+        reason: "The owner's compiled bindings were updated, but restoration of the selected property could not be verified.",
+    } }), 'h', 'Text', true);
+    assert.strictEqual(outcome, undefined);
+    const refused = await restoreBinding(stubClient({ 'Binding.restore': { state: 'unavailable', reason: 'no owner' } }), 'h', 'Text', true);
+    assert.deepStrictEqual(refused, { failed: 'no owner' });
+});
+
 test('nothing is captured when no live binding was observed', async () => {
     const client = stubClient({ 'Binding.diagnose': { state: 'unavailable' } });
 

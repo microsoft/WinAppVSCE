@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import * as assert from 'node:assert';
 import { JSDOM } from 'jsdom';
 import { getDevToolsWebviewContent } from '../devtools/webview-content';
@@ -10,6 +10,10 @@ import type { ExtensionToWebviewMessage } from '../devtools/devtools-types';
  */
 
 const NONCE = 'dom-test-nonce';
+
+// The page keeps a timer running (the extension heartbeat check), so every window is closed at the end.
+const openWindows: { close(): void }[] = [];
+after(() => { for (const window of openWindows) { window.close(); } });
 
 test('expanding a truncated tree row requests its missing children', async t => {
     const h = loadPanel();
@@ -283,6 +287,105 @@ test('a declaration saved since the build shows no line and says why', async t =
     assert.match(source.textContent ?? '', /changed since the app was built/);
 });
 
+test('clearing the filter keeps the selected element visible under its ancestors', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: { authored: true, nodes: [{ handle: 'root', type: 'Grid', name: '', childCount: 1, children: [
+        { handle: 'frame', type: 'Frame', name: 'RootFrame', childCount: 1, children: [
+            { handle: 'deep', type: 'Button', name: 'SubmitButton', childCount: 0, children: [] }] }] }] } });
+    const filter = h.doc.getElementById('filter') as HTMLInputElement;
+    const type = async (text: string) => {
+        filter.value = text;
+        filter.dispatchEvent(new h.dom.window.Event('input'));
+        await new Promise(resolve => setTimeout(resolve, 200));
+        await h.flush();
+    };
+    await type('#SubmitButton');
+    (h.doc.querySelector('[data-handle="deep"]') as HTMLElement).click();
+    await type('zzz');
+    await type('');
+    assert.ok(h.doc.querySelector('[data-handle="deep"][aria-selected="true"]'), 'the selected row is shown');
+});
+
+test('a note about the selection stays until another element is selected', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    await h.sendAndFlush({ type: 'selectHandle', handle: '234881525' });
+    h.send({ type: 'status', status: { state: 'notice', message: 'The selected element has no row in this tree.' } });
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, handle: '234881525' } });
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    const status = h.doc.getElementById('status')!;
+    assert.equal(status.textContent, 'The selected element has no row in this tree.');
+    assert.ok(status.className.includes('info'));
+    (h.doc.querySelector('[data-handle="134218229"]') as HTMLElement).click();
+    assert.ok(status.className.includes('hidden'));
+});
+
+test('in VS Code High Contrast themes the selected row and the pressed view toggle are outlined', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    h.doc.body.className = 'vscode-high-contrast-light';
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    await h.sendAndFlush({ type: 'selectHandle', handle: '234881525' });
+    h.send({ type: 'properties', properties: LIVE_PROPS });
+    const style = (el: Element) => h.dom.window.getComputedStyle(el);
+    const row = h.doc.querySelector('.tree-row[aria-selected="true"]')!;
+    assert.match(style(row).outline, /solid/);
+    assert.match(style(h.doc.querySelector('.pview-btn.active')!).outline, /solid/);
+    assert.doesNotMatch(style(h.doc.querySelector('.pview-btn:not(.active)')!).outline, /solid/);
+});
+
+test('a tab the extension stopped answering says so and disables itself, then recovers when answered', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    const realNow = h.dom.window.Date.now;
+    h.dom.window.Date.now = () => realNow() + 60_000;
+    await new Promise(resolve => setTimeout(resolve, 2300));
+    const status = h.doc.getElementById('status')!;
+    assert.match(status.textContent ?? '', /WinApp extension stopped/);
+    assert.equal((h.doc.getElementById('btn-pick') as HTMLButtonElement).disabled, true);
+    assert.equal(h.rowTexts().length, 0, 'no stale tree to click');
+
+    assert.ok(h.posted.some(m => m.type === 'ping'), 'the tab keeps asking');
+    h.send({ type: 'heartbeat' } as never);
+    assert.match(status.textContent ?? '', /WinApp extension stopped/, 'a message that is not an answer proves nothing');
+    h.posted.length = 0;
+    h.send({ type: 'pong' });
+    assert.ok(h.posted.some(m => m.type === 'ready'), 'asks the extension to send everything again');
+    assert.ok(status.className.includes('hidden'));
+});
+
+test('a broken binding is marked on its collapsed row', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [
+        { name: 'Text', value: '', valueType: 'System.String', binding: '{Binding DoesNotExist}' },
+        { name: 'Tag', value: 'x', valueType: 'System.String', binding: '{Binding Title}' }] } } as unknown as ExtensionToWebviewMessage);
+    h.revealAllProps();
+    h.send({ type: 'bindingHealth', handle: LIVE_PROPS.handle, broken: ['Text'] });
+    const badge = (name: string) => h.doc.querySelector(`.prow[data-prop="${name}"] .badge`)!;
+    assert.equal(badge('Text').textContent, 'broken binding');
+    assert.ok(badge('Text').classList.contains('broken'));
+    assert.equal(badge('Tag').textContent, 'binding');
+    assert.match(h.doc.querySelector('.prow[data-prop="Text"] .pvalue')!.getAttribute('aria-label') ?? '', /broken binding/);
+});
+
+test('Right arrow on a leaf row stays put, as an ARIA tree does', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: { authored: true, nodes: [{ handle: 'root', type: 'Grid', name: '', childCount: 2, children: [
+        { handle: 'a', type: 'TextBlock', name: 'A', childCount: 0, children: [] },
+        { handle: 'b', type: 'TextBlock', name: 'B', childCount: 0, children: [] }] }] } });
+    await h.sendAndFlush({ type: 'selectHandle', handle: 'a' });
+    const viewport = h.doc.getElementById('tree-viewport')!;
+    viewport.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await h.flush();
+    assert.equal(viewport.getAttribute('aria-activedescendant'), 'row-a');
+});
+
 /** A single-file-per-level tree, for exercising deep ancestor paths. */
 function chain(types: string[]): Record<string, unknown> {
     let node: Record<string, unknown> | null = null;
@@ -451,6 +554,7 @@ function loadPanel(): Harness {
     });
 
     const doc = dom.window.document;
+    openWindows.push(dom.window);
 
     const send = (message: ExtensionToWebviewMessage) => {
         const event = new dom.window.MessageEvent('message', { data: message });

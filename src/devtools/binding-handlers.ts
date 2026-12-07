@@ -22,6 +22,8 @@ export interface BindingDiagnoseResult {
     restoreOwner?: string;
     rebindScope?: string;
     bound?: string;
+    /** An x:Bind owner rebind ran; the engine can't confirm the one property, but the reload shows it. */
+    ownerUpdated?: string;
     /** Binding.capture: `binding` or `rebind` when it saved something Binding.restore can put back. */
     restoreKind?: string;
 }
@@ -40,6 +42,13 @@ const STATE_LABELS: Record<string, string> = {
     'bad-segment': 'Broken path', 'null-link': 'A step in the path is null',
     'no-datacontext': 'No DataContext', 'threw': 'The source threw an exception',
 };
+
+/** The bound properties whose binding fails, read with Binding.diagnose alone (no walk, no capture). */
+export async function brokenBindings(client: DevToolsClient, handle: string, names: string[]): Promise<string[]> {
+    const results = await Promise.all(names.map(prop =>
+        client.trySend('Binding.diagnose', { handle, prop }) as Promise<BindingDiagnoseResult | undefined>));
+    return names.filter((_, i) => BROKEN_STATES.has(results[i]?.state ?? ''));
+}
 
 /** Outcome of a restore the engine did not apply, or `undefined` once it did. */
 export type RestoreOutcome = ExtensionToWebviewMessage | { failed: string } | undefined;
@@ -129,6 +138,7 @@ export async function restoreBinding(
             scope: ownerName(restored.restoreOwner) ?? restored.rebindScope,
         };
     }
+    if (restored?.ownerUpdated === 'True') { return undefined; }
     // The app can drop the binding again while it is reattached, so check it held.
     if (!restored || restored.state !== 'restored' || restored.bound === 'False') {
         return { failed: restored?.reason ?? 'the engine did not answer' };

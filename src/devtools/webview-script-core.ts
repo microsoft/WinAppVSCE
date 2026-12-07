@@ -106,6 +106,8 @@ export const CORE_FRAGMENT = `
         edited: Object.create(null),
         /** Value source before a pending Clear value, keyed by handle|name. */
         clearing: Object.create(null),
+        /** The selected element's bindings that fail, from bindingHealth. */
+        brokenBindings: { handle: null, names: new Set() },
         /** Why the app refused the last write, keyed by handle|name; shown under the editor. */
         editErrors: Object.create(null),
         /** Binding diagnoses, keyed by property name. */
@@ -215,8 +217,11 @@ export const CORE_FRAGMENT = `
 
     /** A recoverable error is a failed request; the next answer from the app clears it. */
     let statusRecoverable = false;
-    function setStatus(text, kind, recoverable) {
+    /** A note about the current selection; it goes when the selection does. */
+    let statusSelectionNote = false;
+    function setStatus(text, kind, recoverable, selectionNote) {
         statusRecoverable = !!recoverable;
+        statusSelectionNote = !!selectionNote;
         if (!text) {
             el.status.className = 'status hidden';
             el.status.textContent = '';
@@ -228,5 +233,9 @@ export const CORE_FRAGMENT = `
 
     function clearRecoveredStatus() {
         if (statusRecoverable) { setStatus(''); }
+    }
+
+    function clearSelectionNote() {
+        if (statusSelectionNote) { setStatus(''); }
     }
 `;

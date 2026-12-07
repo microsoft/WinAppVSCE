@@ -33,7 +33,7 @@ import {
 } from './protocol';
 import { copySourcePath, openSourceLocation, revealSourceLocation } from './source-navigation';
 import { annotateReactorTree, mergeReactorFacts, reactorAnnotationsOf, reactorComponentView, reactorEditProblem } from './reactor';
-import { diagnoseBinding, resolveResource, restoreBinding } from './binding-handlers';
+import { brokenBindings, diagnoseBinding, resolveResource, restoreBinding } from './binding-handlers';
 import { highlightTarget } from './overlay';
 import { commentStoreRoot, DevToolsCli } from './devtools-cli';
 import { PanelComments } from './panel-comments';
@@ -52,6 +52,8 @@ const REACTOR_REFRESH_DEBOUNCE_MS = 250;
 
 /** Tree captions are live text with no change event, so the webview re-reads them this often. */
 const CAPTION_POLL_MS = 3000;
+/** Bound properties checked per element for the collapsed-row "broken" marker. */
+const MAX_HEALTH_CHECKS = 12;
 
 /**
  * The engine builds a headless app's overlay with the toolbar shown. Builds the
@@ -64,6 +66,8 @@ const PROPERTY_POLL_MS = 1000;
 
 /** Engine error code for a handle that no longer resolves (token `not-found`). */
 const ENGINE_NOT_FOUND = -32009;
+/** The handle's slot now holds another element (a page navigated); for the panel, the element is gone. */
+const ENGINE_STALE_HANDLE = -32001;
 
 interface StandbyInspector { client: DevToolsClient }
 
@@ -80,12 +84,21 @@ export function writeFailure(detail: string, value: string, name: string, writeT
     return detail.replace(/\s*\(0x[0-9a-f]{8}\)/gi, '').trim() || `${name} could not be changed.`;
 }
 
+const NOT_IN_TREE_NOTICE = 'The selected element has no row in this tree: it is in a popup, or Just my XAML hides it. '
+    + 'Its properties are shown.';
+
+/** "Button #SubmitButton" from what the engine reported; never the raw handle. */
+function elementLabel(type: string | undefined, name: string | undefined): string | undefined {
+    const short = type ? type.split('.').pop() : undefined;
+    return short ? short + (name ? ' #' + name : '') : name ? '#' + name : undefined;
+}
+
 function isRunning(processId: number): boolean {
     try { process.kill(processId, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; }
 }
 
 function isNotFound(err: unknown): boolean {
-    return err instanceof DevToolsError && err.code === ENGINE_NOT_FOUND;
+    return err instanceof DevToolsError && (err.code === ENGINE_NOT_FOUND || err.code === ENGINE_STALE_HANDLE);
 }
 
 /**
@@ -181,6 +194,7 @@ export class DevToolsPanel {
     private surfacesStale = false;
     private readonly comments: PanelComments;
     private lastLayoutJson = '';
+    private bindingHealthKey = '';
 
     /** Shared across panels so protocol noise lands in one place. */
     private static output: vscode.OutputChannel | undefined;
@@ -448,24 +462,8 @@ export class DevToolsPanel {
             return;
         }
 
-        const info = this.client.info;
         this.connected = true;
-        this.post({
-            type: 'status',
-            status: {
-                state: 'connected',
-                processId: this.processId,
-                protocolVersion: info?.protocolVersion,
-                experimental: info?.experimental,
-            },
-        });
-
-        this.post({
-            type: 'capabilities',
-            canEdit: this.client.canMutate && this.client.supports('HotReload.setProperty'),
-            canPick: this.client.supports('Selection.arm'),
-            canHighlight: this.client.supports('Overlay.highlight'),
-        });
+        this.postConnected(this.client);
 
         this.registerEventHandlers(this.client);
         if (adopted) {
@@ -499,6 +497,43 @@ export class DevToolsPanel {
         const request = this.pendingOpen;
         this.pendingOpen = undefined;
         if (request && !this.disposed) { this.applyOpenRequest(request); }
+    }
+
+    private postConnected(client: DevToolsClient): void {
+        const info = client.info;
+        this.post({
+            type: 'status',
+            status: {
+                state: 'connected',
+                processId: this.processId,
+                protocolVersion: info?.protocolVersion,
+                experimental: info?.experimental,
+            },
+        });
+        this.post({
+            type: 'capabilities',
+            canEdit: client.canMutate && client.supports('HotReload.setProperty'),
+            canPick: client.supports('Selection.arm'),
+            canHighlight: client.supports('Overlay.highlight'),
+        });
+    }
+
+    /** The webview was reloaded (moved into a new window), so its page starts empty; the connection did not. */
+    private async resendState(client: DevToolsClient): Promise<void> {
+        this.postConnected(client);
+        this.lastSurfacesJson = '';
+        this.lastLayoutJson = '';
+        this.bindingHealthKey = '';
+        this.layoutHandle = undefined;
+        await this.refreshTree();
+        await this.refreshSurfaces();
+        await this.comments.refresh();
+        const selected = this.selectedHandle;
+        if (selected && !this.disposed) {
+            this.post({ type: 'selectHandle', handle: selected, keepView: true });
+            this.lastPropsKey = undefined;
+            await this.loadProperties(selected);
+        }
     }
 
     /** The app's Open in DevTools button: show this panel, in front of whatever window has focus. */
@@ -596,10 +631,11 @@ export class DevToolsPanel {
             const focus = payload as { handle?: string; type?: string; name?: string };
             if (!focus?.handle) { return; }
             this.selectedHandle = focus.handle;
+            const node = findTreeNode(this.lastTree, focus.handle);
             this.post({
                 type: 'focusChanged',
                 handle: focus.handle,
-                label: focus.name || focus.type,
+                label: elementLabel(node?.type ?? focus.type, node?.name ?? focus.name),
             });
             void this.loadProperties(focus.handle);
         });
@@ -626,7 +662,14 @@ export class DevToolsPanel {
             // A picked template part may be outside the authored tree. Keep it
             // as an explicit additional root instead of silently hiding it.
             if (!findTreeNode(this.lastTree, handle)) {
-                const root = subtreeRoot(result, handle);
+                let root: VisualNode;
+                try { root = subtreeRoot(result, handle); } catch {
+                    // Popup content, or an element Just my XAML hides: its properties still work, it just has no row.
+                    if (revealPanel) { this.post({ type: 'selectHandle', handle, keepView }); }
+                    this.post({ type: 'status', status: { state: 'notice', message: NOT_IN_TREE_NOTICE } });
+                    await this.loadProperties(handle);
+                    return;
+                }
                 annotateReactorTree([root], reactorAnnotationsOf(result));
                 this.lastTree.push(root);
             }
@@ -952,6 +995,7 @@ export class DevToolsPanel {
                 } : undefined,
             };
             this.post({ type: 'properties', properties: payload });
+            void this.checkBindingHealth(client, handle, payload.props);
         } catch (err) {
             if (this.disposed) { return; }
             if (this.selectedHandle !== handle || !this.connected) { return; }
@@ -964,6 +1008,17 @@ export class DevToolsPanel {
             this.lastPropsKey = undefined;
             this.post({ type: 'propertiesError', handle, message });
         }
+    }
+
+    /** Once per element and set of bindings: a few reads, not one per poll. */
+    private async checkBindingHealth(client: DevToolsClient, handle: string, props: PropertiesPayload['props']): Promise<void> {
+        const names = props.filter(prop => !!prop.binding).map(prop => prop.name).slice(0, MAX_HEALTH_CHECKS);
+        const key = handle + '|' + names.join(',');
+        if (key === this.bindingHealthKey || !client.supports('Binding.diagnose')) { return; }
+        this.bindingHealthKey = key;
+        const broken = names.length ? await brokenBindings(client, handle, names) : [];
+        if (this.selectedHandle !== handle || this.disposed) { return; }
+        this.post({ type: 'bindingHealth', handle, broken });
     }
 
     /** Asks the engine where an element was declared, preferring authored coordinates. */
@@ -997,8 +1052,13 @@ export class DevToolsPanel {
         if (PanelComments.handles(message)) { return this.comments.handleMessage(message); }
 
         switch (message.type) {
+            case 'ping':
+                this.post({ type: 'pong' });
+                return;
+
             case 'ready':
                 this.post({ type: 'identity', processId: this.processId, sourceRoot: this.sourceRoot });
+                if (this.connected && client) { await this.resendState(client); return; }
                 await this.connect();
                 return;
 
@@ -1078,10 +1138,19 @@ export class DevToolsPanel {
 
             case 'setSurface':
                 if (!client) { return; }
-                await client.trySend('Surface.setActive', {
-                    name: message.surface,
-                    owner: client.ownerToken,
-                });
+                try {
+                    await client.send('Surface.setActive', { name: message.surface, owner: client.ownerToken });
+                } catch (err) {
+                    // The picker snaps back to the active window, so say why it did.
+                    const detail = err instanceof DevToolsError && err.data && typeof err.data === 'object'
+                        && 'token' in err.data && err.data.token !== 'internal' ? ` ${err.message}` : '';
+                    this.log(`Surface.setActive failed: ${err instanceof Error ? err.message : String(err)}`);
+                    this.post({ type: 'status', status: {
+                        state: 'notice',
+                        message: `DevTools couldn't switch to "${message.surface}", so the tree still shows the previous window.${detail}`,
+                    } });
+                }
+                this.lastSurfacesJson = '';
                 await this.refreshSurfaces();
                 await this.refreshTree();
                 return;

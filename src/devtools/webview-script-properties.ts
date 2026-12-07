@@ -752,11 +752,13 @@ export const PROPERTIES_FRAGMENT = `
         name.className = 'pname';
         name.title = prop.name;
         name.textContent = prop.name;
+        const brokenBinding = !!prop.binding && !prop.parent && state.brokenBindings.handle === payload.handle
+            && state.brokenBindings.names.has(prop.name);
         if (prop.binding) {
             const badge = document.createElement('span');
-            badge.className = 'badge';
-            badge.textContent = 'binding';
-            badge.title = prop.binding;
+            badge.className = 'badge' + (brokenBinding ? ' broken' : '');
+            badge.textContent = brokenBinding ? 'broken binding' : 'binding';
+            badge.title = brokenBinding ? prop.binding + ' does not resolve. Expand for the reason.' : prop.binding;
             name.appendChild(badge);
         }
         line.appendChild(name);
@@ -786,7 +788,7 @@ export const PROPERTIES_FRAGMENT = `
         // The focus announcement has to carry the value, not just the name.
         value.setAttribute('aria-label', prop.name + ': '
             + (prop.redacted ? 'value hidden' : (String(prop.value || '') || 'empty'))
-            + (prop.binding ? ', bound to ' + prop.binding : '')
+            + (prop.binding ? (brokenBinding ? ', broken binding ' : ', bound to ') + prop.binding : '')
             + (edited ? ', changed' : ''));
         if (!leaf) { value.setAttribute('aria-expanded', open ? 'true' : 'false'); }
         cell.appendChild(value);
