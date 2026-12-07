@@ -128,6 +128,9 @@ export interface PropertyRow {
     authored?: string;
     authoredKind?: string;
     authoredKey?: string;
+    /** A resource a DevTools edit assigned live (the panel, or `set-property --resource`): its kind and key. */
+    liveResourceKind?: string;
+    liveResourceKey?: string;
     /** True when the engine withheld the value (e.g. passwords). */
     redacted?: boolean;
     chain?: PropertyChainEntry[];

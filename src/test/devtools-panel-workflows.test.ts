@@ -1196,6 +1196,11 @@ test('focus tracking names the element instead of showing its handle', async t =
     await until(() => panel.messages.some(m => m.type === 'focusChanged'));
     const focus = panel.messages.find(m => m.type === 'focusChanged');
     assert.equal(focus?.type === 'focusChanged' && focus.label, 'Button #SubmitButton');
+    // An element with no row (a dropdown item) is named from the event itself.
+    engine.emit('Focus.changed', { handle: 'item', origin: null, generation: 2, type: 'Microsoft.UI.Xaml.Controls.ComboBoxItem', name: '' });
+    await until(() => panel.messages.filter(m => m.type === 'focusChanged').length === 2);
+    const item = panel.messages.filter(m => m.type === 'focusChanged').at(-1);
+    assert.equal(item?.type === 'focusChanged' && item.label, 'ComboBoxItem');
 });
 
 test('the panel answers its webview\'s ping, so the tab knows the extension still hears it', async t => {
@@ -1249,6 +1254,25 @@ test('a window the engine cannot switch to is explained, not silently undone', a
     const status = panel.messages.find(m => m.type === 'status' && m.status.state === 'notice');
     assert.equal(status?.type === 'status' && status.status.message,
         'DevTools couldn\'t switch to "Second window", so the tree still shows the previous window.');
+});
+
+test('with two windows the tree shows the chosen window only', async t => {
+    const pid = 867400 + process.pid;
+    let active = 'Main';
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Surface.list': () => ({ activeSurface: active, surfaces: [
+            { name: 'Main', window: '100', rootHandle: 'r1', active: active === 'Main' },
+            { name: 'Second', window: '200', rootHandle: 'r2', active: active === 'Second' }] }),
+        'Surface.setActive': params => { active = String(params.name); return { activeSurface: active, changed: true }; },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    const windows = () => engine.received.filter(m => m.method === 'VisualTree.enumerate' && !m.params.rootHandle).map(m => m.params.window);
+    await until(() => windows().includes('100'));
+    panel.receive({ type: 'setSurface', surface: 'Second' });
+    await until(() => windows().at(-1) === '200');
 });
 
 test('an edit saved to an element the user has left does not pull the panel back', async t => {

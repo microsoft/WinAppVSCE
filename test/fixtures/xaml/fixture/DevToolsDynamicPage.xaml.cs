@@ -48,4 +48,12 @@ public sealed partial class DevToolsDynamicPage : Page
         };
         await dialog.ShowAsync();
     }
+
+    /// <summary>A second window for the window switcher; its content is a panel, which the overlay needs.</summary>
+    private void OnSecondWindow_Click(object sender, RoutedEventArgs e)
+    {
+        var root = new Grid { Name = "SecondWindowRoot" };
+        root.Children.Add(new TextBlock { Name = "SecondWindowText", Text = "Second window" });
+        new Window { Title = "Fixture second window", Content = root }.Activate();
+    }
 }

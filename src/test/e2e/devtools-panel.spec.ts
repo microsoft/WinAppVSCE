@@ -660,6 +660,31 @@ test('the fixture app source is committed without build output @winui-app', asyn
     expect(fs.existsSync(path.join(FIXTURE_APP_DIR, 'DevToolsPage.xaml'))).toBe(true);
 });
 
+// Leaves a second window open, so it runs after the tests that read the main window.
+test('the window switcher shows a second window\u2019s tree @winui-app', async () => {
+    test.setTimeout(180_000);
+    const frame = await devToolsFrame();
+    invokeInApp('NavDynamic');
+    invokeInApp('SecondWindowButton');
+    const picker = frame.locator('#surface .pdrop-btn[aria-label="Window"]');
+    await expect(picker).toBeVisible({ timeout: 30_000 });
+    const choose = async (title: string) => {
+        await picker.click();
+        await frame.locator('#surface .custom-dropdown-item', { hasText: title }).click();
+    };
+    await choose('Fixture second window');
+    // Its content is made in code, so the panel shows the full tree, collapsed; the filter finds it.
+    await frame.locator('#filter').fill('#SecondWindowRoot');
+    await expect(frame.locator('.tree-row', { hasText: 'SecondWindowRoot' }).first()).toBeVisible({ timeout: 30_000 });
+    await frame.locator('#filter').fill('#RootFrame');
+    await expect(frame.locator('.tree-row', { hasText: 'RootFrame' })).toHaveCount(0);
+    await frame.locator('#filter').fill('');
+    await expect(frame.locator('#status')).not.toContainText(/couldn.t switch/);
+    await choose('SmokeFixture');
+    await expect(frame.locator('.tree-row', { hasText: 'RootFrame' }).first()).toBeVisible({ timeout: 30_000 });
+    invokeInApp('NavInspect');
+});
+
 // Reload ends the debug session but not the app; the panel must come back connected to it.
 test('after Reload Window the panel returns, connected to the running app @winui-app', async () => {
     test.setTimeout(300_000);

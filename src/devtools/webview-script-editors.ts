@@ -749,7 +749,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const input = document.createElement('input');
         input.type = 'text';
         input.className = 'pfield';
-        input.value = assigned ? assigned.key : (isResourceAuthored(prop) ? prop.authoredKey || '' : '');
+        input.value = assigned ? assigned.key
+            : prop.liveResourceKey || (isResourceAuthored(prop) ? prop.authoredKey || '' : '');
         input.placeholder = 'type a key';
         input.setAttribute('aria-label', prop.name + ' resource key');
         input.dataset.draft = prop.name + '/key';

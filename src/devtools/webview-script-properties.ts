@@ -1081,7 +1081,9 @@ export const PROPERTIES_FRAGMENT = `
         const choice = state.editorChoice[key];
         if (choice && choice.theme !== undefined) { return choice.theme; }
         const assigned = state.assigned[key];
-        return assigned ? !!assigned.theme : prop.authoredKind === 'themeResource';
+        if (assigned) { return !!assigned.theme; }
+        if (prop.liveResourceKey) { return /theme/i.test(prop.liveResourceKind || ''); }
+        return prop.authoredKind === 'themeResource';
     }
 
     /** The KIND choice an editor kind is shown under. */
@@ -1118,6 +1120,7 @@ export const PROPERTIES_FRAGMENT = `
     function currentKind(prop) {
         const kinds = kindsFor(prop);
         if (state.properties && state.assigned[editKey(state.properties.handle, prop.name)]) { return 'resource'; }
+        if (prop.liveResourceKey) { return 'resource'; }
         if (prop.valueSource === 'DevTools') {
             return kinds.find(function (k) { return k !== 'xbind' && k !== 'binding' && k !== 'resource'; }) || 'text';
         }

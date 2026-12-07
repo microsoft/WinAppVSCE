@@ -195,6 +195,8 @@ export class DevToolsPanel {
     private readonly comments: PanelComments;
     private lastLayoutJson = '';
     private bindingHealthKey = '';
+    /** With more than one window, the HWND whose tree is shown; the engine otherwise lists every window. */
+    private activeWindow: string | undefined;
 
     /** Shared across panels so protocol noise lands in one place. */
     private static output: vscode.OutputChannel | undefined;
@@ -631,11 +633,12 @@ export class DevToolsPanel {
             const focus = payload as { handle?: string; type?: string; name?: string };
             if (!focus?.handle) { return; }
             this.selectedHandle = focus.handle;
+            // The engine names the element; a tree row is the fallback for builds that don't.
             const node = findTreeNode(this.lastTree, focus.handle);
             this.post({
                 type: 'focusChanged',
                 handle: focus.handle,
-                label: elementLabel(node?.type ?? focus.type, node?.name ?? focus.name),
+                label: elementLabel(focus.type || node?.type, focus.name || node?.name),
             });
             void this.loadProperties(focus.handle);
         });
@@ -811,6 +814,11 @@ export class DevToolsPanel {
             title: (entry.window && this.windowTitles.get(entry.window)) || `Window ${index + 1}`,
             active: entry.active,
         }));
+        const window = surfaces.length > 1 ? surfaces.find(entry => entry.active)?.window : undefined;
+        if (window !== this.activeWindow) {
+            this.activeWindow = window;
+            this.scheduleTreeRefresh();
+        }
         const json = JSON.stringify(payload);
         if (json === this.lastSurfacesJson) { return; }
         this.lastSurfacesJson = json;
@@ -852,6 +860,7 @@ export class DevToolsPanel {
                 depth: this.fullTree ? -1 : DEFAULT_TREE_DEPTH,
                 // Until the first answer says otherwise, ask whether this is a Reactor app.
                 annotate: this.reactorPresent !== false,
+                ...(this.activeWindow ? { window: this.activeWindow } : {}),
             });
             let result = await enumerate(this.authoredOnly);
             let nodes = normalizeEnumerateResult(result);

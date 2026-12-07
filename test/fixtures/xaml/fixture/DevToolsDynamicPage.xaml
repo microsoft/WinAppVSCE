@@ -11,6 +11,7 @@
             <Button x:Name="AddItemButton" AutomationProperties.AutomationId="AddItemButton" Click="OnAddItem_Click" Content="Add item" />
             <Button x:Name="RemoveItemButton" AutomationProperties.AutomationId="RemoveItemButton" Click="OnRemoveItem_Click" Content="Remove item" />
             <Button x:Name="ShowDialogButton" AutomationProperties.AutomationId="ShowDialogButton" Click="OnShowDialog_Click" Content="Show dialog" />
+            <Button x:Name="SecondWindowButton" AutomationProperties.AutomationId="SecondWindowButton" Click="OnSecondWindow_Click" Content="Second window" />
         </StackPanel>
         <StackPanel x:Name="DynamicItems" Spacing="4" />
         <ListView x:Name="FixtureList" Height="160" />

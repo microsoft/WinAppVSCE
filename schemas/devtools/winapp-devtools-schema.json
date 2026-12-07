@@ -1014,7 +1014,7 @@
       "name": "Focus.changed",
       "capability": "Focus",
       "params": {
-        "$ref": "#/$defs/SelectionEvent"
+        "$ref": "#/$defs/FocusEvent"
       }
     },
     {
@@ -1739,6 +1739,13 @@
         "writeType": {
           "type": "string"
         },
+        "resource": {
+          "type": "string",
+          "enum": [
+            "theme",
+            "static"
+          ]
+        },
         "window": {
           "type": "string",
           "pattern": "^[1-9][0-9]*$",
@@ -2297,6 +2304,12 @@
           "type": "string"
         },
         "authoredKey": {
+          "type": "string"
+        },
+        "liveResourceKind": {
+          "type": "string"
+        },
+        "liveResourceKey": {
           "type": "string"
         },
         "origin": {
@@ -3247,6 +3260,13 @@
         },
         "value": {
           "type": "string"
+        },
+        "resource": {
+          "type": "string",
+          "enum": [
+            "theme",
+            "static"
+          ]
         },
         "window": {
           "type": "string",
@@ -4215,6 +4235,37 @@
         },
         "handle": {
           "type": "string"
+        }
+      }
+    },
+    "FocusEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "generation",
+        "handle"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "description": "The focused element's type, as VisualTree.enumerate reports it."
+        },
+        "name": {
+          "type": "string",
+          "description": "Its x:Name; empty when it has none."
         }
       }
     },

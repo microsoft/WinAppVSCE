@@ -386,6 +386,20 @@ test('Right arrow on a leaf row stays put, as an ARIA tree does', async t => {
     assert.equal(viewport.getAttribute('aria-activedescendant'), 'row-a');
 });
 
+test('a resource assigned outside the panel (set-property --resource) shows as a resource with its key', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Foreground', value: '#FF0078D4', valueType: 'Microsoft.UI.Xaml.Media.SolidColorBrush', editKind: 'color',
+        writeType: 'SolidColorBrush', valueSource: 'DevTools', liveResourceKind: 'theme', liveResourceKey: 'AccentBrush' }] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const key = h.doc.querySelector('#props-viewport input[aria-label="Foreground resource key"]') as HTMLInputElement;
+    assert.ok(key, 'the resource editor is shown');
+    assert.equal(key.value, 'AccentBrush');
+    assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /THEME RESOURCE KEY/);
+});
+
 /** A single-file-per-level tree, for exercising deep ancestor paths. */
 function chain(types: string[]): Record<string, unknown> {
     let node: Record<string, unknown> | null = null;
