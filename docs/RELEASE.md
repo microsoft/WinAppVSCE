@@ -3,23 +3,76 @@
 This checklist tracks decisions and prerequisites for cutting a release, so recurring release-time
 concerns are documented and accepted rather than left as inline TODOs in the pipeline.
 
-## Starting a release
+## Release steps
 
-From an authenticated, clean `main` checkout, preview the release automation first:
+1. **Check the last published version.** Run `npx vsce show Microsoft-WinAppCLI.winapp --json` and
+   confirm it matches the newest version entry in `CHANGELOG.md`.
+2. **Prepare the release branch:** from an authenticated, clean `main`, run
+   `.\scripts\start-vsc-release.ps1` (add `-Version Major.Minor.Patch` to override, or `-DryRun`
+   to preview). It creates the local `vsc-rel/v<version>` branch and commits a `CHANGELOG.md`
+   entry generated from PRs merged since the last published release. The branch is not pushed.
+3. **Curate the entry into customer-facing notes** (see below), check it with
+   `npm run changelog:validate -- --version <version>`, and commit. To regenerate from scratch,
+   return to `main`, delete the local branch, and rerun the script.
+4. **Push the release branch:** `git push -u origin vsc-rel/v<version>`. This starts the release
+   pipeline. Packaging verifies the changelog ships in the VSIX.
+5. **Update main:** run `.\scripts\update-main-after-vsc-release.ps1` (with the same `-Version`, if
+   any). It copies the pushed `CHANGELOG.md` and bumps the patch version in a PR to main, labeled
+   `skip-changelog`. Review and merge it.
 
-```powershell
-.\scripts\start-vsc-release.ps1 -DryRun
-```
-
-Then run `.\scripts\start-vsc-release.ps1` (optionally with `-Version Major.Minor.Patch`).
-The script creates and pushes `vsc-rel/v<version>`, which triggers the release pipeline, then
-opens the follow-up patch-version PR. Git push access is required; an authenticated GitHub CLI
-creates the follow-up PR automatically; when `gh` is not installed, the script prints a browser URL
-for creating it manually.
+If publishing fails, fix and rerun the pipeline for the same release branch. Do not start a new
+version: the next release treats the newest `CHANGELOG.md` entry as published.
 
 Pipeline runs may select a specific `CliReleaseTag`; leaving it empty uses the release pinned in
 `cli-version.json`. Production publishing requires `DoEsrp=true`, while `SkipPublish=true`
 produces artifacts without publishing.
+
+## Changelog
+
+`CHANGELOG.md` ships with the extension and supplies the standard VS Code changelog view. It only
+holds published releases, starting at 0.4.0, and changes only through the release steps above.
+Contributors do not edit it.
+
+### Generating the release entry
+
+`start-vsc-release.ps1` generates notes from PRs merged since the previous release. It uses GitHub's
+release notes API with the categories and exclusions in `.github/release.yml`. The previous release
+is the newest `CHANGELOG.md` entry, identified by the tag `vsc-v<version>`. If that tag is missing,
+the script creates it at the head of `vsc-rel/v<version>` and pushes it with your Git credentials;
+this tag is the only thing the script pushes. Release branches may carry release-only commits, so
+the tag only needs history shared with `main`, not ancestry. Notes are generated before the
+`-Version` commit, because GitHub can only resolve commits that are already on origin.
+
+To preview the generated entry without creating anything, run
+`.\scripts\start-vsc-release.ps1 -DryRun`.
+
+### Category labels
+
+Generated notes are grouped by PR labels. `.github/workflows/label-prs.yml` applies them without
+manual work:
+
+- Labels from issues the PR closes (`Fixes #123`) are copied: `bug`, `enhancement`,
+  `documentation`, and `breaking-change`. Issue templates apply the first three when issues are
+  filed; an unlabeled issue falls back to its template title prefix (`[Bug]`, `[Feature]`,
+  `[Docs]`).
+- `.github/labeler.yml` labels `documentation` or `build` when every changed file is docs or
+  repository tooling.
+- The pr-lifecycle skill labels agent-created PRs when neither rule applies, and the PR opened by
+  `update-main-after-vsc-release.ps1` is labeled `skip-changelog`.
+
+Unlabeled PRs land under "Other Changes" and are sorted during curation. Add `skip-changelog` to
+omit a PR.
+
+### Curating the entry
+
+- Group under `### Added`, `### Changed`, and `### Fixed` (plus `### Breaking Changes` if needed).
+- Rewrite PR titles as short user-facing descriptions, keeping the absolute PR links.
+- Drop dependency bumps, version bumps, CI, pipeline, test, docs-only, and repository tooling
+  changes.
+
+Stable packaging requires dated, nonempty notes for the exact version. Development packaging
+includes the committed changelog without a new version entry or GitHub authentication. Packaging
+checks the VSIX contents and changelog asset before signing; never edit a signed VSIX.
 
 ## Azure Artifacts feeds
 
@@ -66,11 +119,15 @@ to `Code.exe` and use the same isolated extensions directory for installation an
 
 ## Release checks
 
+- [ ] Curate the generated entry on the release branch before pushing, then merge the PR opened
+      by `update-main-after-vsc-release.ps1`.
 - [ ] Run `npm run test:unit` and `npm test`.
 - [ ] Confirm `cli-version.json` names the WinApp CLI release intended for this extension release.
 - [ ] Run `.\scripts\download-cli.ps1` and confirm both `bin/win-x64/winapp.exe` and
       `bin/win-arm64/winapp.exe` are present.
-- [ ] Run `.\scripts\package-vsc.ps1 -Stable` and confirm the VSIX is created in `artifacts`.
+- [ ] On the release branch, run `.\scripts\package-vsc.ps1 -Stable` and confirm the VSIX is
+      created in `artifacts`. Stable packaging needs the release's changelog entry.
 - [ ] Leave `CliReleaseTag` empty to use `cli-version.json`, or set it only for an intentional
       release-candidate validation override.
 - [ ] Use `SkipPublish=true` when validating release artifacts without publishing them.
+- [ ] Install the packaged VSIX and confirm its extension details show the reviewed changelog.

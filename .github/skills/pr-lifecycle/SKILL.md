@@ -131,6 +131,15 @@ VSIX-size comment from `post-vsix-comment.yml` is CI output, not a status
 comment and not review feedback. Necessary replies to review feedback are still
 required; they are not status updates.
 
+Also set one **changelog category label**, which a request to create the PR
+authorizes. Category labels group the PR in the generated `CHANGELOG.md` (see
+`.github/release.yml`). `label-prs.yml` copies labels from issues the PR closes
+and labels docs-only or tooling-only diffs, so add one only when those do not
+apply: `enhancement` for new user-facing capability, `bug` for a user-visible
+fix, `breaking-change` for incompatible behavior, `documentation` or `build` for
+docs or repository tooling, or `skip-changelog` for changes users should not see.
+Link the issue a PR fixes with a closing keyword (`Fixes #123`) in the body.
+
 Keep operational details in a durable session checkpoint: PR URL/number,
 head/base SHAs (and main/parent when relevant), review coverage, pending gates,
 blocker/owner/next step, and the configured wakeup or resume action. Do not commit

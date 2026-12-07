@@ -104,6 +104,10 @@ code --install-extension $vsix.FullName
 - Follow the checklist in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md).
 - Include tests and documentation updates when your change affects behavior or contributor workflows.
 - Prefer focused PRs that are easy to review.
+- Don't edit `CHANGELOG.md`; release notes are generated from merged PRs when the extension is
+  released. Link the issue a PR fixes (`Fixes #123`) so its `bug` or `enhancement` label is copied,
+  which groups the PR. Docs-only and tooling-only PRs are labeled automatically; add
+  `skip-changelog` to leave a PR out.
 
 ## Code of Conduct
 
