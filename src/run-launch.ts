@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { spawn } from 'child_process';
+import { parseBuildError } from './run-exit';
 import { createProgressLineReader, parseProcessIdFromJson, parseRunErrorFromJson, parseDevToolsAttachedFromJson, parseDevToolsUnavailableFromJson } from './run-options';
 import { classifyRunExit } from './run-exit';
 import { killProcessTree } from './process-tree';
@@ -71,6 +72,16 @@ export async function launchRunProcess(
 			// build progress shows up. Surfacing it turns a multi-minute blank
 			// wait into a live view.
 			const nextProgressMessage = createProgressLineReader();
+			// MSBuild repeats its errors in the summary; the first one is the one to name.
+			let buildError: string | undefined;
+			let partialLine = '';
+			const findBuildError = (text: string) => {
+				const lines = (partialLine + text).split(/\r?\n/);
+				partialLine = lines.pop() ?? '';
+				for (const line of lines) {
+					buildError ??= parseBuildError(line);
+				}
+			};
 
 			child.stdout!.on('data', (data: Buffer) => {
 				const text = data.toString();
@@ -95,6 +106,7 @@ export async function launchRunProcess(
 				outputChannel.append(text);
 				if (resolved) { return; }
 
+				if (!buildError) { findBuildError(text); }
 				const message = nextProgressMessage(text);
 				if (message) {
 					progress.report({ message });
@@ -109,7 +121,8 @@ export async function launchRunProcess(
 
 			child.on('close', (code) => {
 				if (resolved) { return; }
-				settle(() => reject(classifyRunExit({ code, cancelled, detail: parseRunErrorFromJson(stdout) })));
+				if (!buildError && partialLine) { buildError = parseBuildError(partialLine); }
+				settle(() => reject(classifyRunExit({ code, cancelled, detail: parseRunErrorFromJson(stdout), buildError })));
 			});
 		});
 	});

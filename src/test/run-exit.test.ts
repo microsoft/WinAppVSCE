@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import * as assert from 'node:assert';
-import { classifyRunExit, claimRunSession, DebugLaunchCancelled, endsRun, WinAppRunFailure } from '../run-exit';
+import { classifyRunExit, claimRunSession, DebugLaunchCancelled, endsRun, parseBuildError, WinAppRunFailure } from '../run-exit';
 
 /**
  * These three outcomes decide whether a user sees a red "Failed to launch and
@@ -75,5 +75,32 @@ describe('restart (one parent session, two runs)', () => {
 		assert.strictEqual(endsRun({ ...oldChild, configuration: { processId: '200' } }, parent, 200), true);
 		assert.strictEqual(endsRun({ id: 'p', configuration: {} }, parent, 200), true);
 		assert.strictEqual(endsRun({ id: 'x', parentSession: {}, configuration: { processId: 200 } }, parent, 200), false);
+	});
+});
+
+// Real lines from a failed `winapp run --json` build of the test fixture.
+describe('build failure message', () => {
+	it('names the first compiler error by file, position, code and message', () => {
+		assert.strictEqual(parseBuildError(
+			"C:\\Temp\\app\\DevToolsDetailsPage.xaml.cs(37,35): error CS1525: Invalid expression term ';' [C:\\Temp\\app\\SmokeFixture.csproj]"),
+			"DevToolsDetailsPage.xaml.cs(37,35): error CS1525: Invalid expression term ';'");
+		assert.strictEqual(parseBuildError(
+			"C:\\Temp\\app\\DevToolsDetailsPage.xaml(9,10): XamlCompiler error WMC0001: Unknown type 'UpperCaseConverter' [C:\\Temp\\app\\SmokeFixture.csproj]"),
+			"DevToolsDetailsPage.xaml(9,10): error WMC0001: Unknown type 'UpperCaseConverter'");
+		assert.strictEqual(parseBuildError('MSBUILD : error MSB1009: Project file does not exist.'),
+			'error MSB1009: Project file does not exist.');
+	});
+
+	it('ignores warnings, progress and the error summary', () => {
+		for (const line of ['    3 Error(s)', "C:\\a\\b.cs(1,1): warning CS0168: unused [x.csproj]", 'Build FAILED.', '']) {
+			assert.strictEqual(parseBuildError(line), undefined, line);
+		}
+	});
+
+	it('the toast gives the CLI reason and the first error', () => {
+		const error = classifyRunExit({ code: 1, cancelled: false, detail: 'Build failed (exit code 1).',
+			buildError: "Page.xaml.cs(37,35): error CS1525: Invalid expression term ';'" });
+		assert.ok(error instanceof WinAppRunFailure);
+		assert.strictEqual(error.message, "Build failed (exit code 1). Page.xaml.cs(37,35): error CS1525: Invalid expression term ';'");
 	});
 });
