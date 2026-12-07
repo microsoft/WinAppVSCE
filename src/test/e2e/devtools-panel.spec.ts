@@ -660,6 +660,22 @@ test('the fixture app source is committed without build output @winui-app', asyn
     expect(fs.existsSync(path.join(FIXTURE_APP_DIR, 'DevToolsPage.xaml'))).toBe(true);
 });
 
+test('Restore original of a XAML value clears the changed marker @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureHeading', 'Text');
+    const box = row.locator('input[aria-label="Text"]');
+    await box.fill('G11 edit');
+    await box.press('Enter');
+    await expect(async () => { expect(liveValue('FixtureHeading', 'Text')).toBe('G11 edit'); }).toPass({ timeout: 15_000 });
+    await row.getByRole('button', { name: 'Restore original value of Text' }).click();
+    await expect(async () => {
+        const parsed = JSON.parse(readLiveProperty('FixtureHeading', 'Text')) as { properties?: { value?: string; valueSource?: string }[] };
+        expect(parsed.properties?.[0]).toMatchObject({ value: 'DevTools Fixture', valueSource: 'Local' });
+    }).toPass({ timeout: 15_000 });
+    await expect(row.locator('.pdot')).toBeHidden({ timeout: 15_000 });
+});
+
 // Leaves a second window open, so it runs after the tests that read the main window.
 test('the window switcher shows a second window\u2019s tree @winui-app', async () => {
     test.setTimeout(180_000);
