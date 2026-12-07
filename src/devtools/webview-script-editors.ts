@@ -241,7 +241,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
 
         const derived = buildDerived(prop, payload);
         if (derived) { card.appendChild(derived); }
-        if (prop.binding || bindingReplaced(prop)) { card.appendChild(buildDiagnosis(prop, payload)); }
+        if (prop.binding || bindingReplacedHere(payload.handle, prop)) { card.appendChild(buildDiagnosis(prop, payload)); }
         return card;
     }
 
@@ -402,7 +402,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         host.appendChild(caption('BINDING', true));
 
         // A live write leaves nothing to diagnose; only Restore applies, as in the native window.
-        const replaced = bindingReplaced(prop);
+        const replaced = bindingReplacedHere(payload.handle, prop);
         const info = replaced ? null : state.bindings[prop.name];
         if (replaced) {
             host.appendChild(note('A live edit replaced this binding; its source no longer updates ' + prop.name + '.'));

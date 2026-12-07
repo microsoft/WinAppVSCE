@@ -819,6 +819,8 @@ export const PROPERTIES_FRAGMENT = `
             wasSet: sourceIsSetHere(prop.valueSource) || isAuthored(prop),
             editKind: prop.editKind,
             writeType: prop.writeType || prop.valueType,
+            // A live binding (XAML or C#) is what Restore original must bring back, not its last value.
+            bound: !!prop.binding || prop.authoredKind === 'binding' || prop.authoredKind === 'xBind',
             // Resource and binding edits are undone by the engine's own steps, not by writing the old text.
             engine: !!engine,
         };
@@ -836,8 +838,7 @@ export const PROPERTIES_FRAGMENT = `
         const record = state.edited[key];
         // An undo run while an edit is still on its way could land before it and leave that edit in place.
         if (!record || (record.engine && state.editsInFlight[key])) { return; }
-        // A literal over an authored binding: the original is the binding, not its last value.
-        if (!record.engine && bindingReplaced(prop)) {
+        if (!record.engine && (record.bound || bindingReplaced(prop))) {
             vscode.postMessage({
                 type: 'restoreBinding', handle: handle, name: prop.name, confirm: state.restoreConfirm === prop.name,
             });
@@ -904,6 +905,13 @@ export const PROPERTIES_FRAGMENT = `
                 vscode.postMessage({ type: 'resolveResource', handle: payload.handle, name: prop.name });
             }
         }
+    }
+
+    /** Also a binding set in C#, which only this panel's own edit record remembers. */
+    function bindingReplacedHere(handle, prop) {
+        const record = state.edited[editKey(handle, prop.name)];
+        return bindingReplaced(prop) || !!(record && record.bound && !record.engine
+            && !prop.binding && prop.valueSource === 'DevTools');
     }
 
     /** A live write took over an authored binding, so only Restore binding applies. */

@@ -147,6 +147,30 @@ test('Restore original over a replaced binding restores the binding, not its old
     assert.deepEqual(h.posted, [{ type: 'restoreBinding', handle: LIVE_PROPS.handle, name: 'Text', confirm: false }]);
 });
 
+test('Restore original over a binding set in C# restores the binding, and Restore binding is offered', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    // No authoredKind: the binding came from SetBinding in code, so only the live row knows about it.
+    const text = (over: Record<string, unknown>) => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Text', value: 'Bound title', valueType: 'System.String', editKind: 'text', writeType: 'String', ...over }] } }) as unknown as ExtensionToWebviewMessage;
+    h.send(text({ valueSource: 'Binding', binding: '{Binding Title}' }));
+    h.expandAllProps();
+    h.pickDrop('Kind of value for Text', 'literal');
+    const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
+    input.value = 'literal';
+    input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Apply') as HTMLElement).click();
+    assert.ok(h.posted.some(m => m.type === 'setProperty' && m.value === 'literal'));
+    h.send(text({ value: 'literal', valueSource: 'DevTools' }));
+
+    const buttons = () => [...h.doc.querySelectorAll('#props-viewport button')].map(b => b.textContent);
+    assert.ok(buttons().includes('Restore binding'), 'the replaced binding can be restored on its own');
+    h.posted.length = 0;
+    (h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Text"]') as HTMLElement).click();
+    assert.deepEqual(h.posted, [{ type: 'restoreBinding', handle: LIVE_PROPS.handle, name: 'Text', confirm: false }]);
+});
+
 test('a refused value is explained under its editor until the next write', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());
