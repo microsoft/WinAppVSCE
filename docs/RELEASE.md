@@ -5,6 +5,8 @@ concerns are documented and accepted rather than left as inline TODOs in the pip
 
 ## Release steps
 
+Agents follow these steps through the [release skill](../.github/skills/release/SKILL.md).
+
 1. **Check the last published version.** Run `npx vsce show Microsoft-WinAppCLI.winapp --json` and
    confirm it matches the newest version entry in `CHANGELOG.md`.
 2. **Prepare the release branch:** from an authenticated, clean `main`, run
