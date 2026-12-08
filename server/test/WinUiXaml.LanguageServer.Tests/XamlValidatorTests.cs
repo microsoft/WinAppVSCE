@@ -33,6 +33,7 @@ public class XamlValidatorTests
                 public ConvertibleWidth ConvertibleWidth { get; set; }
                 public Microsoft.UI.Xaml.Data.BindingMode Mode { get; set; }
                 public string Text { get; set; } = "";
+                public static string StaticTitle { get; } = "";
                 public ushort Code { get; set; }
                 private string SecretText { get; } = "";
                 private char Letter { get; } = 'A';
@@ -2806,11 +2807,44 @@ public class XamlValidatorTests
     [InlineData("""Text="{x:Bind Format(&apos;a,b&apos;)}" """)]
     [InlineData("""Text="{x:Bind Format('a^',b^'c')}" """)]
     [InlineData("""Text="{x:Bind local:BindStatics.ReferenceEquals(Child, Child)}" """)]
+    [InlineData("""Text="{x:Bind Format(&quot;Hi!&quot;)}" """)]
+    [InlineData("""Text="{x:Bind Format(&apos;Hi!&apos;)}" """)]
     public void ValidFunctionCalls_AreNotReported(string attribute)
     {
         Assert.DoesNotContain(Validate(Page(attribute)), d => d.Code is
             XamlValidator.UnknownBindMemberCode or
-            XamlValidator.InvalidBindFunctionCode);
+            XamlValidator.InvalidBindFunctionCode or
+            XamlValidator.InvalidBindSyntaxCode);
+    }
+
+    // WinUI resolves a cast operand and a bare static member against the bind root (#355).
+    [Theory]
+    [InlineData("""Text="{x:Bind (local:Formatter)Child.Name}" """, false)]
+    [InlineData("""Text="{x:Bind StaticTitle}" """, false)]
+    [InlineData("""Text="{x:Bind (local:Formatter)Child.Nope}" """, true)]
+    [InlineData("""Text="{x:Bind (local:Formatter)Nope}" """, true)]
+    public void CastOperandsAndStaticRootMembers_ResolveAgainstTheRoot(string attribute, bool invalid)
+    {
+        var diagnostics = Validate(Page(attribute));
+        if (invalid)
+        {
+            AssertErrorSurvivesErrorsOnly(diagnostics, XamlValidator.UnknownBindMemberCode);
+        }
+        else
+        {
+            Assert.DoesNotContain(diagnostics, d => d.Code == XamlValidator.UnknownBindMemberCode);
+        }
+    }
+
+    [Fact]
+    public void OwnerQualifiedEvent_IsNotReportedButAnOwnerQualifiedTypoIs()
+    {
+        Assert.DoesNotContain(
+            Validate(Page("""Page.Clicked="OnClick" """)),
+            d => d.Code == XamlValidator.UnknownAttachedPropertyCode);
+        AssertErrorSurvivesErrorsOnly(
+            Validate(Page("""Page.Clickd="OnClick" """)),
+            XamlValidator.UnknownAttachedPropertyCode);
     }
 
     [Fact]

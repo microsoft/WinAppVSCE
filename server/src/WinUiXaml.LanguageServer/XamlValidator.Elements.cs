@@ -416,6 +416,13 @@ internal static partial class XamlValidator
             return;
         }
 
+        // Likewise for an ordinary event named through its owner, such as FrameworkElement.Loaded.
+        if (XamlTypeSystem.IsAssignableTo(elementType, owner) &&
+            typeSystem.FindAttributeMember(owner, memberName) is { Kind: XamlMemberKind.Event })
+        {
+            return;
+        }
+
         var memberType = typeSystem.GetAttachedMemberType(
             owner,
             memberName,

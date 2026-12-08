@@ -61,13 +61,31 @@ internal static partial class XamlValidator
             return;
         }
 
-        // Validate cast paths only when the target type is unambiguous.
+        // WinUI casts the whole path's result, so the operand is looked up on the bind root first.
         if (TryGetCastPath(path, out var castTypeName, out var castMembers, out var castMemberOffset))
         {
-            if (ResolveTypeName(castTypeName, scope, typeSystem) is { } castType)
+            var castSegments = castMembers.SplitBindPath();
+            int castBracket = castSegments[0].IndexOf('[');
+            var castFirst = (castBracket < 0 ? castSegments[0] : castSegments[0].Substring(0, castBracket)).Trim();
+            if (typeSystem.GetBindableMembers(bindRoot, allowRootNonPublic, pageClass)
+                    .Any(m => string.Equals(m.Name, castFirst, System.StringComparison.Ordinal)))
             {
                 ValidateMemberChain(
-                    castType, castMembers.SplitBindPath(), castMemberOffset, valueSpan,
+                    bindRoot, castSegments, castMemberOffset, valueSpan,
+                    skipFirst: false, allowRootNonPublic, pageClass,
+                    typeSystem, doc, diagnostics);
+            }
+            else if (castFirst.Length > 0 &&
+                     (XamlSemanticFacts.FindNamedElementInScope(doc, attribute.Parent, castFirst, typeSystem) is not null ||
+                      typeSystem.GetBindableStaticMembers(bindRoot, pageClass)
+                          .Any(m => string.Equals(m.Name, castFirst, System.StringComparison.Ordinal))))
+            {
+                // A named element or static root member: valid operand, tail not checked here.
+            }
+            else if (ResolveTypeName(castTypeName, scope, typeSystem) is { } castType)
+            {
+                ValidateMemberChain(
+                    castType, castSegments, castMemberOffset, valueSpan,
                     skipFirst: false, includeRootNonPublic: false, pageClass,
                     typeSystem, doc, diagnostics);
             }
@@ -149,6 +167,13 @@ internal static partial class XamlValidator
             ValidateBindFunctionArgs(
                 path, valueSpan, attribute, scope, bindRoot, pageClass, allowRootNonPublic,
                 typeSystem, doc, diagnostics);
+            return;
+        }
+
+        // WinUI also resolves an unqualified static member of the root ({x:Bind StaticTitle}).
+        if (typeSystem.GetBindableStaticMembers(bindRoot, pageClass)
+            .Any(m => string.Equals(m.Name, segment, System.StringComparison.Ordinal)))
+        {
             return;
         }
 

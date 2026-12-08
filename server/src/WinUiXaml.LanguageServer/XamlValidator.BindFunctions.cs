@@ -169,18 +169,25 @@ internal static partial class XamlValidator
             {
                 if (current is '\\' or '^')
                 {
-                    index++;
+                    // Skip the escaped character, including an encoded quote such as ^&apos;.
+                    index += index + 1 < text.Length &&
+                        XamlParser.TryReadQuote(text, index + 1, text.Length, out _, out int escaped)
+                            ? escaped
+                            : 1;
                 }
-                else if (current == quote)
+                else if (XamlParser.TryReadQuote(text, index, text.Length, out char closing, out int closingLength) &&
+                         closing == quote)
                 {
                     quote = '\0';
+                    index += closingLength - 1;
                 }
                 continue;
             }
 
-            if (current is '\'' or '"')
+            if (XamlParser.TryReadQuote(text, index, text.Length, out char opening, out int openingLength))
             {
-                quote = current;
+                quote = opening;
+                index += openingLength - 1;
             }
             else if (current == target)
             {
