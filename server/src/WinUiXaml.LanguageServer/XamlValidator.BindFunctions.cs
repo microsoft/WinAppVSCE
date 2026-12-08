@@ -228,20 +228,27 @@ internal static partial class XamlValidator
             char current = path[index];
             if (quote != '\0')
             {
-                if (current == '\\')
+                if (current is '\\' or '^')
                 {
-                    index++;
+                    // Skip the escaped character, including an encoded quote such as ^&apos;.
+                    index += index + 1 < path.Length &&
+                        XamlParser.TryReadQuote(path, index + 1, path.Length, out _, out int escaped)
+                            ? escaped
+                            : 1;
                 }
-                else if (current == quote)
+                else if (XamlParser.TryReadQuote(path, index, path.Length, out char closing, out int closingLength) &&
+                         closing == quote)
                 {
                     quote = '\0';
+                    index += closingLength - 1;
                 }
                 continue;
             }
 
-            if (current is '\'' or '"')
+            if (XamlParser.TryReadQuote(path, index, path.Length, out char opening, out int openingLength))
             {
-                quote = current;
+                quote = opening;
+                index += openingLength - 1;
             }
             else if (current == '[')
             {
@@ -353,7 +360,7 @@ internal static partial class XamlValidator
                 receiverType,
                 includeReceiverNonPublic,
                 accessWithin)
-            : typeSystem.GetBindableStaticMembers(receiverType, accessWithin)
+            : typeSystem.GetBindableStaticMembers(receiverType, accessWithin, includeObject: true)
                 .OfType<IMethodSymbol>())
         .Where(method => string.Equals(method.Name, functionName, StringComparison.Ordinal));
 

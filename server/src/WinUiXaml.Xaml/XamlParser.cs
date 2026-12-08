@@ -698,12 +698,15 @@ namespace WinUiXaml.Xaml
         private bool StartsWithAt(int p, int limit, string s) =>
             p + s.Length <= limit && string.CompareOrdinal(_text, p, s, 0, s.Length) == 0;
 
+        private bool TryReadQuote(int p, int limit, out char quote, out int length) =>
+            TryReadQuote(_text, p, limit, out quote, out length);
+
         /// <summary>Reads a quote written literally, as &amp;apos;/&amp;quot;, or as a decimal or hex character reference.</summary>
-        private bool TryReadQuote(int p, int limit, out char quote, out int length)
+        public static bool TryReadQuote(string text, int p, int limit, out char quote, out int length)
         {
             quote = '\0';
             length = 0;
-            char c = _text[p];
+            char c = text[p];
             if (c == '\'' || c == '"')
             {
                 quote = c;
@@ -716,20 +719,20 @@ namespace WinUiXaml.Xaml
                 return false;
             }
 
-            if (StartsWithAt(p, limit, "&apos;") || StartsWithAt(p, limit, "&quot;"))
+            if (StartsWithAt(text, p, limit, "&apos;") || StartsWithAt(text, p, limit, "&quot;"))
             {
-                quote = _text[p + 1] == 'a' ? '\'' : '"';
+                quote = text[p + 1] == 'a' ? '\'' : '"';
                 length = 6;
                 return true;
             }
 
-            if (!StartsWithAt(p, limit, "&#"))
+            if (!StartsWithAt(text, p, limit, "&#"))
             {
                 return false;
             }
 
             int i = p + 2;
-            bool hex = i < limit && (_text[i] == 'x' || _text[i] == 'X');
+            bool hex = i < limit && (text[i] == 'x' || text[i] == 'X');
             if (hex)
             {
                 i++;
@@ -737,14 +740,14 @@ namespace WinUiXaml.Xaml
 
             int digitsStart = i;
             int value = 0;
-            while (i < limit && (hex ? Uri.IsHexDigit(_text[i]) : _text[i] >= '0' && _text[i] <= '9'))
+            while (i < limit && (hex ? Uri.IsHexDigit(text[i]) : text[i] >= '0' && text[i] <= '9'))
             {
                 // Saturate so long zero-padded references stay overflow-safe without being rejected.
-                value = Math.Min((value * (hex ? 16 : 10)) + (hex ? Uri.FromHex(_text[i]) : _text[i] - '0'), 0x110000);
+                value = Math.Min((value * (hex ? 16 : 10)) + (hex ? Uri.FromHex(text[i]) : text[i] - '0'), 0x110000);
                 i++;
             }
 
-            if (i == digitsStart || i >= limit || _text[i] != ';' || (value != '\'' && value != '"'))
+            if (i == digitsStart || i >= limit || text[i] != ';' || (value != '\'' && value != '"'))
             {
                 return false;
             }
@@ -753,6 +756,9 @@ namespace WinUiXaml.Xaml
             length = i + 1 - p;
             return true;
         }
+
+        private static bool StartsWithAt(string text, int p, int limit, string s) =>
+            p + s.Length <= limit && string.CompareOrdinal(text, p, s, 0, s.Length) == 0;
 
         // ---- comments / cdata / pi --------------------------------------------------
 

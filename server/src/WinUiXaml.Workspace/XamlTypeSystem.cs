@@ -1163,7 +1163,7 @@ namespace WinUiXaml.Workspace
             left.Parameters.Zip(right.Parameters).All(pair =>
                 SymbolEqualityComparer.Default.Equals(pair.First.Type, pair.Second.Type));
 
-        public IEnumerable<ISymbol> GetBindableStaticMembers(ITypeSymbol? type, ISymbol? accessWithin = null)
+        public IEnumerable<ISymbol> GetBindableStaticMembers(ITypeSymbol? type, ISymbol? accessWithin = null, bool includeObject = false)
         {
             if (type is null)
             {
@@ -1171,7 +1171,11 @@ namespace WinUiXaml.Workspace
             }
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var current in SelfAndBases(type))
+            // SelfAndBases stops before object; qualified calls such as local:Page.ReferenceEquals still reach it.
+            var types = includeObject && type.TypeKind != TypeKind.Interface
+                ? SelfAndBases(type).Append(_compilation.GetSpecialType(SpecialType.System_Object))
+                : SelfAndBases(type);
+            foreach (var current in types)
             {
                 var members = current.GetMembers()
                     .Where(member =>

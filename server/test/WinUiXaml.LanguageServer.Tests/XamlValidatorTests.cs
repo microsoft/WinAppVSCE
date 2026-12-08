@@ -2791,9 +2791,26 @@ public class XamlValidatorTests
     [InlineData("""Text="{x:Bind BindStatics.Nope}" """, XamlValidator.UnknownBindMemberCode)]
     [InlineData("""Text="{x:Bind Child.MemberwiseClone()}" """, XamlValidator.InvalidBindFunctionCode)]
     [InlineData("""Text="{x:Bind Format(Child, Child)}" """, XamlValidator.InvalidBindFunctionCode)]
+    [InlineData("""Text="{x:Bind local:BindStatics.Nope(Child)}" """, XamlValidator.InvalidBindFunctionCode)]
     public void UnknownMembers_AreErrorsThatSurviveErrorsOnly(string attribute, string code)
     {
         AssertErrorSurvivesErrorsOnly(Validate(Page(attribute)), code);
+    }
+
+    // Calls the WinUI compiler accepts must stay silent now that these codes are errors (#355).
+    [Theory]
+    [InlineData("""Text="{x:Bind ToString()}" """)]
+    [InlineData("""Text="{x:Bind GetHashCode()}" """)]
+    [InlineData("""Text="{x:Bind Equals(Child)}" """)]
+    [InlineData("""Text="{x:Bind Format(&quot;a,b&quot;)}" """)]
+    [InlineData("""Text="{x:Bind Format(&apos;a,b&apos;)}" """)]
+    [InlineData("""Text="{x:Bind Format('a^',b^'c')}" """)]
+    [InlineData("""Text="{x:Bind local:BindStatics.ReferenceEquals(Child, Child)}" """)]
+    public void ValidFunctionCalls_AreNotReported(string attribute)
+    {
+        Assert.DoesNotContain(Validate(Page(attribute)), d => d.Code is
+            XamlValidator.UnknownBindMemberCode or
+            XamlValidator.InvalidBindFunctionCode);
     }
 
     [Fact]
