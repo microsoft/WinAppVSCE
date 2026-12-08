@@ -14,6 +14,7 @@ import {
     removeNamespaceIfUnused,
     swapAdjacentElements,
     findNthApplicationRegion,
+    findTagEnd,
     detectIndent,
     getCapabilityElementInfo,
 } from './xml-utils';
@@ -769,25 +770,50 @@ export function removeVisualAsset(xmlText: string, appIndex: number, veField: st
         return result;
     }
 
-    if (veField === 'badgeLogo') {
-        // Remove the entire LockScreen element
-        const lsPattern = /[ \t]*<[a-zA-Z0-9]*:?LockScreen\b[^>]*?\/?>[^\n]*\r?\n?/s;
-        const lsMatch = lsPattern.exec(appXml);
-        if (!lsMatch) { return xmlText; }
-        const absPos = appRegion.start + lsMatch.index;
-        return xmlText.substring(0, absPos) + xmlText.substring(absPos + lsMatch[0].length);
-    }
-
-    if (veField === 'splashScreenImage') {
-        // Remove the entire SplashScreen element
-        const ssPattern = /[ \t]*<[a-zA-Z0-9]*:?SplashScreen\b[^>]*?\/?>[^\n]*\r?\n?/s;
-        const ssMatch = ssPattern.exec(appXml);
-        if (!ssMatch) { return xmlText; }
-        const absPos = appRegion.start + ssMatch.index;
-        return xmlText.substring(0, absPos) + xmlText.substring(absPos + ssMatch[0].length);
+    if (veField === 'badgeLogo' || veField === 'splashScreenImage') {
+        // Remove the LockScreen / SplashScreen child of this app's VisualElements, leaving anything
+        // else on its line. Found structurally so look-alike names elsewhere are never matched.
+        const localName = veField === 'badgeLogo' ? 'LockScreen' : 'SplashScreen';
+        const visualElements = findChildByLocalName(xmlText, appRegion, 'VisualElements');
+        const target = visualElements ? findChildByLocalName(xmlText, visualElements, localName) : null;
+        if (!target) { return xmlText; }
+        return removeElementSpan(xmlText, target.start, target.end);
     }
 
     return xmlText;
+}
+
+/** The first direct child element of `parent` whose local name is `localName`. */
+function findChildByLocalName(
+    xml: string, parent: { start: number; end: number }, localName: string,
+): { start: number; end: number } | null {
+    const openEnd = findTagEnd(xml, parent.start);
+    if (openEnd < 0 || xml[openEnd - 1] === '/') { return null; }
+    const closeStart = xml.lastIndexOf('</', parent.end - 1);
+    if (closeStart <= openEnd) { return null; }
+    const namePattern = new RegExp(`^<(?:[^\\s/>:]+:)?${escapeRegex(localName)}(?=[\\s/>])`);
+    return findDirectChildElementBounds(xml, openEnd + 1, closeStart)
+        .find(child => namePattern.test(xml.substring(child.start, child.end))) ?? null;
+}
+
+/**
+ * Removes [start, end) with its surrounding spaces. The whole line goes only when nothing else
+ * is on it, so a comment or element sharing the line is kept intact.
+ */
+function removeElementSpan(xml: string, start: number, end: number): string {
+    let before = start;
+    while (before > 0 && (xml[before - 1] === ' ' || xml[before - 1] === '\t')) { before--; }
+    let after = end;
+    while (after < xml.length && (xml[after] === ' ' || xml[after] === '\t')) { after++; }
+    const atLineStart = before === 0 || xml[before - 1] === '\n';
+    const atLineEnd = after === xml.length || xml[after] === '\r' || xml[after] === '\n';
+    if (atLineStart && atLineEnd) {
+        if (xml[after] === '\r') { after++; }
+        if (xml[after] === '\n') { after++; }
+        return xml.substring(0, before) + xml.substring(after);
+    }
+    // Keep the line's indentation when the element starts it; otherwise drop the spaces before it.
+    return atLineStart ? xml.substring(0, start) + xml.substring(after) : xml.substring(0, before) + xml.substring(end);
 }
 
 // ─── Re-exports from split files ────────────────────────────────────
