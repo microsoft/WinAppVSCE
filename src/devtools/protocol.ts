@@ -318,6 +318,7 @@ export const USED_METHODS = [
     'Selection.disarm',
     'Selection.enable',
     'Focus.enable',
+    'Focus.disable',
     'HotReload.setProperty',
     'HotReload.clearProperty',
     'Comment.list',

@@ -185,7 +185,7 @@ test('a pick shows the element in the panel, then the app goes back to normal', 
     assert.deepEqual(engine.received.find(m => m.method === 'Selection.select')?.params, { handle: '0', owner: 'fake-owner-token' });
 });
 
-test('Track keyboard focus boxes the focused element, and turning it off clears the box', async t => {
+test('the app follows keyboard focus only while Track keyboard focus is on', async t => {
     const pid = 851000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
     t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
@@ -193,15 +193,19 @@ test('Track keyboard focus boxes the focused element, and turning it off clears 
     const panel = panels.at(-1)!;
     panel.receive({ type: 'ready' });
     await until(() => panel.messages.some(m => m.type === 'comments'));
-    engine.emit('Focus.changed', { handle: 'ignored', origin: null, generation: 1 });
-    await new Promise(resolve => setTimeout(resolve, 200));
-    assert.ok(!engine.received.some(m => m.method === 'Overlay.highlight'), 'focus is not boxed while tracking is off');
+    // The engine boxes every focused (so every clicked) element while anyone subscribes to Focus.
+    const focusCalls = () => engine.received.filter(m => m.method.startsWith('Focus.') || m.method === 'Selection.select')
+        .map(m => m.method === 'Selection.select' ? `select ${m.params.handle}` : m.method);
+    assert.deepEqual(focusCalls(), []);
+
     panel.receive({ type: 'toggleFocusTracking', armed: true });
-    engine.emit('Focus.changed', { handle: 'focused', origin: null, generation: 2 });
-    await until(() => engine.received.some(m => m.method === 'Overlay.highlight'));
+    await until(() => focusCalls().length === 1);
+    engine.emit('Focus.changed', { handle: 'focused', origin: null, generation: 1 });
+    await until(() => panel.messages.some(m => m.type === 'focusChanged' && m.handle === 'focused'));
+
     panel.receive({ type: 'toggleFocusTracking', armed: false });
-    await until(() => engine.received.filter(m => m.method === 'Overlay.highlight').length === 2);
-    assert.deepEqual(engine.received.filter(m => m.method === 'Overlay.highlight').map(m => m.params.handle), ['focused', '0']);
+    await until(() => focusCalls().length === 3);
+    assert.deepEqual(focusCalls(), ['Focus.enable', 'Focus.disable', 'select 0']);
 });
 
 test('expanding a truncated node fetches its children and surfaces subtree failures', async t => {

@@ -40,6 +40,7 @@ const DEFAULT_METHODS = [
     'Overlay.highlight',
     'Overlay.enable',
     'Focus.enable',
+    'Focus.disable',
     'Layout.get',
     'Source.get',
     'Binding.diagnose',

@@ -465,6 +465,7 @@ export class DevToolsPanel {
         }
 
         this.connected = true;
+        this.focusTracking = false;
         this.postConnected(this.client);
 
         this.registerEventHandlers(this.client);
@@ -522,6 +523,11 @@ export class DevToolsPanel {
 
     /** The webview was reloaded (moved into a new window), so its page starts empty; the connection did not. */
     private async resendState(client: DevToolsClient): Promise<void> {
+        // The reloaded page starts with Track keyboard focus off.
+        if (this.focusTracking) {
+            this.focusTracking = false;
+            await stopFollowingFocus(client);
+        }
         this.postConnected(client);
         this.lastSurfacesJson = '';
         this.lastLayoutJson = '';
@@ -636,7 +642,6 @@ export class DevToolsPanel {
             const focus = payload as { handle?: string; type?: string; name?: string };
             if (!focus?.handle) { return; }
             this.selectedHandle = focus.handle;
-            void client.trySend('Overlay.highlight', { handle: focus.handle, owner: client.ownerToken });
             // The engine names the element; a tree row is the fallback for builds that don't.
             const node = findTreeNode(this.lastTree, focus.handle);
             this.post({
@@ -1125,10 +1130,10 @@ export class DevToolsPanel {
                 return;
 
             case 'toggleFocusTracking':
+                if (message.armed === this.focusTracking) { return; }
                 this.focusTracking = message.armed;
-                if (!message.armed && client) {
-                    await client.trySend('Overlay.highlight', { handle: NO_HIGHLIGHT, owner: client.ownerToken });
-                }
+                if (!client) { return; }
+                if (message.armed) { await client.trySend('Focus.enable', {}); } else { await stopFollowingFocus(client); }
                 return;
 
             case 'layoutExpanded':
@@ -1340,6 +1345,10 @@ export class DevToolsPanel {
         if (this.client) {
             const client = this.client;
             this.client = undefined;
+            if (this.focusTracking) {
+                this.focusTracking = false;
+                void stopFollowingFocus(client);
+            }
             if (keepInspector && this.connected && this.processId !== undefined) {
                 DevToolsPanel.standBy(this.processId, client, this.sourceRoot, this.extensionUri);
             } else {
@@ -1355,4 +1364,13 @@ export class DevToolsPanel {
         this.disposables.length = 0;
         this.panel.dispose();
     }
+}
+
+/**
+ * While any client subscribes to Focus, the engine selects and boxes each element that takes keyboard focus,
+ * clicks included. So the panel subscribes only during Track keyboard focus, and clears the box when it stops.
+ */
+async function stopFollowingFocus(client: DevToolsClient): Promise<void> {
+    await client.trySend('Focus.disable', {});
+    await client.trySend('Selection.select', { handle: NO_HIGHLIGHT, owner: client.ownerToken });
 }

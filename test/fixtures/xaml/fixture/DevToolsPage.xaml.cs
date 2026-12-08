@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace SmokeFixture;
@@ -28,4 +29,7 @@ public sealed partial class DevToolsPage : Page, INotifyPropertyChanged
         InitializeComponent();
         DataContext = this;
     }
+
+    /// <summary>Moves keyboard focus from inside the app, which works while its window is in the background.</summary>
+    private void OnFixtureButton_Click(object sender, RoutedEventArgs e) => FixtureTwoWayBox.Focus(FocusState.Programmatic);
 }

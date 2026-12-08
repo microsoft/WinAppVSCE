@@ -195,8 +195,8 @@ export class DevToolsClient extends EventEmitter {
      * the engine does not advertise are skipped silently.
      */
     async enableEventStreams(): Promise<void> {
-        for (const method of ['VisualTree.enable', 'Property.enable', 'Selection.enable', 'Overlay.enable', 'Focus.enable',
-            'Comment.enable', 'Surface.enable']) {
+        for (const method of ['VisualTree.enable', 'Property.enable', 'Selection.enable', 'Overlay.enable', 'Comment.enable',
+            'Surface.enable']) {
             await this.trySend(method, {});
         }
     }

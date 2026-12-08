@@ -203,6 +203,18 @@ test('a clicked tree row is unboxed once the pointer leaves the tree @winui-app'
     await frame.locator('#filter').fill('');
 });
 
+test('moving focus in the app boxes nothing while Track keyboard focus is off @winui-app', async () => {
+    test.setTimeout(120_000);
+    await devToolsFrame();
+    await waitForOverlayState(s => s.highlightHandle === NO_HIGHLIGHT);
+
+    // Clicking in the app moves keyboard focus, which the engine boxes while the panel follows focus.
+    // FixtureButton focuses the TextBox from inside the app, since this window may be in the background.
+    invokeInApp('FixtureButton');
+    await new Promise(resolve => setTimeout(resolve, 2_000));
+    expect(readOverlayState()?.highlightHandle).toBe(NO_HIGHLIGHT);
+});
+
 test('the tree contains the fixture app element names @winui-app', async () => {
     test.setTimeout(120_000);
 

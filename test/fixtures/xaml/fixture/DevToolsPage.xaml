@@ -14,7 +14,7 @@
         <StackPanel x:Name="FixturePanel" Margin="24" Spacing="12">
             <TextBlock x:Name="FixtureHeading" Text="DevTools Fixture" FontSize="24" />
             <TextBlock x:Name="FixtureBoundLabel" Text="{Binding Title, Mode=OneWay}" />
-            <Button x:Name="FixtureButton" Content="Fixture Button" />
+            <Button x:Name="FixtureButton" Content="Fixture Button" Click="OnFixtureButton_Click" />
             <TextBlock x:Name="FixtureResourceLabel" Text="Resource" Foreground="{StaticResource FixtureAccentBrush}" />
             <TextBox x:Name="FixtureTwoWayBox" Text="{Binding Editable, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding ElementName=FixtureHeading}" />
             <TextBlock x:Name="FixtureEditableEcho" Text="{Binding Editable, Mode=OneWay}" />
