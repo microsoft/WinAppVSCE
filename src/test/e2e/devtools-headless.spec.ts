@@ -1,15 +1,16 @@
 /**
- * E2E: a `devTools: "headless"` launch keeps the app toolbar hidden while the VS Code panel
- * works. The engine shows the toolbar when the panel's first overlay call builds
- * it, so this pins the panel re-hiding it, against a real app and engine.
+ * E2E: a `devTools: "headless"` launch draws nothing in the app and opens no panel, as in the CLI.
+ * VS Code is still the app's inspector, so the toolbar (once shown) opens the panel, which explains headless.
  */
 
 import { test, expect } from '@playwright/test';
 import { spawnSync } from 'child_process';
+import * as path from 'path';
 import {
     launchVSCode,
     getWebviewFrameWaitingFor,
     dismissLateStartupDialogs,
+    runCommand,
     teardown,
     type VSCodeTestContext,
 } from './helpers';
@@ -19,7 +20,6 @@ import {
     cliSupportsDevTools,
     readOverlayState,
 } from './devtools-fixture';
-import { NO_HIGHLIGHT } from '../../devtools/overlay';
 import { RUN_EXIT_GRACE_MS } from '../../process-tree';
 
 test.describe.configure({ mode: 'serial' });
@@ -48,30 +48,44 @@ test.afterAll(async () => {
     await teardown(ctx);
 });
 
-test('a headless launch keeps the app toolbar hidden while the panel highlights @winui-app', async () => {
+function cli(...args: string[]): void {
+    const arch = process.arch === 'arm64' ? 'win-arm64' : 'win-x64';
+    const exe = path.resolve(__dirname, '..', '..', '..', 'bin', arch, 'winapp.exe');
+    const result = spawnSync(exe, [...args, '-a', 'SmokeFixture'], { encoding: 'utf-8', timeout: 60_000 });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+}
+
+test('a headless launch opens no panel; opened, it explains what is off until the toolbar is shown @winui-app', async () => {
     test.setTimeout(300_000);
     if (launchFailure) { test.skip(true, `DevTools E2E skipped: ${launchFailure}`); }
-    const frame = await getWebviewFrameWaitingFor(ctx!.page, '#tree-viewport', 240_000);
+    await expect.poll(() => readOverlayState()?.host, { timeout: 240_000 }).toBe('none');
+    const tab = ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' });
+    await ctx!.page.waitForTimeout(5_000);
+    await expect(tab).toHaveCount(0);
+
+    await runCommand(ctx!.page, 'WinApp: Show DevTools Panel');
+    const frame = await getWebviewFrameWaitingFor(ctx!.page, '#tree-viewport', 60_000);
     await dismissLateStartupDialogs(ctx!.page);
-    await expect(frame.locator('.tree-row').first()).toBeVisible({ timeout: 60_000 });
+    const notice = frame.locator('#headless-notice');
+    await expect(notice).toBeVisible({ timeout: 30_000 });
+    await expect(frame.locator('#btn-pick')).toBeDisabled();
 
-    await frame.locator('#filter').fill('FixtureHeading');
-    const row = frame.locator('.tree-row', { hasText: 'FixtureHeading' }).first();
-    await expect(row).toBeVisible({ timeout: 30_000 });
-    await row.hover();
-    await row.click();
+    await notice.locator('#btn-show-toolbar').click();
+    await expect.poll(() => readOverlayState()?.toolbarVisible, { timeout: 30_000 }).toBe(true);
+    await expect(notice).toBeHidden({ timeout: 30_000 });
+    await expect(frame.locator('#btn-pick')).toBeEnabled();
+});
 
-    // Highlighting builds the overlay; the toolbar must stay (or be put back) hidden.
-    const deadline = Date.now() + 30_000;
-    let state = readOverlayState();
-    while (Date.now() < deadline && !(state && state.highlightHandle !== NO_HIGHLIGHT && !state.toolbarVisible)) {
-        await new Promise(resolve => setTimeout(resolve, 500));
-        state = readOverlayState();
-    }
-    expect(state?.highlightHandle).not.toBe(NO_HIGHLIGHT);
-    expect(state?.toolbarVisible).toBe(false);
-
-    // Settle, then confirm nothing brought it back.
-    await new Promise(resolve => setTimeout(resolve, 3_000));
-    expect(readOverlayState()?.toolbarVisible).toBe(false);
+test('after a headless launch, the toolbar\'s Open DevTools opens the panel in VS Code @winui-app', async () => {
+    test.setTimeout(120_000);
+    if (launchFailure) { test.skip(true, `DevTools E2E skipped: ${launchFailure}`); }
+    const tab = ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' });
+    await tab.hover();
+    await tab.locator('.tab-actions .action-label').first().click();
+    await expect(tab).toHaveCount(0, { timeout: 30_000 });
+    cli('ui', 'invoke', 'DevToolsProtoInspect');
+    await expect(tab).toHaveCount(1, { timeout: 60_000 });
+    const result = spawnSync(path.resolve(__dirname, '..', '..', '..', 'bin', process.arch === 'arm64' ? 'win-arm64' : 'win-x64', 'winapp.exe'),
+        ['devtools', 'call', 'Window.getState', '-a', 'SmokeFixture', '--json'], { encoding: 'utf-8', timeout: 60_000 });
+    expect(JSON.parse(result.stdout).result?.open ?? JSON.parse(result.stdout).open).toBe(false);
 });

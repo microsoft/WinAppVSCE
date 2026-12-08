@@ -165,6 +165,8 @@ export const CORE_FRAGMENT = `
         surface: document.getElementById('surface'),
         focusNotice: document.getElementById('focus-notice'),
         treeNotice: document.getElementById('tree-notice'),
+        headlessNotice: document.getElementById('headless-notice'),
+        showToolbar: document.getElementById('btn-show-toolbar'),
         filter: document.getElementById('filter'),
         filterStatus: document.getElementById('filter-status'),
         treeHeader: document.getElementById('tree-header'),

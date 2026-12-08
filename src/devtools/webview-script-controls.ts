@@ -9,6 +9,7 @@ export const CONTROLS_FRAGMENT = `
     // ───────────────────────── controls ─────────────────────────
 
     el.statusDismiss.addEventListener('click', function () { setStatus(''); });
+    el.showToolbar.addEventListener('click', function () { vscode.postMessage({ type: 'showToolbar' }); });
 
     el.pick.addEventListener('click', function () {
         state.picking = !state.picking;

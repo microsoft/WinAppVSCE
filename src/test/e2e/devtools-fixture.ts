@@ -48,6 +48,8 @@ export interface OverlayState {
     highlightHandle: string;
     layoutAdornersOn: boolean;
     revision: number;
+    /** "none" until the in-app overlay is built (a headless app, until its toolbar is shown). */
+    host?: string;
 }
 
 /**

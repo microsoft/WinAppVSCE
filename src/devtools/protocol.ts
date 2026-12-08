@@ -312,7 +312,7 @@ export const USED_METHODS = [
     'Overlay.highlight',
     'Overlay.enable',
     'Overlay.getState',
-    'Overlay.hide',
+    'Overlay.show',
     'Selection.arm',
     'Selection.select',
     'Selection.disarm',

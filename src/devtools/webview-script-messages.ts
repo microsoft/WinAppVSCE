@@ -53,6 +53,7 @@ export const MESSAGES_FRAGMENT = `
                     state.roots = [];
                     el.treeNotice.textContent = '';
                     el.treeNotice.classList.add('hidden');
+                    el.headlessNotice.classList.add('hidden');
                     state.properties = null;
                     state.layout = null;
                     state.commentSaving = null;
@@ -85,6 +86,11 @@ export const MESSAGES_FRAGMENT = `
                     ? 'Pick element (Ctrl+Shift+C)'
                     : 'Element picking is not available in this app';
                 el.focusBtn.disabled = false;
+                break;
+
+            case 'headless':
+                el.headlessNotice.classList.toggle('hidden', !message.on);
+                if (message.on) { el.pick.title = 'Pick element needs the in-app toolbar; DevTools is running headless'; }
                 break;
 
             case 'tree': {

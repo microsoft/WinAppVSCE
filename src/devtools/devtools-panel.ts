@@ -55,12 +55,6 @@ const CAPTION_POLL_MS = 3000;
 /** Bound properties checked per element for the collapsed-row "broken" marker. */
 const MAX_HEALTH_CHECKS = 12;
 
-/**
- * The engine builds a headless app's overlay with the toolbar shown. Builds the
- * panel causes are re-hidden; this window covers builds the engine attributes to nobody.
- */
-const HEADLESS_SETTLE_MS = 5000;
-
 /** The engine only emits `Property.changed` for DevTools writes, so app-driven changes are polled. */
 const PROPERTY_POLL_MS = 1000;
 
@@ -127,6 +121,8 @@ interface SurfaceListResult {
 
 interface OverlayStateEvent {
     toolbarVisible?: boolean;
+    /** "none" until the in-app overlay is built: a headless app, until its toolbar is shown. */
+    host?: string;
     toolbarOwner?: string;
     origin?: string | null;
 }
@@ -187,8 +183,8 @@ export class DevToolsPanel {
     /** Whether the app uses Microsoft.UI.Reactor; unknown until the first tree read. */
     private reactorPresent: boolean | undefined;
     private reactorRefreshTimer: NodeJS.Timeout | undefined;
-    private keepToolbarHidden = false;
-    private connectedAt = 0;
+    /** Headless: nothing is drawn in the app, so Pick and the in-app boxes are off until the toolbar is shown. */
+    private headless = false;
     private captionPoll: NodeJS.Timeout | undefined;
     private readonly windowTitles = new Map<string, string>();
     private lastSurfacesJson = '';
@@ -205,10 +201,14 @@ export class DevToolsPanel {
     private static output: vscode.OutputChannel | undefined;
 
     private log(message: string): void {
+        DevToolsPanel.logFor(this.processId, message);
+    }
+
+    private static logFor(processId: number | undefined, message: string): void {
         if (!DevToolsPanel.output) {
             DevToolsPanel.output = vscode.window.createOutputChannel('WinUI DevTools');
         }
-        DevToolsPanel.output.appendLine(`[${new Date().toISOString()}] pid ${this.processId}: ${message}`);
+        DevToolsPanel.output.appendLine(`[${new Date().toISOString()}] pid ${processId}: ${message}`);
     }
 
     private constructor(
@@ -365,6 +365,23 @@ export class DevToolsPanel {
         });
     }
 
+    /**
+     * A headless launch opens no panel, as in the CLI. VS Code still becomes the app's inspector,
+     * so the toolbar's Open DevTools (after Ctrl+Shift+F12) opens the panel, not the CLI's window.
+     */
+    static async connectInBackground(processId: number, extensionUri: vscode.Uri, sourceRoot: string): Promise<void> {
+        DevToolsPanel.sourceRoots.set(processId, sourceRoot);
+        if (DevToolsPanel.open.has(processId) || DevToolsPanel.standby.has(processId)) { return; }
+        try {
+            const client = await DevToolsClient.connect(processId);
+            if (!client.supports('Inspector.registerExternal') || DevToolsPanel.open.has(processId)) { client.dispose(); return; }
+            await client.registerExternalInspector(INSPECTOR_NAME);
+            DevToolsPanel.standBy(processId, client, sourceRoot, extensionUri, message => DevToolsPanel.logFor(processId, message));
+        } catch (error) {
+            DevToolsPanel.logFor(processId, `Connecting in the background failed: ${error instanceof Error ? error.message : error}`);
+        }
+    }
+
     private static dropStandby(processId: number): void {
         const entry = DevToolsPanel.standby.get(processId);
         DevToolsPanel.standby.delete(processId);
@@ -489,15 +506,10 @@ export class DevToolsPanel {
                 this.reportError(error, false);
             }
         }
-        // Read before the event streams start: enabling them can itself build a headless app's overlay.
         const overlay = await this.client.trySend<OverlayStateEvent>('Overlay.getState', {});
-        this.keepToolbarHidden = overlay?.toolbarVisible === false;
-        this.connectedAt = Date.now();
+        this.headless = overlay?.host === 'none';
+        if (this.headless) { this.postCapabilities(this.client); }
         await this.client.enableEventStreams();
-        if (this.keepToolbarHidden) {
-            const now = await this.client.trySend<OverlayStateEvent>('Overlay.getState', {});
-            if (now) { this.onOverlayStateChanged(this.client, now); }
-        }
         this.startPropertyPoll();
         this.startCaptionPoll();
 
@@ -520,12 +532,17 @@ export class DevToolsPanel {
                 experimental: info?.experimental,
             },
         });
+        this.postCapabilities(client);
+    }
+
+    private postCapabilities(client: DevToolsClient): void {
         this.post({
             type: 'capabilities',
             canEdit: client.canMutate && client.supports('HotReload.setProperty'),
-            canPick: client.supports('Selection.arm'),
+            canPick: client.supports('Selection.arm') && !this.headless,
             canHighlight: client.supports('Overlay.highlight'),
         });
+        this.post({ type: 'headless', on: this.headless });
     }
 
     /** The webview was reloaded (moved into a new window), so its page starts empty; the connection did not. */
@@ -565,20 +582,11 @@ export class DevToolsPanel {
         }
     }
 
-    /**
-     * Keeps a headless app's toolbar hidden when the panel's own overlay use builds it.
-     * A toolbar the user brings back (Ctrl+Shift+F12) is left alone.
-     */
+    /** Showing the toolbar (Ctrl+Shift+F12, or the notice's button) builds the overlay, so headless ends. */
     private onOverlayStateChanged(client: DevToolsClient, state: OverlayStateEvent): void {
-        if (!this.keepToolbarHidden || state.toolbarVisible !== true) { return; }
-        // The engine attributes events to its connection id; older builds used the owner token.
-        const ours = isOwnOrigin(client, state.origin) || isOwnOrigin(client, state.toolbarOwner);
-        const settling = !state.origin && Date.now() - this.connectedAt < HEADLESS_SETTLE_MS;
-        if (!ours && !settling) {
-            this.keepToolbarHidden = false;
-            return;
-        }
-        void client.trySend('Overlay.hide', { owner: client.ownerToken });
+        if (!this.headless || state.toolbarVisible !== true) { return; }
+        this.headless = false;
+        this.postCapabilities(client);
     }
 
     private registerEventHandlers(client: DevToolsClient): void {
@@ -1146,6 +1154,11 @@ export class DevToolsPanel {
                 await client.trySend(message.armed ? 'Selection.arm' : 'Selection.disarm', {
                     owner: client.ownerToken,
                 });
+                return;
+
+            case 'showToolbar':
+                // Unowned, like Ctrl+Shift+F12, so closing the panel doesn't take the toolbar away.
+                if (client) { await client.trySend('Overlay.show', {}); }
                 return;
 
             case 'toggleFocusTracking':

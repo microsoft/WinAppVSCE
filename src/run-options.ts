@@ -397,6 +397,12 @@ export function parseDevToolsAttachedFromJson(output: string): boolean {
 		&& typeof result.nodeCount === 'number';
 }
 
+/** True when DevTools attached headless: nothing drawn in the app, so no panel opens on launch. */
+export function parseDevToolsHeadlessFromJson(output: string): boolean {
+	const result = extractJsonObject(output)?.devTools;
+	return !!result && typeof result === 'object' && (result as { mode?: unknown }).mode === 'headless';
+}
+
 /** Why the CLI started the app without DevTools, such as an injection limit; absent when it attached. */
 export function parseDevToolsUnavailableFromJson(output: string): string | undefined {
 	const result = extractJsonObject(output)?.devTools;

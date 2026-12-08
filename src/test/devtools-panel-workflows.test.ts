@@ -740,35 +740,39 @@ test('attach keeps the project folder an app already reports instead of failing'
     assert.equal(DevToolsPanel.knownSourceRoot(124), 'C:\\src\\winui-app');
 });
 
-test('a headless app keeps its toolbar hidden when the panel builds the overlay', async t => {
+test('a headless app turns off Pick and says why, until its toolbar is shown', async t => {
     const pid = 870100 + process.pid;
-    // Mirrors the live engine: subscribing to overlay events builds the overlay, toolbar shown.
-    let toolbarVisible = false;
-    const engine = await FakeDevToolsEngine.start(pid, {
-        methods: [...USED_METHODS],
-        handlers: {
-            'Overlay.getState': () => ({ toolbarVisible, toolbarOwner: toolbarVisible ? 'fake-connection' : '' }),
-            'Overlay.enable': () => { toolbarVisible = true; return { ok: true }; },
-            'Overlay.hide': () => { toolbarVisible = false; return null as never; },
-        },
-    });
+    // Mirrors the live engine: headless builds no overlay (host "none") until Overlay.show.
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Overlay.getState': () => ({ toolbarVisible: false, host: 'none' }),
+    } });
     t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
     await DevToolsPanel.show(pid, extensionUri);
     const panel = panels.at(-1)!;
     panel.receive({ type: 'ready' });
-    await until(() => panel.messages.some(m => m.type === 'comments'));
-    assert.deepEqual(engine.received.find(m => m.method === 'Overlay.hide')?.params, { owner: 'fake-owner-token' },
-        'the toolbar the subscription built is hidden again');
+    await until(() => panel.messages.some(m => m.type === 'headless' && m.on));
+    const caps = () => panel.messages.filter(m => m.type === 'capabilities').at(-1);
+    assert.equal(caps()?.type === 'capabilities' && caps()?.canPick, false);
 
-    // Later overlay use by the panel is re-hidden too; the engine names it by connection id.
+    panel.receive({ type: 'showToolbar' });
+    await until(() => engine.received.some(m => m.method === 'Overlay.show'));
+    assert.deepEqual(engine.received.find(m => m.method === 'Overlay.show')?.params, {}, 'not owned, so it outlives the panel');
     engine.emit('Overlay.stateChanged', { toolbarVisible: true, origin: 'fake-connection' });
-    await until(() => engine.received.filter(m => m.method === 'Overlay.hide').length === 2);
+    await until(() => panel.messages.filter(m => m.type === 'headless').at(-1)?.type === 'headless'
+        && !(panel.messages.filter(m => m.type === 'headless').at(-1) as { on: boolean }).on);
+    assert.equal(caps()?.type === 'capabilities' && caps()?.canPick, true);
+});
 
-    // A toolbar someone else shows (the user's Ctrl+Shift+F12) is theirs to keep.
-    engine.emit('Overlay.stateChanged', { toolbarVisible: true, origin: 'another-client' });
-    engine.emit('Overlay.stateChanged', { toolbarVisible: true, origin: 'fake-connection' });
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.equal(engine.received.filter(m => m.method === 'Overlay.hide').length, 2);
+test('a headless launch opens no panel, but the toolbar\'s Open DevTools opens it in VS Code', async t => {
+    const pid = 870150 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    const before = panels.length;
+    await DevToolsPanel.connectInBackground(pid, extensionUri, process.cwd());
+    assert.equal(panels.length, before, 'no panel opens');
+    assert.equal(engine.inspectorOwner, 'fake-owner-token', 'VS Code is the app\'s inspector');
+    engine.emit('Inspector.openRequested', { view: 'inspect', origin: null });
+    await until(() => panels.length === before + 1);
 });
 
 test('an app with no XAML source shows the raw tree with an explanation, not an empty tree', async t => {

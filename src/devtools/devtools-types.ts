@@ -175,13 +175,17 @@ export type ExtensionToWebviewMessage =
     | { type: 'layout'; layout: LayoutPayload }
     | { type: 'focusChanged'; handle?: string; label?: string }
     | { type: 'commentAdded'; requestId: number }
-    | { type: 'capabilities'; canEdit: boolean; canPick: boolean; canHighlight: boolean };
+    | { type: 'capabilities'; canEdit: boolean; canPick: boolean; canHighlight: boolean }
+    /** Headless: nothing is drawn in the app until its toolbar is shown. */
+    | { type: 'headless'; on: boolean };
 
 /** Messages the webview sends to the extension host. */
 export type WebviewToExtensionMessage =
     | { type: 'ready'; authored?: boolean }
     /** Sent every few seconds; no pong means nothing answers this tab any more. */
     | { type: 'ping' }
+    /** Shows the in-app toolbar, which ends headless mode. */
+    | { type: 'showToolbar' }
     | { type: 'refreshTree'; authored: boolean }
     | { type: 'selectNode'; handle: string }
     | { type: 'hoverNode'; handle: string | undefined }

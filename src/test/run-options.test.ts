@@ -10,6 +10,7 @@ import {
 	parseRunErrorFromJson,
 	parseDevToolsAttachedFromJson,
 	parseDevToolsUnavailableFromJson,
+	parseDevToolsHeadlessFromJson,
 	PROGRESS_MESSAGE_MAX_LENGTH,
 	resolveDebugInput,
 	resolveRunProject,
@@ -41,6 +42,11 @@ describe('DevTools launch outcome', () => {
 	it('reads why DevTools did not start, so the user is told instead of nothing happening', () => {
 		assert.equal(parseDevToolsUnavailableFromJson('{"ProcessId":42,"devTools":{"mode":"auto","unavailable":" path too long "}}'), 'path too long');
 		assert.equal(parseDevToolsUnavailableFromJson('{"ProcessId":42,"devTools":{"mode":"on","nodeCount":3}}'), undefined);
+	});
+
+	it('tells a headless launch apart, since it opens no panel', () => {
+		assert.equal(parseDevToolsHeadlessFromJson('{"processId":42,"devTools":{"nodeCount":168,"overlayShown":false,"mode":"headless"}}'), true);
+		assert.equal(parseDevToolsHeadlessFromJson('{"processId":42,"devTools":{"nodeCount":168,"overlayShown":true,"mode":"on"}}'), false);
 	});
 });
 

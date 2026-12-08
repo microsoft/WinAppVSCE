@@ -31,7 +31,7 @@ To control DevTools, set `devTools` in that `winapp` configuration:
 |---|---|
 | omitted | Follows the CLI's saved default: on for WinUI 3 apps unless you ran `winapp config set run.devtools off`. The app still launches if DevTools can't attach. |
 | `on` | DevTools with the in-app toolbar. If DevTools can't attach, a WinUI app fails to launch so you can see why. |
-| `headless` | DevTools with no toolbar over the app; the VS Code panel still works. Useful for demos and screenshots. |
+| `headless` | DevTools draws nothing in the app and the panel doesn't open, as with `winapp run --devtools headless`. Use it with `winapp devtools` commands and agents, or when the toolbar can't load. Press **Ctrl+Shift+F12** in the app for the toolbar, or run **WinApp: Show DevTools Panel**; until the toolbar is shown, Pick element and the boxes in the app are off, and the panel says so. |
 | `off` | No DevTools. |
 
 DevTools works with WinUI 3 apps only. WPF, Windows Forms, Electron and other app types still launch, without DevTools.

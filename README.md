@@ -204,7 +204,7 @@ Add a WinApp configuration to `.vscode/launch.json` before pressing F5. When a W
 | `workingDirectory` | string | workspace folder | Working directory for the application. |
 | `args` | string | | Command-line arguments to pass to the application. |
 | `outputAppxDirectory` | string | | Output directory for the loose-layout package. Defaults to an `AppX` folder inside the input folder. |
-| `devTools` | string | CLI default | [WinUI DevTools](#winui-devtools) mode, the same as `winapp run --devtools`: `on` (with the in-app toolbar), `headless` (no toolbar; the VS Code panel still works), or `off`. Omit to use the CLI's default. An app that isn't WinUI 3 still starts, without DevTools, and a warning says why. |
+| `devTools` | string | CLI default | [WinUI DevTools](#winui-devtools) mode, the same as `winapp run --devtools`: `on` (with the in-app toolbar), `headless` (nothing drawn in the app and no panel on launch; **Show DevTools Panel** opens it), or `off`. Omit to use the CLI's default. An app that isn't WinUI 3 still starts, without DevTools, and a warning says why. |
 | `noDebug` | boolean | `false` | Launch the app without attaching a debugger. DevTools still works, and no debugger extension is required. Equivalent to **Run Without Debugging** (Ctrl+F5). |
 
 > The `--detach` and `--no-launch` CLI options are deliberately not available in `launch.json`: both leave no running process for the debugger to attach to. Use **WinApp: Run Application With Options...** if you need them. The same applies to `--debug-output` and `--symbols` — `--debug-output` attaches the CLI's own debugger, and only one debugger can attach to a process at a time.

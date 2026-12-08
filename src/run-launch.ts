@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { spawn } from 'child_process';
 import { parseBuildError } from './run-exit';
-import { createProgressLineReader, parseProcessIdFromJson, parseRunErrorFromJson, parseDevToolsAttachedFromJson, parseDevToolsUnavailableFromJson } from './run-options';
+import { createProgressLineReader, parseProcessIdFromJson, parseRunErrorFromJson, parseDevToolsAttachedFromJson, parseDevToolsHeadlessFromJson, parseDevToolsUnavailableFromJson } from './run-options';
 import { classifyRunExit } from './run-exit';
 import { killProcessTree } from './process-tree';
 import { WINAPP_CLI_CALLER_VALUE } from './winapp-cli-utils';
@@ -14,6 +14,7 @@ export interface LaunchedRunProcess {
 	devToolsAttached: boolean;
 	/** The CLI's reason DevTools did not start, when it says. */
 	devToolsUnavailable?: string;
+	devToolsHeadless?: boolean;
 }
 
 export interface LaunchRunProcessOptions {
@@ -97,7 +98,8 @@ export async function launchRunProcess(
 					const warning = parseRunErrorFromJson(stdout);
 					const devToolsAttached = parseDevToolsAttachedFromJson(stdout);
 					const devToolsUnavailable = parseDevToolsUnavailableFromJson(stdout);
-					settle(() => resolve({ processId: pid, runProcess: child, warning, devToolsAttached, devToolsUnavailable }));
+					const devToolsHeadless = parseDevToolsHeadlessFromJson(stdout);
+					settle(() => resolve({ processId: pid, runProcess: child, warning, devToolsAttached, devToolsUnavailable, devToolsHeadless }));
 				}
 			});
 

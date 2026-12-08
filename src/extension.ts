@@ -1506,7 +1506,7 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 				launched = await launchRunProcess({ cliPath, args: withDevToolsOff(baseSpawnArgs), cwd, outputChannel });
 				warnDevToolsUnsupported(reason);
 			}
-			const { processId, runProcess, warning, devToolsAttached, devToolsUnavailable } = launched;
+			const { processId, runProcess, warning, devToolsAttached, devToolsUnavailable, devToolsHeadless } = launched;
 			// The app is running; this is a partial failure such as DevTools not attaching.
 			if (warning) {
 				void vscode.window.showWarningMessage(`WinApp launched the app, but reported: ${warning}`);
@@ -1590,12 +1590,13 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 			}
 			if (devToolsAttached && shouldUseDevTools(config)) {
 				DevToolsPanel.trackLaunch(processId);
-				void DevToolsPanel.show(
-					processId,
-					vscode.Uri.file(this.extensionPath),
-					vscode.ViewColumn.Active,
-					devToolsSourceRoot(cwd, runOptions.input, runOptions.project),
-				);
+				const sourceRoot = devToolsSourceRoot(cwd, runOptions.input, runOptions.project);
+				// Headless draws nothing in the app, as in the CLI; the toolbar or Show DevTools Panel opens it.
+				if (devToolsHeadless) {
+					void DevToolsPanel.connectInBackground(processId, vscode.Uri.file(this.extensionPath), sourceRoot);
+				} else {
+					void DevToolsPanel.show(processId, vscode.Uri.file(this.extensionPath), vscode.ViewColumn.Active, sourceRoot);
+				}
 			}
 
 			// Return an inline no-op adapter — the real debugging happens in the child session above

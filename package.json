@@ -596,7 +596,7 @@
                 ],
                 "enumDescriptions": [
                   "Start WinUI DevTools with the in-app toolbar.",
-                  "Start WinUI DevTools without drawing the toolbar in the app. The VS Code panel still works.",
+                  "Start WinUI DevTools without drawing anything in the app or opening the panel. Ctrl+Shift+F12 in the app shows the toolbar; WinApp: Show DevTools Panel opens the panel.",
                   "Launch without WinUI DevTools."
                 ],
                 "description": "WinUI DevTools mode for this launch, the same as 'winapp run --devtools'. When omitted, the CLI's default applies: on for WinUI 3 projects, unless changed with 'winapp config set run.devtools'. An app that isn't WinUI 3 launches without DevTools, with a warning if this is on or headless."

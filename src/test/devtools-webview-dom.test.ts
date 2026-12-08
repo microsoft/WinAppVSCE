@@ -1356,6 +1356,22 @@ test('disconnect status is surfaced to the user', async () => {
 // On a bad setup (engine never up, app exited, edit refused) the status banner and compose error
 // are the panel's only way to explain itself, so what they say, and how loudly, is the whole UX.
 
+test('a headless app shows why Pick is off, with a way to show the toolbar', () => {
+    const h = loadPanel();
+    const notice = h.doc.getElementById('headless-notice')!;
+    assert.ok(notice.classList.contains('hidden'));
+    h.send({ type: 'capabilities', canEdit: true, canPick: false, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'headless', on: true } as ExtensionToWebviewMessage);
+    assert.ok(!notice.classList.contains('hidden'));
+    assert.match(notice.textContent ?? '', /headless.*Pick element.*Ctrl\+Shift\+F12.*"devTools": "on"/s);
+    assert.ok((h.doc.getElementById('btn-pick') as HTMLButtonElement).disabled);
+    h.posted.length = 0;
+    (h.doc.getElementById('btn-show-toolbar') as HTMLButtonElement).click();
+    assert.deepStrictEqual(h.posted.map(m => m.type), ['showToolbar']);
+    h.send({ type: 'headless', on: false } as ExtensionToWebviewMessage);
+    assert.ok(notice.classList.contains('hidden'));
+});
+
 test('an error banner can be dismissed', async () => {
     const h = loadPanel();
     h.send({ type: 'status', status: { state: 'error', message: 'Element is stale.' } } as ExtensionToWebviewMessage);

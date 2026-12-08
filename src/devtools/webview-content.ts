@@ -46,6 +46,7 @@ ${getDevToolsStyles(nonce)}
             <div id="focus-notice" class="focus-notice hidden" role="status" aria-live="polite"></div>
             <div id="tree-notice" class="focus-notice hidden" role="note"></div>
             <div id="filter-status" class="focus-notice hidden" role="status" aria-live="polite"></div>
+            <div id="headless-notice" class="focus-notice hidden" role="note">DevTools is running headless, so nothing is drawn in the app: Pick element and the boxes around hovered, selected and focused elements are off. <button id="btn-show-toolbar" type="button" class="link">Show the toolbar</button> (or press Ctrl+Shift+F12 in the app) to turn them on. To start with it, set <code>"devTools": "on"</code> in launch.json.</div>
             <div id="status" class="status hidden" role="status" aria-live="polite"><span id="status-text" class="status-text"></span><button id="status-dismiss" class="status-dismiss" type="button" title="Dismiss" aria-label="Dismiss message"></button></div>
 
             <div id="tree-viewport" class="tree-viewport"             role="tree" aria-label="UI elements" tabindex="0">
