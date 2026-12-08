@@ -175,7 +175,6 @@ export type ExtensionToWebviewMessage =
     | { type: 'layout'; layout: LayoutPayload }
     | { type: 'focusChanged'; handle?: string; label?: string }
     | { type: 'commentAdded'; requestId: number }
-    | { type: 'commentResolved'; id: string }
     | { type: 'capabilities'; canEdit: boolean; canPick: boolean; canHighlight: boolean };
 
 /** Messages the webview sends to the extension host. */

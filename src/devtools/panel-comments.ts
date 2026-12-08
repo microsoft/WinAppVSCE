@@ -205,8 +205,7 @@ export class PanelComments {
                     } else {
                         await this.host.cli.changeComment(this.host.sourceRoot(), message.id, resolve ? 'resolve' : 'delete');
                     }
-                    if (resolve) { this.host.post({ type: 'commentResolved', id: message.id }); }
-                } catch (err) {
+                        } catch (err) {
                     const text = err instanceof Error ? err.message : String(err);
                     this.host.log(`Comment.${resolve ? 'resolve' : 'delete'} failed: ${text}`);
                     // The failure itself is generic; the store says why (read-only, corrupt).

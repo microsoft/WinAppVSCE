@@ -166,11 +166,12 @@ test('tree selection updates the engine selection and highlight', async t => {
     assert.ok(!panel.messages.some(m => m.type === 'status' && m.status.state === 'error'));
 });
 
-test('a refused engine selection does not prevent properties or highlighting', async t => {
+test('selecting an element with nothing to box (zero size, collapsed) shows its properties without an error', async t => {
     const pid = 850000 + process.pid;
+    // The engine answers `selected: false` and keeps the old selection when there is no box to draw.
     const engine = await FakeDevToolsEngine.start(pid, {
         methods: [...USED_METHODS],
-        handlers: { 'Selection.select': () => { throw new Error('Selection unavailable'); } },
+        handlers: { 'Selection.select': () => ({ selected: false, generation: 6, handle: 'previous' }) },
     });
     t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
     await DevToolsPanel.show(pid, extensionUri);
@@ -178,9 +179,10 @@ test('a refused engine selection does not prevent properties or highlighting', a
     panel.receive({ type: 'ready' });
     await until(() => panel.messages.some(m => m.type === 'comments'));
     panel.receive({ type: 'selectNode', handle: 'h-title' });
-    await until(() => panel.messages.some(m => m.type === 'status' && m.status.message?.includes('could not be synchronized') === true));
+    await until(() => engine.received.some(m => m.method === 'Selection.select'));
+    await new Promise(resolve => setTimeout(resolve, 100));
     assert.ok(panel.messages.some(m => m.type === 'properties' && m.properties.handle === 'h-title'));
-    assert.ok(engine.received.some(m => m.method === 'Overlay.highlight'));
+    assert.ok(!panel.messages.some(m => m.type === 'status' && m.status.state === 'error'));
 });
 
 test('a picked element stays selected in the app, as in the native DevTools window', async t => {

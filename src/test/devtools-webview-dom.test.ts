@@ -1356,6 +1356,18 @@ test('disconnect status is surfaced to the user', async () => {
 // On a bad setup (engine never up, app exited, edit refused) the status banner and compose error
 // are the panel's only way to explain itself, so what they say, and how loudly, is the whole UX.
 
+test('an error banner can be dismissed', async () => {
+    const h = loadPanel();
+    h.send({ type: 'status', status: { state: 'error', message: 'Element is stale.' } } as ExtensionToWebviewMessage);
+    const status = h.doc.getElementById('status')!;
+    assert.ok(!status.classList.contains('hidden'));
+    const dismiss = h.doc.getElementById('status-dismiss') as HTMLButtonElement;
+    assert.equal(dismiss.getAttribute('aria-label'), 'Dismiss message');
+    dismiss.click();
+    assert.ok(status.classList.contains('hidden'));
+    assert.equal(status.textContent, '');
+});
+
 test('a connect failure is reported as an error, not a passing remark', async () => {
     const h = loadPanel();
 
@@ -1593,7 +1605,7 @@ test('the header Comment button opens a box under Source that saves on Enter, as
     assert.ok(box()?.readOnly, 'a stale acknowledgment cannot clear the retry');
     h.send({ type: 'commentAdded', requestId: 2 });
     assert.equal(box(), null, 'a confirmed save closes the box');
-    assert.equal(h.doc.getElementById('status')?.textContent, 'Comment saved.');
+    assert.ok(h.doc.getElementById('status')?.classList.contains('hidden'), 'a saved comment shows in the list, not a banner');
 });
 
 test('an element\u2019s open comment shows as a card whose Edit replaces it by id', async () => {

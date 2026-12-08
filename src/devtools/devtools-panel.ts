@@ -1099,13 +1099,9 @@ export class DevToolsPanel {
                     });
                 }
                 if (this.selectedHandle !== message.handle) { return; }
+                // `selected: false` means the element has no visible box (zero size, collapsed), not a failure.
                 if (client?.supports('Selection.select')) {
-                    const result = await client.trySend<{ selected: boolean }>('Selection.select', {
-                        handle: message.handle, owner: client.ownerToken,
-                    });
-                    if (!result?.selected) {
-                        this.reportError(new Error('The app selection could not be synchronized. See the WinUI DevTools output for details.'));
-                    }
+                    await client.trySend('Selection.select', { handle: message.handle, owner: client.ownerToken });
                 }
                 return;
 

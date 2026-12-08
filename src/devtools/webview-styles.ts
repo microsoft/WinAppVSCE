@@ -197,12 +197,30 @@ body { display: flex; flex-direction: column; }
 
 .status {
     flex: 0 0 auto;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
     padding: 4px 10px;
     font-size: 0.9em;
     border-bottom: 1px solid var(--vscode-panel-border);
 }
 
 .status.hidden { display: none; }
+.status-text { flex: 1 1 auto; min-width: 0; }
+.status-dismiss {
+    flex: 0 0 auto;
+    background: none;
+    border: none;
+    padding: 2px;
+    color: inherit;
+    cursor: pointer;
+    font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets';
+    font-size: 10px;
+    line-height: 1;
+}
+.status-dismiss::before { content: '\\E711'; }
+.status-dismiss:hover { background: var(--vscode-toolbar-hoverBackground); }
+.status-dismiss:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 .status.info { background: var(--vscode-editorInfo-background, transparent); }
 .status.warn {
     background: var(--vscode-inputValidation-warningBackground);

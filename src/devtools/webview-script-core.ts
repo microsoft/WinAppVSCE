@@ -154,6 +154,8 @@ export const CORE_FRAGMENT = `
 
     const el = {
         status: document.getElementById('status'),
+        statusText: document.getElementById('status-text'),
+        statusDismiss: document.getElementById('status-dismiss'),
         pick: document.getElementById('btn-pick'),
         focusBtn: document.getElementById('btn-focus'),
         jmx: document.getElementById('btn-jmx'),
@@ -224,11 +226,11 @@ export const CORE_FRAGMENT = `
         statusSelectionNote = !!selectionNote;
         if (!text) {
             el.status.className = 'status hidden';
-            el.status.textContent = '';
+            el.statusText.textContent = '';
             return;
         }
         el.status.className = 'status ' + (kind || 'info');
-        el.status.textContent = text;
+        el.statusText.textContent = text;
     }
 
     function clearRecoveredStatus() {

@@ -322,9 +322,6 @@ export const MESSAGES_FRAGMENT = `
                 commentSaved(message.requestId);
                 break;
 
-            case 'commentResolved':
-                setStatus('Resolved ' + message.id + '.', 'info');
-                break;
 
             case 'surfaces':
                 state.surfaces = message.surfaces || [];

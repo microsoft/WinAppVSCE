@@ -360,6 +360,8 @@ export const COMMENTS_FRAGMENT = `
         return card;
     }
 
+    const SAVE_FAILED = 'Couldn\u2019t save the comment: ';
+
     /** Answers a save from the comment box; another element's box may be open by now. */
     function commentSaved(requestId, failure) {
         const saving = state.commentSaving;
@@ -367,12 +369,12 @@ export const COMMENTS_FRAGMENT = `
         state.commentSaving = null;
         const box = state.commentBox && state.commentBox.handle === saving.handle ? state.commentBox : null;
         if (failure) {
-            if (box) { box.status = 'Couldn\u2019t save the comment: ' + failure; }
-            else { setStatus('Couldn\u2019t save the comment: ' + failure, 'error'); }
+            if (box) { box.status = SAVE_FAILED + failure; }
+            else { setStatus(SAVE_FAILED + failure, 'error'); }
         } else {
             delete state.commentDrafts[saving.handle];
             if (box) { state.commentBox = null; }
-            setStatus('Comment saved.', 'info');
+            if (el.statusText.textContent.indexOf(SAVE_FAILED) === 0) { setStatus(''); }
         }
         renderProperties();
     }

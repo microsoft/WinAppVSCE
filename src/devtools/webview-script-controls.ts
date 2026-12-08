@@ -8,6 +8,8 @@
 export const CONTROLS_FRAGMENT = `
     // ───────────────────────── controls ─────────────────────────
 
+    el.statusDismiss.addEventListener('click', function () { setStatus(''); });
+
     el.pick.addEventListener('click', function () {
         state.picking = !state.picking;
         updatePickButton();
