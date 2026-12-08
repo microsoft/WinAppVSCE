@@ -52,6 +52,60 @@ export function escapeXmlText(s: string): string {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+// Opaque stand-ins for CDATA sections and comments while text-based edits run (private-use characters).
+const NOISE_OPEN = '\uE000';
+const NOISE_CLOSE = '\uE001';
+const CDATA_TOKEN = `${NOISE_OPEN}[0-9a-f]{8}C\\d+${NOISE_CLOSE}`;
+const CDATA_CONTENT = new RegExp(`^(\\s*)(?:<!\\[CDATA\\[[\\s\\S]*\\]\\]>|${CDATA_TOKEN}(?:\\s*${CDATA_TOKEN})*)(\\s*)$`);
+const NOISE_TOKEN = new RegExp(`${NOISE_OPEN}([0-9a-f]{8})[CM](\\d+)${NOISE_CLOSE}`, 'g');
+const NOISE_TERMINATORS: Record<string, string> = { '<?': '?>', '<![CDATA[': ']]>', '<!--': '-->' };
+
+/**
+ * Replaces CDATA sections and comments with placeholders (one per line, so line structure is kept)
+ * so regex-based edits can't match tag-like text inside them; restore() puts the originals back.
+ */
+export function hideXmlNoise(xml: string): { xml: string; restore: (edited: string) => string } {
+    const nonce = Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, '0');
+    const saved: string[] = [];
+    const placeholders = (section: string, kind: string): string => section.split(/(\r?\n)/).map((part, i) => {
+        if (i % 2 === 1 || part === '') { return part; }
+        saved.push(part);
+        return `${NOISE_OPEN}${nonce}${kind}${saved.length - 1}${NOISE_CLOSE}`;
+    }).join('');
+
+    // Linear scan: a terminator that is missing once is missing for every later opener too.
+    const opener = /<(?:\?|!\[CDATA\[|!--)/g;
+    const missing = new Set<string>();
+    let hidden = '';
+    let pos = 0;
+    for (let m = opener.exec(xml); m; m = opener.exec(xml)) {
+        const close = NOISE_TERMINATORS[m[0]];
+        const end = missing.has(close) ? -1 : xml.indexOf(close, m.index + m[0].length);
+        if (end < 0) { missing.add(close); continue; }
+        const sectionEnd = end + close.length;
+        const section = xml.slice(m.index, sectionEnd);
+        // Processing instructions are matched only so a "<!--" inside one isn't read as a comment.
+        hidden += xml.slice(pos, m.index) + (m[0] === '<?' ? section : placeholders(section, m[0] === '<!--' ? 'M' : 'C'));
+        pos = sectionEnd;
+        opener.lastIndex = sectionEnd;
+    }
+    hidden += xml.slice(pos);
+
+    const restore = (edited: string): string => edited.replace(NOISE_TOKEN, (token, tokenNonce: string, index: string) =>
+        tokenNonce === nonce && Number(index) < saved.length ? saved[Number(index)] : token);
+    return { xml: hidden, restore };
+}
+
+/**
+ * Encode new element text, keeping the CDATA wrapper when the previous content was CDATA.
+ * A literal "]]>" is split across two sections so the CDATA stays well-formed.
+ */
+export function encodeElementText(previousInner: string, value: string): string {
+    const cdata = CDATA_CONTENT.exec(previousInner);
+    if (!cdata) { return escapeXmlText(value); }
+    return `${cdata[1]}<![CDATA[${value.split(']]>').join(']]]]><![CDATA[>')}]]>${cdata[2]}`;
+}
+
 /** Replace an XML attribute value in-place. Returns `null` if the element or attribute is not found. */
 export function replaceAttribute(xml: string, elementPattern: RegExp, attrName: string, newValue: string): string | null {
     const escaped = escapeXmlAttr(newValue);
@@ -120,10 +174,9 @@ export function replaceElementText(xml: string, tagPattern: RegExp, newValue: st
     const match = tagPattern.exec(xml);
     if (!match) { return xml; }
 
-    // Escape XML-special characters in text content
-    const escaped = newValue.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     // match[0] is the full match including tags, match[1] is the opening tag, match[2] is the old text
-    return xml.substring(0, match.index) + match[1] + escaped + match[3] + xml.substring(match.index + match[0].length);
+    const encoded = encodeElementText(match[2], newValue);
+    return xml.substring(0, match.index) + match[1] + encoded + match[3] + xml.substring(match.index + match[0].length);
 }
 
 /** Find the bounds of a parent element by local name (handles optional namespace prefix). */
@@ -143,6 +196,22 @@ export function findParentBounds(xml: string, localName: string): { openStart: n
     const contentEnd = contentStart + closeMatch.index;
     const closeEnd = contentEnd + closeMatch[0].length;
     return { openStart, contentStart, contentEnd, closeEnd };
+}
+
+/** Index of the ">" that ends the tag starting at `lt`, ignoring ">" inside quoted attribute values. */
+export function findTagEnd(xml: string, lt: number): number {
+    let quote = '';
+    for (let i = lt + 1; i < xml.length; i++) {
+        const c = xml[i];
+        if (quote) {
+            if (c === quote) { quote = ''; }
+        } else if (c === '"' || c === '\'') {
+            quote = c;
+        } else if (c === '>') {
+            return i;
+        }
+    }
+    return -1;
 }
 
 /** Find the start/end positions of direct child elements within an XML region. */
@@ -183,7 +252,7 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
 
         // This is an element opening tag
         const elemStart = lt;
-        const gt = xml.indexOf('>', lt);
+        const gt = findTagEnd(xml, lt);
         if (gt === -1) { break; }
 
         if (xml[gt - 1] === '/') {
@@ -215,6 +284,14 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
                 continue;
             }
 
+            // Processing instructions don't open or close an element
+            if (xml[nextLt + 1] === '?') {
+                const pe = xml.indexOf('?>', nextLt);
+                if (pe === -1) { break; }
+                pos = pe + 2;
+                continue;
+            }
+
             if (xml[nextLt + 1] === '/') {
                 depth--;
                 const closeGt = xml.indexOf('>', nextLt);
@@ -224,7 +301,7 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
                     elements.push({ start: elemStart, end: closeGt + 1 });
                 }
             } else {
-                const openGt = xml.indexOf('>', nextLt);
+                const openGt = findTagEnd(xml, nextLt);
                 if (openGt === -1) { break; }
                 if (xml[openGt - 1] === '/') {
                     // Self-closing nested element, doesn't change depth
@@ -238,6 +315,28 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
     }
 
     return elements;
+}
+
+/**
+ * Walk from the element at `root` through child-element indexes (comments, CDATA and PIs are
+ * not counted). Returns the bounds of the element at the end of `path`, or null if it is gone.
+ */
+export function findElementByPath(
+    xml: string, root: { start: number; end: number }, path: readonly number[],
+): { start: number; end: number } | null {
+    let current = root;
+    if (!Array.isArray(path)) { return null; }
+    for (const index of path) {
+        if (!Number.isInteger(index) || index < 0) { return null; }
+        const openEnd = findTagEnd(xml, current.start);
+        if (openEnd < 0 || openEnd >= current.end || xml[openEnd - 1] === '/') { return null; }
+        const closeStart = xml.lastIndexOf('</', current.end - 1);
+        if (closeStart <= openEnd) { return null; }
+        const children = findDirectChildElementBounds(xml, openEnd + 1, closeStart);
+        if (index >= children.length) { return null; }
+        current = children[index];
+    }
+    return current;
 }
 
 /** Ensure a namespace declaration is present on the Package element. */
