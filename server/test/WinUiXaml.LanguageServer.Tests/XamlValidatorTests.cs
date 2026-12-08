@@ -96,6 +96,7 @@ public class XamlValidatorTests
                 public (int Count, string Label) Tuple { get; } = (1, "two");
                 public (int, int, int, int, int, int, int, int) WideTuple { get; } = default;
                 public (int Item1, int Item2) DefaultNamedTuple { get; } = default;
+                public (int A, int B, int C, int D, int E, int F, int G, int H) WideNamedTuple { get; } = default;
                 public System.IDisposable Resource { get; } = null;
                 public FormatOnly FormatOnly { get; } = new FormatOnly();
                 public EqualsOverload EqualsOverload { get; } = new EqualsOverload();
@@ -1726,16 +1727,48 @@ public class XamlValidatorTests
         Assert.Equal(invalid, diagnostics.Any(d => d.Code == XamlValidator.UnknownBindMemberCode));
     }
 
-    [Fact]
-    public void BindPath_NamedTupleElementPointsAtItemField()
+    [Theory]
+    [InlineData("Child.Tuple.Label", "Item2")]
+    [InlineData("Child.WideNamedTuple.H", "Rest.Item1")]
+    public void BindPath_NamedTupleElementPointsAtPhysicalField(string path, string expected)
     {
         var diagnostic = Assert.Single(
-            Validate(Page("""Text="{x:Bind Child.Tuple.Label}" """)),
+            Validate(Page($$"""Text="{x:Bind {{path}}}" """)),
             d => d.Code == XamlValidator.UnknownBindMemberCode);
 
-        Assert.Contains("Use 'Item2'", diagnostic.Message);
+        Assert.Contains($"Use '{expected}'", diagnostic.Message);
         var data = Assert.IsType<Lsp.DiagnosticData>(diagnostic.Data);
-        Assert.Equal(new[] { "Item2" }, data.Suggestions);
+        Assert.Equal(new[] { expected }, data.Suggestions);
+    }
+
+    [Fact]
+    public void BindPath_AcceptsWideTupleRestPath()
+    {
+        Assert.DoesNotContain(
+            Validate(Page("""Text="{x:Bind Child.WideNamedTuple.Rest.Item1}" """)),
+            d => d.Code == XamlValidator.UnknownBindMemberCode);
+    }
+
+    [Theory]
+    [InlineData("ToString()", false)]
+    [InlineData("GetHashCode()", false)]
+    [InlineData("ToString", true)]
+    public void BindPath_RootObjectMethodCallsMatchCompiler(string path, bool invalid)
+    {
+        var template = $$"""
+            <Page xmlns="using:TestApp" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:ui="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                  xmlns:local="using:TestApp" x:Class="TestApp.Page">
+              <ui:DataTemplate x:DataType="local:Child"><Child Text="{x:Bind {{path}}}" /></ui:DataTemplate>
+            </Page>
+            """;
+
+        foreach (var xaml in new[] { template, Page($$"""Text="{x:Bind {{path}}}" """) })
+        {
+            var flagged = Validate(xaml).Any(d => d.Code is
+                XamlValidator.UnknownBindMemberCode or XamlValidator.InvalidBindFunctionCode);
+            Assert.Equal(invalid, flagged);
+        }
     }
 
     [Theory]

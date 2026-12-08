@@ -137,7 +137,8 @@ internal static partial class XamlValidator
                 bindRoot,
                 includeRootNonPublic: allowRootNonPublic,
                 accessWithin: pageClass)
-            .Any(m => string.Equals(m.Name, segment, System.StringComparison.Ordinal)))
+            .Any(m => string.Equals(m.Name, segment, System.StringComparison.Ordinal)) ||
+            IsRootObjectMethodCall(path, segment, bindRoot, allowRootNonPublic, pageClass, typeSystem))
         {
             // The first segment is valid — validate any remaining dotted segments too, so a bad non-first member (GreetingText.Nope, Items[0].Nope) is caught rather than silently accepted.
             ValidateBindPathTail(
@@ -209,6 +210,19 @@ internal static partial class XamlValidator
                         accessWithin: pageClass)
                     .Select(m => m.Name))));
     }
+
+    /// <summary>A root call such as {x:Bind ToString()}: member lookup stops before object, but method lookup reaches it.</summary>
+    private static bool IsRootObjectMethodCall(
+        string path,
+        string segment,
+        INamedTypeSymbol bindRoot,
+        bool allowRootNonPublic,
+        INamedTypeSymbol? pageClass,
+        XamlTypeSystem typeSystem) =>
+        TryParseBindFunctionCall(path, out var call) &&
+        string.Equals(call.FunctionPath, segment, StringComparison.Ordinal) &&
+        typeSystem.GetBindableMethods(bindRoot, allowRootNonPublic, pageClass)
+            .Any(method => string.Equals(method.Name, segment, StringComparison.Ordinal));
 
     private static bool TryGetStaticBindRoot(
         string path, XamlNamespaceScope scope, XamlTypeSystem typeSystem,
@@ -311,13 +325,14 @@ internal static partial class XamlValidator
             return;
         }
 
-        // x:Bind sees only the underlying ValueTuple fields, so point a C# element name at its ItemN.
+        // x:Bind sees only the underlying ValueTuple fields, so point a C# element name at its physical path.
         if (current.GetMembers(baseName).OfType<IFieldSymbol>().FirstOrDefault() is
-            { IsExplicitlyNamedTupleElement: true, CorrespondingTupleField: { } itemField })
+            { IsExplicitlyNamedTupleElement: true, CorrespondingTupleField: { } itemField } &&
+            ValueTupleFieldPath(itemField.Name) is { } physicalPath)
         {
             diagnostics.Add(Diag(doc, badSpan, SeverityWarning, UnknownBindMemberCode,
-                $"'{baseName}' is a C# tuple element name that x:Bind cannot see. Use '{itemField.Name}'.",
-                new DiagnosticData { Bad = baseName, Suggestions = [itemField.Name] }));
+                $"'{baseName}' is a C# tuple element name that x:Bind cannot see. Use '{physicalPath}'.",
+                new DiagnosticData { Bad = baseName, Suggestions = [physicalPath] }));
             return;
         }
 
@@ -327,6 +342,19 @@ internal static partial class XamlValidator
                 baseName,
                 typeSystem.GetBindableMembers(current, includeRootNonPublic, accessWithin)
                     .Select(m => m.Name))));
+    }
+
+    /// <summary>Maps a C# tuple ItemN to its real ValueTuple field path: Item8 is Rest.Item1, Item15 is Rest.Rest.Item1.</summary>
+    private static string? ValueTupleFieldPath(string itemName)
+    {
+        if (!itemName.StartsWith("Item", StringComparison.Ordinal) ||
+            !int.TryParse(itemName.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out int index) ||
+            index < 1)
+        {
+            return null;
+        }
+
+        return string.Concat(Enumerable.Repeat("Rest.", (index - 1) / 7)) + "Item" + ((index - 1) % 7 + 1);
     }
 
     private static ISymbol? FindInaccessibleMember(
