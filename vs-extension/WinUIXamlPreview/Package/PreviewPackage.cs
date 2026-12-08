@@ -205,7 +205,7 @@ namespace WinUIXamlPreview
                 {
                     await JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
                     var mode = PreviewOptions.HostMode;
-                    if (mode == HostResolutionMode.BundledOnly || !PreviewOptions.FullFidelityAutoBuild)
+                    if (mode == HostResolutionMode.BundledOnly)
                     {
                         return;
                     }
@@ -216,7 +216,7 @@ namespace WinUIXamlPreview
                     await System.Threading.Tasks.Task.Delay(delay, cts.Token);
                     await JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
                     mode = PreviewOptions.HostMode;
-                    if (mode == HostResolutionMode.BundledOnly || !PreviewOptions.FullFidelityAutoBuild)
+                    if (mode == HostResolutionMode.BundledOnly)
                     {
                         return;
                     }
@@ -230,7 +230,7 @@ namespace WinUIXamlPreview
                     await TaskScheduler.Default;
                     await MatchedHostPrebuild.RunAsync(
                         projects,
-                        () => PreviewOptions.HostMode != HostResolutionMode.BundledOnly && PreviewOptions.FullFidelityAutoBuild,
+                        () => PreviewOptions.HostMode != HostResolutionMode.BundledOnly,
                         Log.Write,
                         cts.Token,
                         hostMode: mode);

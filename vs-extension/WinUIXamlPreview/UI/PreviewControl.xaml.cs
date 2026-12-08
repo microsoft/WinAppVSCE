@@ -186,7 +186,6 @@ namespace WinUIXamlPreview.UI
         // the change has finished applying it first; theme and sample-data re-renders wait until visible.
 
         private bool _appliedDesignMode = PreviewOptions.DesignMode;
-        private bool _appliedFullFidelity = PreviewOptions.FullFidelityAutoBuild;
         private HostResolutionMode _appliedHostMode = PreviewOptions.HostMode;
         private double _appliedCanvasWidth = PreviewOptions.CanvasWidth;
         private double _appliedCanvasHeight = PreviewOptions.CanvasHeight;
@@ -280,20 +279,7 @@ namespace WinUIXamlPreview.UI
 
                     if (_appliedHostMode != PreviewOptions.HostMode)
                     {
-                        _appliedHostMode = PreviewOptions.HostMode;
-                        var docPath = _pinnedPath ?? _currentPath;
-                        if (live && !string.IsNullOrEmpty(docPath))
-                        {
-                            Log.Write($"Host resolution mode changed to {_appliedHostMode}; restarting preview.");
-                            _recoverMatchedHost = null;
-                            _currentPath = null;
-                            _carryViewOnPromote = true;
-                            ShowDocument(docPath);
-                        }
-                    }
-                    else if (_appliedFullFidelity != PreviewOptions.FullFidelityAutoBuild)
-                    {
-                        ApplyFullFidelity(PreviewOptions.FullFidelityAutoBuild);
+                        ApplyHostMode(PreviewOptions.HostMode);
                     }
                 }
             }
@@ -699,10 +685,8 @@ namespace WinUIXamlPreview.UI
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 xaml = ReadDocumentText(path);
                 // BB PJ11: project discovery walks the disk (bin scans, where.exe) — keep it off the UI thread.
-                var effectiveMode = PreviewOptions.FullFidelityAutoBuild
-                    ? PreviewOptions.HostMode
-                    : HostResolutionMode.BundledOnly;
-                _appliedHostMode = PreviewOptions.HostMode;
+                var effectiveMode = PreviewOptions.HostMode;
+                _appliedHostMode = effectiveMode;
                 var discovered = await System.Threading.Tasks.Task.Run(() =>
                 {
                     var dll = ProjectDllLocator.FindUserDll(path, Log.Write);
@@ -2368,7 +2352,7 @@ namespace WinUIXamlPreview.UI
         private HostSelection? _fidelityPlan;
 
         /// <summary>
-        /// Toolbar "Full fidelity" toggle. Persists the preference and applies it to this preview right away;
+        /// Switches project-matched host resolution on or off and applies it to this preview right away;
         /// other previews catch up through the shared settings sync. UI thread only.
         /// </summary>
         public void SetFullFidelity(bool on)
@@ -2378,52 +2362,44 @@ namespace WinUIXamlPreview.UI
                 return;
             }
 
-            PreviewOptions.FullFidelityAutoBuild = on;
             if (on)
             {
-                // BB-025: turning it on is an explicit request, so a version that failed earlier gets another build.
+                // BB-025: turning it on is an explicit request, so a version that failed earlier gets another try.
                 FailedHostVersions.Remove(_fidelityPlan?.TargetVersion, _fidelityPlan?.TargetProject);
             }
-            ApplyFullFidelity(on);
+            PreviewOptions.FullFidelityAutoBuild = on;
+            ApplyHostMode(PreviewOptions.HostMode);
         }
 
-        private void ApplyFullFidelity(bool on)
+        private void ApplyHostMode(HostResolutionMode mode)
         {
-            _appliedFullFidelity = on;
-            Log.Write($"Full fidelity toggled {(on ? "ON" : "off")}.");
+            _appliedHostMode = mode;
+            Log.Write($"Host resolution mode changed to {mode}.");
             if (_fidelityPlan != null)
             {
                 SetFidelityUnavailable(FidelityBlocker(_fidelityPlan));
             }
-            var path = _pinnedPath ?? _currentPath;
-            var action = _session.OnFullFidelityToggled(on, live: _client != null,
-                onMatchedHost: !string.IsNullOrEmpty(_activeUserPri), upgradable: _fidelityPlan != null);
-            if (action == FullFidelityToggleAction.StopUpgrade || action == FullFidelityToggleAction.RelaunchBundled)
+            if (_upgradeBuild != null)
             {
-                if (_upgradeBuild != null)
-                {
-                    try { _upgradeBuild.Release(cancelIfLast: true); } catch { }
-                    _upgradeBuild = null;
-                }
-                HideFidelityBanner();
-                if (action == FullFidelityToggleAction.StopUpgrade)
-                {
-                    ReleaseHeldError();
-                }
+                _session.CancelUpgrade(byUser: true);
+                try { _upgradeBuild.Release(cancelIfLast: true); } catch { }
+                _upgradeBuild = null;
+            }
+            HideFidelityBanner();
+            if (mode == HostResolutionMode.BundledOnly)
+            {
+                ReleaseHeldError();
             }
 
-            if (action == FullFidelityToggleAction.RelaunchBundled && !string.IsNullOrEmpty(path))
+            var docPath = _pinnedPath ?? _currentPath;
+            if (_client != null && !string.IsNullOrEmpty(docPath))
             {
-                Log.Write("Full fidelity off: relaunching on the bundled host.");
+                Log.Write($"Host resolution mode {mode}: restarting preview.");
                 _recoverMatchedHost = null;
                 _currentPath = null;
                 _carryViewOnPromote = true;
                 _perfNextOpenLabel = "fidelity";
-                ShowDocument(path);
-            }
-            else if (action == FullFidelityToggleAction.StartUpgrade)
-            {
-                KickFidelityUpgrade(_fidelityPlan);
+                ShowDocument(docPath);
             }
         }
 

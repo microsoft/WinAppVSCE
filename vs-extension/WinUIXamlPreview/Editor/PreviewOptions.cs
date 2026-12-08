@@ -30,7 +30,6 @@ namespace WinUIXamlPreview.Editor
         private const string ThemeKey = "PreviewTheme";
         private const string CanvasWidthKey = "CanvasWidth";
         private const string CanvasHeightKey = "CanvasHeight";
-        private const string FullFidelityAutoBuildKey = "FullFidelityAutoBuild";
         private const string HostModeKey = "HostResolutionMode";
 
         public const double MinWidth = PreviewSettingsParser.MinWidth;
@@ -52,7 +51,6 @@ namespace WinUIXamlPreview.Editor
         private static string _theme = "Light"; // preview theme: Light (default, historical) | Dark | Default
         private static double _canvasWidth;  // 0 = auto (page's own size / default canvas)
         private static double _canvasHeight; // 0 = auto
-        private static bool _fullFidelityAutoBuild = true; // default ON — auto-build a version-matched host on cache-miss
         private static HostResolutionMode _hostMode = HostResolutionMode.Thin; // default Thin — zero-compile host from restored NuGet packages
         private static bool _loaded;
 
@@ -235,27 +233,18 @@ namespace WinUIXamlPreview.Editor
         }
 
         /// <summary>
-        /// When true (default), on a preview whose project targets a Windows App SDK version other than the
-        /// bundled 2.2.0 host, the extension automatically builds a version-matched self-contained host in the
-        /// background (once per version) and hot-swaps to it for full fidelity (version-new controls upgrade
-        /// from placeholder to real). Opt-out: when false, the preview stays on the instant bundled host. The
-        /// build is always non-blocking and cancelable. Toggled from the preview toolbar ("Full fidelity").
+        /// True when project-matched host resolution is enabled (<see cref="HostMode"/> is not
+        /// <see cref="HostResolutionMode.BundledOnly"/>). Kept as a compatibility facade over
+        /// <see cref="HostMode"/> for telemetry, banners, and <c>TestHooks</c>; the legacy
+        /// <c>FullFidelityAutoBuild</c> registry key is no longer read so a previously toggled-off toolbar
+        /// button cannot silently trap upgraded users in <see cref="HostResolutionMode.BundledOnly"/>.
         /// </summary>
         public static bool FullFidelityAutoBuild
         {
-            get { EnsureLoaded(); return _fullFidelityAutoBuild; }
-            set
-            {
-                EnsureLoaded();
-                if (_fullFidelityAutoBuild == value)
-                {
-                    return;
-                }
-
-                _fullFidelityAutoBuild = value;
-                Save();
-                PreviewSettingsChanged?.Invoke();
-            }
+            get => HostMode != HostResolutionMode.BundledOnly;
+            set => HostMode = value
+                ? (StoredHostMode == HostResolutionMode.BundledOnly ? HostResolutionMode.Thin : StoredHostMode)
+                : HostResolutionMode.BundledOnly;
         }
 
         /// <summary>
@@ -373,12 +362,6 @@ namespace WinUIXamlPreview.Editor
                         _canvasHeight = PreviewSettingsParser.ParseCanvas(store.GetString(Collection, CanvasHeightKey));
                     }
 
-                    if (store.PropertyExists(Collection, FullFidelityAutoBuildKey))
-                    {
-                        // default ON: anything but an explicit "0" is treated as enabled.
-                        _fullFidelityAutoBuild = PreviewSettingsParser.ParseFlagDefaultOn(store.GetString(Collection, FullFidelityAutoBuildKey));
-                    }
-
                     if (store.PropertyExists(Collection, HostModeKey))
                     {
                         _hostMode = PreviewSettingsParser.ParseHostMode(store.GetString(Collection, HostModeKey));
@@ -415,7 +398,6 @@ namespace WinUIXamlPreview.Editor
                 store.SetString(Collection, ThemeKey, _theme);
                 store.SetString(Collection, CanvasWidthKey, PreviewSettingsParser.FormatDouble(_canvasWidth));
                 store.SetString(Collection, CanvasHeightKey, PreviewSettingsParser.FormatDouble(_canvasHeight));
-                store.SetString(Collection, FullFidelityAutoBuildKey, PreviewSettingsParser.FormatFlag(_fullFidelityAutoBuild));
                 store.SetString(Collection, HostModeKey, PreviewSettingsParser.FormatHostMode(_hostMode));
             }
             catch
