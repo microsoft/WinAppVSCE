@@ -1,28 +1,9 @@
 # Path-based PR labels that group the changelog. A label applies only when every changed file
-# matches, so product changes that also touch docs or tooling keep their real category.
+# matches its rule. Each rule is one brace pattern so files may match different alternatives.
 documentation:
   - changed-files:
-      - any-glob-to-all-files:
-          - 'docs/**'
-          - '*.md'
+      - any-glob-to-all-files: '{docs/**,*.md}'
 
 build:
   - changed-files:
-      - any-glob-to-all-files:
-          - '.github/**'
-          - '.pipelines/**'
-          - '.vscode/**'
-          - 'scripts/**'
-          - 'test/**'
-          - 'src/test/**'
-          - 'server/test/**'
-          - '.editorconfig'
-          - '.gitattributes'
-          - '.gitignore'
-          - '.vscode-test.mjs'
-          - 'esbuild.mjs'
-          - 'eslint.config.mjs'
-          - 'package-lock.json'
-          - 'playwright.config.ts'
-          - 'tsconfig.json'
-          - 'winapp.yaml'
+      - any-glob-to-all-files: '{.github/**,.pipelines/**,.vscode/**,scripts/**,test/**,src/test/**,server/test/**,.editorconfig,.gitattributes,.gitignore,.vscode-test.mjs,esbuild.mjs,eslint.config.mjs,package-lock.json,playwright.config.ts,tsconfig.json,winapp.yaml}'
