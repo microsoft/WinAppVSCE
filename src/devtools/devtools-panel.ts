@@ -34,7 +34,7 @@ import {
 import { copySourcePath, openSourceLocation, revealSourceLocation } from './source-navigation';
 import { annotateReactorTree, mergeReactorFacts, reactorAnnotationsOf, reactorComponentView, reactorEditProblem } from './reactor';
 import { brokenBindings, diagnoseBinding, resolveResource, restoreBinding } from './binding-handlers';
-import { highlightTarget } from './overlay';
+import { highlightTarget, NO_HIGHLIGHT } from './overlay';
 import { commentStoreRoot, DevToolsCli } from './devtools-cli';
 import { PanelComments } from './panel-comments';
 import { findTreeNode, replaceSubtree, subtreeRoot } from './tree-model';
@@ -584,10 +584,13 @@ export class DevToolsPanel {
 
         client.on('Selection.picked', (payload) => {
             const handle = (payload as SelectionEvent)?.handle;
-            if (!handle) { return; }
+            if (!handle || handle === NO_HIGHLIGHT) { return; }
             this.post({ type: 'pickStateChanged', armed: false });
             // The engine echoes the panel's own selection; revealing it would steal keyboard focus.
-            if (isOwnOrigin(client, (payload as SelectionEvent).origin) || handle === this.selectedHandle) { return; }
+            if (isOwnOrigin(client, (payload as SelectionEvent).origin)) { return; }
+            // A pick is one element: the panel shows it, and the app goes back to looking normal.
+            void client.trySend('Selection.select', { handle: NO_HIGHLIGHT, owner: client.ownerToken });
+            if (handle === this.selectedHandle) { return; }
             focusVsCodeWindow();
             void this.revealPickedElement(handle).catch(error => this.reportError(error));
         });
@@ -633,6 +636,7 @@ export class DevToolsPanel {
             const focus = payload as { handle?: string; type?: string; name?: string };
             if (!focus?.handle) { return; }
             this.selectedHandle = focus.handle;
+            void client.trySend('Overlay.highlight', { handle: focus.handle, owner: client.ownerToken });
             // The engine names the element; a tree row is the fallback for builds that don't.
             const node = findTreeNode(this.lastTree, focus.handle);
             this.post({
@@ -1079,22 +1083,7 @@ export class DevToolsPanel {
             case 'selectNode':
                 this.selectedHandle = message.handle;
                 await this.loadProperties(message.handle);
-                if (this.selectedHandle !== message.handle) { return; }
-                if (client?.supports('Overlay.highlight')) {
-                    await client.trySend('Overlay.highlight', {
-                        handle: message.handle,
-                        owner: client.ownerToken,
-                    });
-                }
-                if (this.selectedHandle !== message.handle) { return; }
-                if (client?.supports('Selection.select')) {
-                    const result = await client.trySend<{ selected: boolean }>('Selection.select', {
-                        handle: message.handle, owner: client.ownerToken,
-                    });
-                    if (!result?.selected) {
-                        this.reportError(new Error('The app selection could not be synchronized. See the WinUI DevTools output for details.'));
-                    }
-                }
+                // Selecting in the panel is not selecting in the app: the engine would keep a box on it.
                 return;
 
             case 'expandNode':
@@ -1123,7 +1112,7 @@ export class DevToolsPanel {
             case 'hoverNode':
                 if (!client) { return; }
                 await client.trySend('Overlay.highlight', {
-                    handle: highlightTarget(message.handle, this.selectedHandle),
+                    handle: highlightTarget(message.handle, this.focusTracking ? this.selectedHandle : undefined),
                     owner: client.ownerToken,
                 });
                 return;
@@ -1137,6 +1126,9 @@ export class DevToolsPanel {
 
             case 'toggleFocusTracking':
                 this.focusTracking = message.armed;
+                if (!message.armed && client) {
+                    await client.trySend('Overlay.highlight', { handle: NO_HIGHLIGHT, owner: client.ownerToken });
+                }
                 return;
 
             case 'layoutExpanded':

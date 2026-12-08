@@ -173,10 +173,9 @@ test('launching with DevTools opens the panel and renders the visual tree @winui
     expect(await rows.count()).toBeGreaterThan(0);
 });
 
-// Deliberately placed before any test that selects an element: highlightTarget
-// falls back to the selection when the pointer leaves the tree, so a lingering
-// selection from an earlier test would mask the NO_HIGHLIGHT path.
-test('clearing the tree highlight leaves the app toolbar up @winui-app', async () => {
+// Outside Pick element and Track keyboard focus, the app shows no box once the
+// pointer leaves the tree, even after a tree row is clicked.
+test('a clicked tree row is unboxed once the pointer leaves the tree @winui-app', async () => {
     test.setTimeout(120_000);
 
     const frame = await devToolsFrame();
@@ -191,7 +190,7 @@ test('clearing the tree highlight leaves the app toolbar up @winui-app', async (
     const row = frame.locator('.tree-row', { hasText: 'FixtureHeading' }).first();
     await expect(row).toBeVisible({ timeout: 30_000 });
 
-    await row.hover();
+    await row.click();
     const highlighted = await waitForOverlayState(s => s.highlightHandle !== NO_HIGHLIGHT);
     expect(highlighted.toolbarVisible).toBe(true);
 

@@ -149,7 +149,7 @@ test('showing an open panel reveals it in its own editor group', async t => {
     assert.deepEqual(panel.reveals.at(-1), [undefined, false]);
 });
 
-test('tree selection updates the engine selection and highlight', async t => {
+test('selecting a tree row shows its properties but boxes nothing in the app', async t => {
     const pid = 810000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
     t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
@@ -158,29 +158,50 @@ test('tree selection updates the engine selection and highlight', async t => {
     panel.receive({ type: 'ready' });
     await until(() => panel.messages.some(m => m.type === 'comments'));
     panel.receive({ type: 'selectNode', handle: 'h-title' });
-    await until(() => engine.received.some(m => m.method === 'Selection.select'));
     await until(() => panel.messages.some(m => m.type === 'properties'));
-    assert.deepEqual(engine.received.find(m => m.method === 'Selection.select')?.params,
-        { handle: 'h-title', owner: 'fake-owner-token' });
-    assert.equal(engine.received.find(m => m.method === 'Overlay.highlight')?.params.handle, 'h-title');
-    assert.ok(!panel.messages.some(m => m.type === 'status' && m.status.state === 'error'));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(!engine.received.some(m => m.method === 'Selection.select' || m.method === 'Overlay.highlight'));
+
+    // Hovering previews a row; leaving the tree clears it instead of falling back to the selection.
+    panel.receive({ type: 'hoverNode', handle: 'h-title' });
+    panel.receive({ type: 'hoverNode', handle: undefined });
+    await until(() => engine.received.filter(m => m.method === 'Overlay.highlight').length === 2);
+    assert.deepEqual(engine.received.filter(m => m.method === 'Overlay.highlight').map(m => m.params.handle), ['h-title', '0']);
 });
 
-test('a refused engine selection does not prevent properties or highlighting', async t => {
+test('a pick shows the element in the panel, then the app goes back to normal', async t => {
     const pid = 850000 + process.pid;
-    const engine = await FakeDevToolsEngine.start(pid, {
-        methods: [...USED_METHODS],
-        handlers: { 'Selection.select': () => { throw new Error('Selection unavailable'); } },
-    });
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'VisualTree.enumerate': params => ({ nodes: [{ handle: params.rootHandle ?? 'root', type: 'Button', name: '', childCount: 0, children: [] }] }),
+    } });
     t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
     await DevToolsPanel.show(pid, extensionUri);
     const panel = panels.at(-1)!;
     panel.receive({ type: 'ready' });
     await until(() => panel.messages.some(m => m.type === 'comments'));
-    panel.receive({ type: 'selectNode', handle: 'h-title' });
-    await until(() => panel.messages.some(m => m.type === 'status' && m.status.message?.includes('could not be synchronized') === true));
-    assert.ok(panel.messages.some(m => m.type === 'properties' && m.properties.handle === 'h-title'));
-    assert.ok(engine.received.some(m => m.method === 'Overlay.highlight'));
+    engine.emit('Selection.picked', { handle: 'picked', origin: null, generation: 1 });
+    await until(() => panel.messages.some(m => m.type === 'properties' && m.properties.handle === 'picked'));
+    await until(() => engine.received.some(m => m.method === 'Selection.select'));
+    assert.deepEqual(engine.received.find(m => m.method === 'Selection.select')?.params, { handle: '0', owner: 'fake-owner-token' });
+});
+
+test('Track keyboard focus boxes the focused element, and turning it off clears the box', async t => {
+    const pid = 851000 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    engine.emit('Focus.changed', { handle: 'ignored', origin: null, generation: 1 });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.ok(!engine.received.some(m => m.method === 'Overlay.highlight'), 'focus is not boxed while tracking is off');
+    panel.receive({ type: 'toggleFocusTracking', armed: true });
+    engine.emit('Focus.changed', { handle: 'focused', origin: null, generation: 2 });
+    await until(() => engine.received.some(m => m.method === 'Overlay.highlight'));
+    panel.receive({ type: 'toggleFocusTracking', armed: false });
+    await until(() => engine.received.filter(m => m.method === 'Overlay.highlight').length === 2);
+    assert.deepEqual(engine.received.filter(m => m.method === 'Overlay.highlight').map(m => m.params.handle), ['focused', '0']);
 });
 
 test('expanding a truncated node fetches its children and surfaces subtree failures', async t => {
@@ -1294,38 +1315,6 @@ test('an edit saved to an element the user has left does not pull the panel back
 
     panel.receive({ type: 'setProperty', handle: 'second', name: 'Width', value: '10', writeType: 'Double' });
     await until(() => engine.received.slice(before).some(m => m.method === 'Property.get' && m.params.handle === 'second'));
-});
-
-test('a delayed highlight cannot send an obsolete selection or reveal an old local echo', async t => {
-    const pid = 868000 + process.pid;
-    let release!: () => void;
-    const held = new Promise<void>(resolve => { release = resolve; });
-    const engine = await FakeDevToolsEngine.start(pid, {
-        methods: [...USED_METHODS],
-        handlers: {
-            'Overlay.highlight': async params => {
-                if (params.handle === 'first') { await held; }
-                return {};
-            },
-        },
-    });
-
-    t.after(async () => { release(); DevToolsPanel.disposeAll(); await engine.stop(); });
-    await DevToolsPanel.show(pid, extensionUri);
-    const panel = panels.at(-1)!;
-    panel.receive({ type: 'ready' });
-    await until(() => panel.messages.some(m => m.type === 'comments'));
-    panel.receive({ type: 'selectNode', handle: 'first' });
-    await until(() => engine.received.some(m => m.method === 'Overlay.highlight' && m.params.handle === 'first'));
-    panel.receive({ type: 'selectNode', handle: 'second' });
-    await until(() => engine.received.some(m => m.method === 'Selection.select' && m.params.handle === 'second'));
-    const reveals = panel.reveals.length;
-    release();
-    // The live engine names the panel's own changes by its negotiate connection id.
-    engine.emit('Selection.picked', { handle: 'first', origin: 'fake-connection' });
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.ok(!engine.received.some(m => m.method === 'Selection.select' && m.params.handle === 'first'));
-    assert.equal(panel.reveals.length, reveals);
 });
 
 test('a failed CLI detail read keeps the engine\'s live comments on screen', async t => {
