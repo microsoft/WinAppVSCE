@@ -179,7 +179,7 @@ export type ExtensionToWebviewMessage =
 
 /** Messages the webview sends to the extension host. */
 export type WebviewToExtensionMessage =
-    | { type: 'ready' }
+    | { type: 'ready'; authored?: boolean }
     /** Sent every few seconds; no pong means nothing answers this tab any more. */
     | { type: 'ping' }
     | { type: 'refreshTree'; authored: boolean }

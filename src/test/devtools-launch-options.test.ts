@@ -156,3 +156,17 @@ test('the source root is the launched project folder, not the workspace', t => {
     assert.equal(devToolsSourceRoot(dir, 'Solution.sln', path.join(app, 'App.csproj')), app);
     assert.equal(devToolsSourceRoot(dir, output), dir, 'a build-output folder keeps the workspace');
 });
+
+test('a project named by the launch config is found among the solution\'s members', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devtools-root-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const app = path.join(dir, 'src', 'MyApp');
+    fs.mkdirSync(app, { recursive: true });
+    fs.writeFileSync(path.join(app, 'MyApp.csproj'), '<Project />');
+    fs.writeFileSync(path.join(dir, 'src', 'App.sln'),
+        'Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "MyApp", "MyApp\\MyApp.csproj", "{00000000-0000-0000-0000-000000000001}"\nEndProject\n');
+    const sln = path.join('src', 'App.sln');
+    assert.equal(devToolsSourceRoot(dir, sln, 'MyApp'), app, 'a bare project name');
+    assert.equal(devToolsSourceRoot(dir, sln, path.join('MyApp', 'MyApp.csproj')), app, 'a path relative to the solution');
+    assert.equal(devToolsSourceRoot(dir, sln, 'Missing'), path.join(dir, 'src'), 'an unknown name keeps the solution folder');
+});

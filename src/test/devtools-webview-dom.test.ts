@@ -549,11 +549,11 @@ interface Harness {
  * Builds the page with the VS Code API shim already present. The inline script calls `acquireVsCodeApi()`
  * at load, and jsdom's `beforeParse` hook is the only place early enough to install it.
  */
-function loadPanel(): Harness {
+function loadPanel(initialState?: unknown): Harness {
     const webview = { cspSource: 'vscode-webview://test' } as never;
     const html = getDevToolsWebviewContent(webview, NONCE);
     const posted: Record<string, unknown>[] = [];
-    let stored: unknown;
+    let stored: unknown = initialState;
 
     const dom = new JSDOM(html, {
         runScripts: 'dangerously',
@@ -2203,6 +2203,46 @@ test('a binding path and mode install a new {Binding}; OneWay cannot write its s
         type: 'installBinding', handle: AUTHORED_PROPS.handle, name: 'Text', path: 'Vm.Subtitle', mode: 'TwoWay', firstEdit: true,
     });
     assert.ok(!h.posted.some(m => m.type === 'setProperty'), 'no markup string is written');
+});
+
+test('the binding mode picker shows each pick, and Apply uses the mode shown', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    const text = {
+        ...AUTHORED_PROPS.props[0], valueSource: 'Binding',
+        authored: '{Binding Vm.Title, Mode=OneWay}', authoredKind: 'binding',
+    };
+    h.send({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [text] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    h.pickDrop('Text binding mode', 'TwoWay');
+    assert.strictEqual(h.dropValue('Text binding mode'), 'TwoWay');
+    assert.strictEqual(h.doc.querySelector('.pdrop-btn[aria-label="Text binding mode"] .pdrop-label')?.textContent, 'TwoWay');
+    h.pickDrop('Text binding mode', 'OneWay');
+    h.posted.length = 0;
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Apply binding') as HTMLButtonElement).click();
+    assert.strictEqual(h.posted.find(m => m.type === 'installBinding')?.mode, 'OneWay');
+});
+
+test('a page restored with Just my XAML off tells the host on ready', () => {
+    const h = loadPanel({ authored: false });
+    assert.strictEqual(h.doc.getElementById('btn-jmx')?.getAttribute('aria-pressed'), 'false');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(h.posted.find(m => m.type === 'ready'))), { type: 'ready', authored: false });
+});
+
+test('filtering reads every element\u2019s text in a big tree, a batch at a time', async () => {
+    const h = loadPanel();
+    const kids = Array.from({ length: 700 }, (_, i) => ({ handle: 'n' + i, type: 'TextBlock', name: '', childCount: 0, children: [] }));
+    await h.sendAndFlush({ type: 'tree', tree: { authored: true, nodes: [
+        { handle: 'root', type: 'Grid', name: '', childCount: kids.length, children: kids },
+    ] } } as unknown as ExtensionToWebviewMessage);
+    const filter = h.doc.getElementById('filter') as HTMLInputElement;
+    filter.value = 'needle';
+    filter.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
+    await new Promise(resolve => setTimeout(resolve, 250));
+    h.send({ type: 'refreshCaptions' } as ExtensionToWebviewMessage);
+    const asked = new Set(h.posted.filter(m => m.type === 'requestPreviews').flatMap(m => m.handles as string[]));
+    assert.strictEqual(asked.size, kids.length + 1);
 });
 
 test('a TwoWay binding writes a test value to its source, with the old value shown instead of a Restore', async () => {

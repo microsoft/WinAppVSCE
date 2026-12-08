@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { parseSolutionProjectPaths } from '../run-target';
 
 /**
  * Pure launch-configuration logic for the DevTools integration, kept out of
@@ -79,11 +80,32 @@ const PROJECT_FILE = /\.(csproj|vcxproj|sln|slnx)$/i;
  * A build-output folder has no project, so the workspace stays the root.
  */
 export function devToolsSourceRoot(cwd: string, input: string, project?: string): string {
-    if (project) { return path.dirname(path.resolve(cwd, project)); }
     const target = path.resolve(cwd, input);
+    const selected = project ? selectedProject(cwd, target, project) : undefined;
+    if (selected) { return path.dirname(selected); }
     if (PROJECT_FILE.test(target)) { return path.dirname(target); }
     try {
         if (fs.readdirSync(target).some(name => PROJECT_FILE.test(name))) { return target; }
     } catch { /* not a folder */ }
     return cwd;
+}
+
+/** The project `--project` names, by name or path, among the solution's members or in the input folder. */
+function selectedProject(cwd: string, target: string, project: string): string | undefined {
+    const isSolution = /\.(sln|slnx)$/i.test(target);
+    const base = isSolution ? path.dirname(target) : target;
+    let members: string[] = [];
+    if (isSolution) {
+        try {
+            members = parseSolutionProjectPaths(fs.readFileSync(target, 'utf8'), target)
+                .map(member => path.resolve(base, member.replace(/[\\/]/g, path.sep)));
+        } catch { /* unreadable: fall back to the paths below */ }
+    }
+    const name = path.basename(project).replace(/\.(csproj|vcxproj)$/i, '').toLowerCase();
+    const byPath = [path.resolve(base, project), path.resolve(cwd, project)];
+    const member = members.find(m => byPath.some(p => p.toLowerCase() === m.toLowerCase()))
+        ?? members.find(m => path.basename(m).replace(/\.(csproj|vcxproj)$/i, '').toLowerCase() === name);
+    if (member) { return member; }
+    return [...byPath, path.join(base, project, path.basename(project) + '.csproj')]
+        .find(candidate => PROJECT_FILE.test(candidate) && fs.existsSync(candidate));
 }

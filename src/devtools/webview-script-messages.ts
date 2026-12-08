@@ -26,7 +26,7 @@ export const MESSAGES_FRAGMENT = `
         if (message.type === 'pong') {
             lastPong = Date.now();
             // The extension answers again (a long pause, not a restart): start over with it.
-            if (hostLost) { hostLost = false; setStatus(''); vscode.postMessage({ type: 'ready' }); }
+            if (hostLost) { hostLost = false; setStatus(''); vscode.postMessage({ type: 'ready', authored: state.authored }); }
         }
 
         switch (message.type) {
@@ -365,4 +365,4 @@ export const MESSAGES_FRAGMENT = `
     renderProperties();
     renderComments();
     renderSurfaces();
-    vscode.postMessage({ type: 'ready' });`;
+    vscode.postMessage({ type: 'ready', authored: state.authored });`;

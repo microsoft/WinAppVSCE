@@ -1299,6 +1299,68 @@ test('the panel answers its webview\'s ping, so the tab knows the extension stil
     await until(() => panel.messages.some(m => m.type === 'pong'));
 });
 
+test('a panel restored in Restricted Mode closes instead of reconnecting', () => {
+    const restored = new Panel();
+    let closed = false;
+    restored.dispose = () => { closed = true; };
+    stub.workspace.isTrusted = false;
+    try {
+        DevToolsPanel.restore(restored as never, { identity: { processId: process.pid, sourceRoot: process.cwd() } }, extensionUri);
+    } finally {
+        stub.workspace.isTrusted = true;
+    }
+    assert.ok(closed);
+});
+
+test('a page restored with Just my XAML off gets the full tree, not the authored one', async t => {
+    const pid = 867100 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready', authored: false });
+    await until(() => engine.received.some(m => m.method === 'VisualTree.enumerate'));
+    assert.equal(engine.received.find(m => m.method === 'VisualTree.enumerate')?.params.authored, false);
+});
+
+test('replacing a binding re-checks its health, though the property name is the same', async t => {
+    const pid = 867300 + process.pid;
+    let expression = '{Binding DoesNotExist}';
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Property.get': () => ({ props: [{ name: 'Text', value: '', valueType: 'String', binding: expression }] }),
+        'Binding.diagnose': () => ({ state: expression.includes('DoesNotExist') ? 'bad-segment' : 'evaluated' }),
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.visible = true;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'h' });
+    await until(() => panel.messages.some(m => m.type === 'bindingHealth'));
+    expression = '{Binding Title}';
+    panel.receive({ type: 'selectNode', handle: 'h' });
+    await until(() => panel.messages.filter(m => m.type === 'bindingHealth').length === 2);
+    assert.deepEqual(panel.messages.filter(m => m.type === 'bindingHealth').at(-1), { type: 'bindingHealth', handle: 'h', broken: [] });
+});
+
+test('switching windows clears the selection made in the window left behind', async t => {
+    const pid = 867400 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'in-window-a' });
+    await until(() => panel.messages.some(m => m.type === 'properties'));
+    panel.receive({ type: 'setSurface', surface: 'Second window' });
+    await until(() => panel.messages.some(m => m.type === 'selectionCleared' && m.handle === 'in-window-a'));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(!engine.received.some(m => m.method === 'VisualTree.enumerate' && m.params.rootHandle === 'in-window-a'),
+        'the old window\'s element is not pulled into the new tree');
+});
+
 test('a broken binding is reported for its collapsed row, once per element', async t => {
     const pid = 867200 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {

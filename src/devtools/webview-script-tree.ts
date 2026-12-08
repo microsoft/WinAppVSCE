@@ -220,16 +220,23 @@ export const TREE_FRAGMENT = `    // ──────────────�
      * re-read while the panel is on screen. While filtering, every loaded row is
      * re-read, because a row whose text now matches is not on screen to be asked about.
      */
+    let filterCaptionCursor = 0;
+
     function refreshLiveCaptions() {
         if (document.hidden || state.view !== 'tree' || state.roots.length === 0) { return; }
         const handles = [];
         if (state.filter.trim()) {
+            const all = [];
             const pending = [].concat(state.roots);
-            while (pending.length && handles.length < MAX_FILTER_PREVIEWS) {
+            while (pending.length) {
                 const node = pending.pop();
-                handles.push(node.handle);
+                all.push(node.handle);
                 for (const kid of node.children || []) { pending.push(kid); }
             }
+            // A big tree is read in turns, so every element's text is searched within a few refreshes.
+            const start = all.length > MAX_FILTER_PREVIEWS ? filterCaptionCursor % all.length : 0;
+            for (let i = 0; i < Math.min(all.length, MAX_FILTER_PREVIEWS); i++) { handles.push(all[(start + i) % all.length]); }
+            filterCaptionCursor = start + handles.length;
         } else {
             const scrollTop = el.treeViewport.scrollTop;
             const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT));

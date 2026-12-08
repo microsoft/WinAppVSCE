@@ -319,7 +319,8 @@ export class DevToolsPanel {
         const identity = (state as { identity?: { processId?: unknown; sourceRoot?: unknown } } | undefined)?.identity;
         const sourceRoot = typeof identity?.sourceRoot === 'string' ? identity.sourceRoot : undefined;
         const processId = typeof identity?.processId === 'number' ? identity.processId : undefined;
-        if (!sourceRoot || (processId !== undefined && !isRunning(processId))) {
+        // Restricted Mode: a restored panel would reconnect and run the CLI, which the commands are blocked from.
+        if (!vscode.workspace.isTrusted || !sourceRoot || (processId !== undefined && !isRunning(processId))) {
             panel.dispose();
             return;
         }
@@ -1033,8 +1034,10 @@ export class DevToolsPanel {
 
     /** Once per element and set of bindings: a few reads, not one per poll. */
     private async checkBindingHealth(client: DevToolsClient, handle: string, props: PropertiesPayload['props']): Promise<void> {
-        const names = props.filter(prop => !!prop.binding).map(prop => prop.name).slice(0, MAX_HEALTH_CHECKS);
-        const key = handle + '|' + names.join(',');
+        const bound = props.filter(prop => !!prop.binding).slice(0, MAX_HEALTH_CHECKS);
+        const names = bound.map(prop => prop.name);
+        // Replacing a binding keeps its property name, so the expression is part of the key.
+        const key = handle + '|' + JSON.stringify(bound.map(prop => [prop.name, prop.binding]));
         if (key === this.bindingHealthKey || !client.supports('Binding.diagnose')) { return; }
         this.bindingHealthKey = key;
         const broken = names.length ? await brokenBindings(client, handle, names) : [];
@@ -1078,6 +1081,8 @@ export class DevToolsPanel {
                 return;
 
             case 'ready':
+                // A restored page keeps its Just my XAML choice; the tree must follow it.
+                if (typeof message.authored === 'boolean') { this.authoredOnly = message.authored; }
                 this.post({ type: 'identity', processId: this.processId, sourceRoot: this.sourceRoot });
                 if (this.connected && client) { await this.resendState(client); return; }
                 await this.connect();
@@ -1160,6 +1165,8 @@ export class DevToolsPanel {
                 if (!client) { return; }
                 try {
                     await client.send('Surface.setActive', { name: message.surface, owner: client.ownerToken });
+                    // The selection belongs to the window just left.
+                    if (this.selectedHandle) { this.clearSelection(this.selectedHandle); }
                 } catch (err) {
                     // The picker snaps back to the active window, so say why it did.
                     const detail = err instanceof DevToolsError && err.data && typeof err.data === 'object'

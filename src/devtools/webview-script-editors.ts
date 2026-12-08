@@ -91,7 +91,17 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 if (item.disabled) { return; }
                 closeDrop();
                 btn.focus();
-                if (item.value !== value) { onPick(item.value); }
+                if (item.value === value) { return; }
+                // Show the pick at once; a caller that keeps this dropdown (binding mode) never rebuilds it.
+                value = item.value;
+                label.textContent = item.label;
+                focused = i;
+                rows.forEach(function (other, j) {
+                    const on = items[j].value === value;
+                    other.classList.toggle('selected', on);
+                    other.setAttribute('aria-selected', on ? 'true' : 'false');
+                });
+                onPick(item.value);
             });
             menu.appendChild(row);
             return row;

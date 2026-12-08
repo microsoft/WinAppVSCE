@@ -384,6 +384,9 @@ body { display: flex; flex-direction: column; }
 
 .props-header {
     flex: 0 0 auto;
+    /* A long component or an open Size & spacing scrolls here, so the property list stays reachable. */
+    max-height: 55vh;
+    overflow-y: auto;
     padding: 12px 14px 0 14px;
 }
 
