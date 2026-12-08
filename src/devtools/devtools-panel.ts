@@ -140,6 +140,9 @@ function isOwnOrigin(client: DevToolsClient, origin: string | null | undefined):
     return !!origin && (origin === client.info?.connectionId || origin === client.ownerToken);
 }
 
+/** How the app's toolbar names this inspector. */
+const INSPECTOR_NAME = 'Visual Studio Code';
+
 export class DevToolsPanel {
     private static readonly viewType = 'winapp.devToolsPanel';
 
@@ -340,9 +343,14 @@ export class DevToolsPanel {
     }
 
     /** Keeps the closed panel's connection registered as the app's inspector, and reopens on its request. */
-    private static standBy(processId: number, client: DevToolsClient, sourceRoot: string, extensionUri: vscode.Uri): void {
+    private static standBy(
+        processId: number, client: DevToolsClient, sourceRoot: string, extensionUri: vscode.Uri, log: (message: string) => void,
+    ): void {
         client.removeAllListeners();
-        void client.releaseOwnedState();
+        // The engine drops the inspector registration with the rest of the owned state, so register again.
+        void client.releaseOwnedState()
+            .then(() => client.registerExternalInspector(INSPECTOR_NAME))
+            .catch(error => log(`Keeping Visual Studio Code as the inspector failed: ${error instanceof Error ? error.message : error}`));
         const entry: StandbyInspector = { client };
         DevToolsPanel.standby.set(processId, entry);
         client.on('closed', () => {
@@ -469,15 +477,13 @@ export class DevToolsPanel {
         this.postConnected(this.client);
 
         this.registerEventHandlers(this.client);
-        if (adopted) {
-            // Still registered from the panel that closed.
-        } else if (!this.client.supports('Inspector.registerExternal')) {
+        if (!this.client.supports('Inspector.registerExternal')) {
             this.reportError(new DevToolsError(
                 'This winapp DevTools build cannot route the native inspector to Visual Studio Code.'
             ), false);
         } else {
             try {
-                await this.client.registerExternalInspector('Visual Studio Code');
+                await this.client.registerExternalInspector(INSPECTOR_NAME);
             } catch (error) {
                 this.reportError(error, false);
             }
@@ -590,13 +596,10 @@ export class DevToolsPanel {
 
         client.on('Selection.picked', (payload) => {
             const handle = (payload as SelectionEvent)?.handle;
-            if (!handle || handle === NO_HIGHLIGHT) { return; }
+            if (!handle) { return; }
             this.post({ type: 'pickStateChanged', armed: false });
             // The engine echoes the panel's own selection; revealing it would steal keyboard focus.
-            if (isOwnOrigin(client, (payload as SelectionEvent).origin)) { return; }
-            // A pick is one element: the panel shows it, and the app goes back to looking normal.
-            void client.trySend('Selection.select', { handle: NO_HIGHLIGHT, owner: client.ownerToken });
-            if (handle === this.selectedHandle) { return; }
+            if (isOwnOrigin(client, (payload as SelectionEvent).origin) || handle === this.selectedHandle) { return; }
             focusVsCodeWindow();
             void this.revealPickedElement(handle).catch(error => this.reportError(error));
         });
@@ -1088,7 +1091,22 @@ export class DevToolsPanel {
             case 'selectNode':
                 this.selectedHandle = message.handle;
                 await this.loadProperties(message.handle);
-                // Selecting in the panel is not selecting in the app: the engine would keep a box on it.
+                if (this.selectedHandle !== message.handle) { return; }
+                if (client?.supports('Overlay.highlight')) {
+                    await client.trySend('Overlay.highlight', {
+                        handle: message.handle,
+                        owner: client.ownerToken,
+                    });
+                }
+                if (this.selectedHandle !== message.handle) { return; }
+                if (client?.supports('Selection.select')) {
+                    const result = await client.trySend<{ selected: boolean }>('Selection.select', {
+                        handle: message.handle, owner: client.ownerToken,
+                    });
+                    if (!result?.selected) {
+                        this.reportError(new Error('The app selection could not be synchronized. See the WinUI DevTools output for details.'));
+                    }
+                }
                 return;
 
             case 'expandNode':
@@ -1117,7 +1135,7 @@ export class DevToolsPanel {
             case 'hoverNode':
                 if (!client) { return; }
                 await client.trySend('Overlay.highlight', {
-                    handle: highlightTarget(message.handle, this.focusTracking ? this.selectedHandle : undefined),
+                    handle: highlightTarget(message.handle, this.selectedHandle),
                     owner: client.ownerToken,
                 });
                 return;
@@ -1350,7 +1368,7 @@ export class DevToolsPanel {
                 void stopFollowingFocus(client);
             }
             if (keepInspector && this.connected && this.processId !== undefined) {
-                DevToolsPanel.standBy(this.processId, client, this.sourceRoot, this.extensionUri);
+                DevToolsPanel.standBy(this.processId, client, this.sourceRoot, this.extensionUri, message => this.log(message));
             } else {
                 void client.unregisterExternalInspector()
                     .finally(() => client.releaseOwnedState())

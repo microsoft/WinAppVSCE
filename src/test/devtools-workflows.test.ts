@@ -67,6 +67,25 @@ test('saved comments follow a confirmed anchor to its current line and explain u
     assert.match(unlinked.diagnostic!, /Not linked to source/);
 });
 
+test('saved comment paths are relative to the project the comment was made in, not the store', () => {
+    const root = path.resolve('repo');
+    const project = path.join(root, 'App');
+    const [confirmed, unconfirmed] = parseSavedComments({
+        app: { storePath: path.join(root, '.winapp', 'ui-comments.json') },
+        comments: [{
+            id: 'confirmed', text: 'a', status: 'open', projectRoot: project, anchorConfirmed: true,
+            hits: [{ file: 'MainWindow.xaml', line: 103 }],
+            anchor: { sourceFile: 'MainWindow.xaml', line: 103, identity: { type: 'NavigationViewItem', content: 'AI APIs' } },
+        }, {
+            id: 'unconfirmed', text: 'b', status: 'open', projectRoot: project, requiresConfirmation: true,
+            hits: [{ file: path.join('Styles', 'NavigationView.xaml'), line: 381 }],
+            anchor: { sourceFile: path.join('Styles', 'NavigationView.xaml'), line: 381, identity: { name: 'AutoSuggestArea' } },
+        }],
+    }, root);
+    assert.equal(confirmed.file, path.join(project, 'MainWindow.xaml'));
+    assert.equal(unconfirmed.file, path.join(project, 'Styles', 'NavigationView.xaml'));
+});
+
 test('attach prefers the project that built the running exe over a same-named project', () => {
     const fixture = path.resolve('repo', 'BBFixture', 'BBFixture.csproj');
     const copy = path.resolve('repo', 'BBFixtureB', 'BBFixture.csproj');

@@ -106,8 +106,10 @@ export function parseSavedComments(value: unknown, sourceRoot: string): CommentP
         // A confirmed anchor's first hit is where the element is declared now, not where it was commented.
         const current = row.anchorConfirmed === true && typeof hits[0]?.file === 'string' ? hits[0] : undefined;
         const reported = current ? current.file : anchor.sourceFile;
+        // Anchors and hits are relative to the project the comment was made in, which may be below the store.
+        const projectRoot = typeof row.projectRoot === 'string' && row.projectRoot ? row.projectRoot : repositoryRoot;
         const file = typeof reported === 'string' && reported
-            ? path.resolve(repositoryRoot, reported) : undefined;
+            ? path.resolve(projectRoot, reported) : undefined;
         // An unconfirmed anchor's saved line may now hold a different element, so it is not offered.
         const line = current && typeof current.line === 'number' ? current.line
             : typeof anchor.line === 'number' && row.requiresConfirmation !== true ? anchor.line : undefined;

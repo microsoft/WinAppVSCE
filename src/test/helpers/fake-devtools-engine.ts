@@ -119,6 +119,9 @@ export class FakeDevToolsEngine {
     /** Every request the engine received, in order. Lets tests assert on calls. */
     readonly received: { method: string; params: Record<string, unknown> }[] = [];
 
+    /** The owner registered as the app's inspector; releasing that owner's state also unregisters it, as the engine does. */
+    inspectorOwner: string | undefined;
+
     private constructor(server: net.Server, options: FakeEngineOptions) {
         this.server = server;
         this.handlers = { ...FakeDevToolsEngine.defaultHandlers(options), ...(options.handlers ?? {}) };
@@ -217,6 +220,7 @@ export class FakeDevToolsEngine {
 
         try {
             const result = await handler(message.params ?? {});
+            this.trackInspector(message.method, message.params ?? {});
             // A handler that returns nothing is stalling on purpose, to let a
             // test drive the client's request timeout.
             if (result === undefined) { return; }
@@ -226,6 +230,14 @@ export class FakeDevToolsEngine {
                 code: (err as { code?: number })?.code ?? -32000,
                 message: err instanceof Error ? err.message : String(err),
             });
+        }
+    }
+
+    private trackInspector(method: string, params: Record<string, unknown>): void {
+        const owner = typeof params.owner === 'string' ? params.owner : undefined;
+        if (method === 'Inspector.registerExternal') { this.inspectorOwner = owner; }
+        if ((method === 'Inspector.unregisterExternal' || method === 'DevTools.releaseOwnedState') && owner === this.inspectorOwner) {
+            this.inspectorOwner = undefined;
         }
     }
 

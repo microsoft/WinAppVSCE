@@ -173,9 +173,10 @@ test('launching with DevTools opens the panel and renders the visual tree @winui
     expect(await rows.count()).toBeGreaterThan(0);
 });
 
-// Outside Pick element and Track keyboard focus, the app shows no box once the
-// pointer leaves the tree, even after a tree row is clicked.
-test('a clicked tree row is unboxed once the pointer leaves the tree @winui-app', async () => {
+// Deliberately placed before any test that selects an element: highlightTarget
+// falls back to the selection when the pointer leaves the tree, so a lingering
+// selection from an earlier test would mask the NO_HIGHLIGHT path.
+test('clearing the tree highlight leaves the app toolbar up @winui-app', async () => {
     test.setTimeout(120_000);
 
     const frame = await devToolsFrame();
@@ -190,7 +191,7 @@ test('a clicked tree row is unboxed once the pointer leaves the tree @winui-app'
     const row = frame.locator('.tree-row', { hasText: 'FixtureHeading' }).first();
     await expect(row).toBeVisible({ timeout: 30_000 });
 
-    await row.click();
+    await row.hover();
     const highlighted = await waitForOverlayState(s => s.highlightHandle !== NO_HIGHLIGHT);
     expect(highlighted.toolbarVisible).toBe(true);
 
@@ -549,9 +550,10 @@ test('References lists an accessibility label link both ways @winui-app', async 
     await openProperty(frame, 'FixtureHeading', 'Text');
     await expect(refs).toContainText('TextBox #FixtureTwoWayBox \u2192 this (LabeledBy)', { timeout: 30_000 });
 });
-/** Drives the fixture app through UI Automation, as a user clicking in it would. */
-function invokeInApp(automationId: string): void {
-    const result = spawnSync(devToolsCliPath(), ['ui', 'invoke', automationId, '-a', 'SmokeFixture'],
+/** Drives the fixture app, including the DevTools toolbar in it, through UI Automation as a user clicking would. */
+function invokeInApp(automationId: string, action?: string): void {
+    const result = spawnSync(devToolsCliPath(),
+        ['ui', 'invoke', automationId, '-a', 'SmokeFixture', ...(action ? ['--action', action] : [])],
         { encoding: 'utf-8', timeout: 60_000 });
     expect(result.status, result.stdout + result.stderr).toBe(0);
 }
@@ -710,6 +712,55 @@ test('the window switcher shows a second window\u2019s tree @winui-app', async (
     await choose('SmokeFixture');
     await expect(frame.locator('.tree-row', { hasText: 'RootFrame' }).first()).toBeVisible({ timeout: 30_000 });
     invokeInApp('NavInspect');
+});
+
+/** The toolbar's layout adorners as the engine reports them; `placed` means they are drawn on an element. */
+function readLayout(): { on?: boolean; placed?: boolean; handle?: string } {
+    const result = spawnSync(devToolsCliPath(), ['devtools', 'call', 'Overlay.layout', '-a', 'SmokeFixture', '--json'],
+        { encoding: 'utf-8', timeout: 60_000 });
+    expect(result.status, result.stderr).toBe(0);
+    const parsed = JSON.parse(result.stdout) as { result?: { on?: boolean; placed?: boolean; handle?: string } };
+    return parsed.result ?? parsed as never;
+}
+
+test('the toolbar layout adorners draw on the element selected in the panel @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    await selectRow(frame, 'FixtureButton');
+    // The engine draws them only around its own selection, so the panel's selection must be the app's.
+    invokeInApp('DevToolsProtoLayout', 'toggle-on');
+    try {
+        await expect.poll(() => readLayout().placed, { timeout: 30_000 }).toBe(true);
+    } finally {
+        invokeInApp('DevToolsProtoLayout', 'toggle-off');
+    }
+});
+
+test('after the panel is closed, the app toolbar opens it in VS Code, not the native window @winui-app', async () => {
+    test.setTimeout(240_000);
+    await devToolsFrame();
+    const tab = ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' });
+    const closePanel = async (step: string) => {
+        await tab.hover();
+        await tab.locator('.tab-actions .action-label').first().click();
+        await expect(tab, step).toHaveCount(0, { timeout: 30_000 });
+    };
+
+    await closePanel('first close');
+    invokeInApp('DevToolsProtoInspect');
+    await expect(tab).toHaveCount(1, { timeout: 60_000 });
+    expect(readNativeWindowOpen()).toBe(false);
+
+    // Reopened from the command palette, the panel still takes the toolbar's comments list.
+    await closePanel('second close');
+    await runCommand(ctx!.page, 'WinApp: Show DevTools Panel');
+    const frame = await devToolsFrame();
+    await expect(frame.locator('.tree-row').first()).toBeVisible({ timeout: 60_000 });
+    invokeInApp('DevToolsProtoComments', 'expand');
+    invokeInApp('DevToolsShowAllComments');
+    await expect(frame.locator('#comments-viewport')).toBeVisible({ timeout: 30_000 });
+    expect(readNativeWindowOpen()).toBe(false);
+    await frame.locator('#tab-tree').click();
 });
 
 // Reload ends the debug session but not the app; the panel must come back connected to it.

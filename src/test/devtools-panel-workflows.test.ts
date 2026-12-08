@@ -149,7 +149,7 @@ test('showing an open panel reveals it in its own editor group', async t => {
     assert.deepEqual(panel.reveals.at(-1), [undefined, false]);
 });
 
-test('selecting a tree row shows its properties but boxes nothing in the app', async t => {
+test('tree selection updates the engine selection and highlight', async t => {
     const pid = 810000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
     t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
@@ -158,19 +158,33 @@ test('selecting a tree row shows its properties but boxes nothing in the app', a
     panel.receive({ type: 'ready' });
     await until(() => panel.messages.some(m => m.type === 'comments'));
     panel.receive({ type: 'selectNode', handle: 'h-title' });
+    await until(() => engine.received.some(m => m.method === 'Selection.select'));
     await until(() => panel.messages.some(m => m.type === 'properties'));
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.ok(!engine.received.some(m => m.method === 'Selection.select' || m.method === 'Overlay.highlight'));
-
-    // Hovering previews a row; leaving the tree clears it instead of falling back to the selection.
-    panel.receive({ type: 'hoverNode', handle: 'h-title' });
-    panel.receive({ type: 'hoverNode', handle: undefined });
-    await until(() => engine.received.filter(m => m.method === 'Overlay.highlight').length === 2);
-    assert.deepEqual(engine.received.filter(m => m.method === 'Overlay.highlight').map(m => m.params.handle), ['h-title', '0']);
+    assert.deepEqual(engine.received.find(m => m.method === 'Selection.select')?.params,
+        { handle: 'h-title', owner: 'fake-owner-token' });
+    assert.equal(engine.received.find(m => m.method === 'Overlay.highlight')?.params.handle, 'h-title');
+    assert.ok(!panel.messages.some(m => m.type === 'status' && m.status.state === 'error'));
 });
 
-test('a pick shows the element in the panel, then the app goes back to normal', async t => {
+test('a refused engine selection does not prevent properties or highlighting', async t => {
     const pid = 850000 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: { 'Selection.select': () => { throw new Error('Selection unavailable'); } },
+    });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'h-title' });
+    await until(() => panel.messages.some(m => m.type === 'status' && m.status.message?.includes('could not be synchronized') === true));
+    assert.ok(panel.messages.some(m => m.type === 'properties' && m.properties.handle === 'h-title'));
+    assert.ok(engine.received.some(m => m.method === 'Overlay.highlight'));
+});
+
+test('a picked element stays selected in the app, as in the native DevTools window', async t => {
+    const pid = 850500 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
         'VisualTree.enumerate': params => ({ nodes: [{ handle: params.rootHandle ?? 'root', type: 'Button', name: '', childCount: 0, children: [] }] }),
     } });
@@ -181,8 +195,9 @@ test('a pick shows the element in the panel, then the app goes back to normal', 
     await until(() => panel.messages.some(m => m.type === 'comments'));
     engine.emit('Selection.picked', { handle: 'picked', origin: null, generation: 1 });
     await until(() => panel.messages.some(m => m.type === 'properties' && m.properties.handle === 'picked'));
-    await until(() => engine.received.some(m => m.method === 'Selection.select'));
-    assert.deepEqual(engine.received.find(m => m.method === 'Selection.select')?.params, { handle: '0', owner: 'fake-owner-token' });
+    // The engine keeps its box (and the layout adorners) on its selection; clearing it would remove both.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.ok(!engine.received.some(m => m.method === 'Selection.select'));
 });
 
 test('the app follows keyboard focus only while Track keyboard focus is on', async t => {
@@ -474,15 +489,32 @@ test('after the user closes the panel, the app\'s Open in DevTools reopens it in
     first.receive({ type: 'ready' });
     await until(() => first.messages.some(m => m.type === 'comments'));
     first.dispose();
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.ok(!engine.received.some(m => m.method === 'Inspector.unregisterExternal'), 'still the app\'s inspector');
+    // The engine drops the registration with the released state, so the toolbar would open its own window.
+    const registeredAfterRelease = () => {
+        const release = engine.received.findIndex(m => m.method === 'DevTools.releaseOwnedState');
+        return release >= 0 && engine.received.slice(release).some(m => m.method === 'Inspector.registerExternal');
+    };
+    await until(registeredAfterRelease);
+    assert.equal(engine.inspectorOwner, 'fake-owner-token', 'still the app\'s inspector');
 
     engine.emit('Inspector.openRequested', { view: 'inspect', handle: 'picked', origin: null });
     await until(() => panels.at(-1) !== first);
     const reopened = panels.at(-1)!;
     reopened.receive({ type: 'ready' });
     await until(() => reopened.messages.some(m => m.type === 'selectHandle' && m.handle === 'picked'));
-    assert.equal(engine.received.filter(m => m.method === 'Inspector.registerExternal').length, 1, 'the kept connection is reused');
+    assert.equal(engine.received.filter(m => m.method === 'DevTools.negotiate').length, 1, 'the kept connection is reused');
+    assert.equal(engine.inspectorOwner, 'fake-owner-token', 'the reopened panel is the inspector');
+
+    // Reopened from the command palette, the panel still takes the toolbar's comments list.
+    reopened.dispose();
+    await until(() => engine.received.filter(m => m.method === 'DevTools.releaseOwnedState').length === 2);
+    await DevToolsPanel.show(pid, extensionUri, 1, process.cwd());
+    const fromCommand = panels.at(-1)!;
+    fromCommand.receive({ type: 'ready' });
+    await until(() => fromCommand.messages.some(m => m.type === 'status' && m.status.state === 'connected'));
+    await until(() => engine.inspectorOwner === 'fake-owner-token');
+    engine.emit('Inspector.openRequested', { view: 'comments', origin: null });
+    await until(() => fromCommand.messages.some(m => m.type === 'showComments'));
 });
 
 test('saved comments can be opened, resolved and deleted without a running app', async t => {
@@ -878,6 +910,33 @@ test('a failed comment add explains a read-only store instead of a generic failu
     const error = panel.messages.find(m => m.type === 'commentError');
     assert.ok(error?.type === 'commentError');
     assert.match(error.message, /is read-only\. The comment was not saved\./);
+});
+
+test('a comment the engine placed on screen gets no "may have been removed" note, as in the native window', async t => {
+    const pid = 870400 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: { 'Comment.list': () => ({ total: 2, placed: 1, comments: [
+            { id: 'on', text: 'a', status: 'open', element: 'Grid #AutoSuggestArea', file: 'Styles\\NavigationView.xaml', uri: '', anchor: 'x', line: 381, placed: true, handle: 'h-title' },
+            { id: 'off', text: 'b', status: 'open', element: 'Grid #Gone', file: '', uri: '', anchor: 'y', line: 4, placed: false, handle: '0' },
+        ] }) },
+    });
+    // The CLI cannot confirm a templated element's anchor offline, so it asks for confirmation on both.
+    const note = 'The element may have been removed or renamed, so this comment is not linked to a line.';
+    t.mock.method(DevToolsCli.prototype, 'comments', async () => ['on', 'off'].map(id => ({
+        id, text: id, status: 'open', anchored: true, file: 'C:\\app\\Styles\\NavigationView.xaml',
+        line: undefined, requiresConfirmation: true, diagnostic: note,
+    })));
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments' && m.comments.length === 2));
+    const list = panel.messages.filter(m => m.type === 'comments').at(-1);
+    assert.ok(list?.type === 'comments');
+    const [on, off] = list.comments;
+    assert.deepEqual([on.diagnostic, on.requiresConfirmation, on.line], [undefined, undefined, 381]);
+    assert.deepEqual([off.diagnostic, off.requiresConfirmation, off.line], [note, true, undefined]);
 });
 
 test('an off-screen comment carries no handle, and Edit replaces a comment through the CLI writer', async t => {
@@ -1319,6 +1378,38 @@ test('an edit saved to an element the user has left does not pull the panel back
 
     panel.receive({ type: 'setProperty', handle: 'second', name: 'Width', value: '10', writeType: 'Double' });
     await until(() => engine.received.slice(before).some(m => m.method === 'Property.get' && m.params.handle === 'second'));
+});
+
+test('a delayed highlight cannot send an obsolete selection or reveal an old local echo', async t => {
+    const pid = 868000 + process.pid;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: {
+            'Overlay.highlight': async params => {
+                if (params.handle === 'first') { await held; }
+                return {};
+            },
+        },
+    });
+
+    t.after(async () => { release(); DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'first' });
+    await until(() => engine.received.some(m => m.method === 'Overlay.highlight' && m.params.handle === 'first'));
+    panel.receive({ type: 'selectNode', handle: 'second' });
+    await until(() => engine.received.some(m => m.method === 'Selection.select' && m.params.handle === 'second'));
+    const reveals = panel.reveals.length;
+    release();
+    // The live engine names the panel's own changes by its negotiate connection id.
+    engine.emit('Selection.picked', { handle: 'first', origin: 'fake-connection' });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(!engine.received.some(m => m.method === 'Selection.select' && m.params.handle === 'first'));
+    assert.equal(panel.reveals.length, reveals);
 });
 
 test('a failed CLI detail read keeps the engine\'s live comments on screen', async t => {

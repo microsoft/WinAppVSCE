@@ -116,13 +116,18 @@ export class PanelComments {
             // The engine reports where a comment was made; the CLI knows where that element is now.
             comments = comments.map(comment => {
                 const detail = this.details.get(comment.id);
-                return detail ? {
+                if (!detail) { return comment; }
+                // The engine found the element on screen, so the CLI's offline doubt about its anchor does not apply.
+                if (comment.handle) {
+                    return { ...comment, file: detail.file ?? comment.file, line: detail.requiresConfirmation ? comment.line : detail.line ?? comment.line };
+                }
+                return {
                     ...comment,
                     file: detail.file ?? comment.file,
                     line: detail.requiresConfirmation ? undefined : detail.line ?? comment.line,
                     requiresConfirmation: detail.requiresConfirmation,
-                    diagnostic: !comment.handle || detail.requiresConfirmation ? detail.diagnostic : undefined,
-                } : comment;
+                    diagnostic: detail.diagnostic,
+                };
             });
         } else {
             try {

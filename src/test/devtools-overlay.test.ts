@@ -15,7 +15,9 @@ test('the hovered row wins over the selection', () => {
     assert.strictEqual(highlightTarget('123', '456'), '123');
 });
 
-test('leaving the tree keeps only a focus-tracked element boxed', () => {
+test('leaving the tree falls back to the selected element', () => {
+    // Without this the adorner flickers off every time the pointer crosses a
+    // gap between rows.
     assert.strictEqual(highlightTarget(undefined, '456'), '456');
 });
 
