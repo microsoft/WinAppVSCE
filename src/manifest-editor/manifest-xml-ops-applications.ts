@@ -7,10 +7,12 @@ import {
     NS,
     escapeRegex,
     escapeXmlAttr,
-    escapeXmlText,
+    encodeElementText,
     ensureNamespace,
     findParentBounds,
     findDirectChildElementBounds,
+    findElementByPath,
+    findTagEnd,
     findNthApplicationRegion,
     removeNamespaceIfUnused,
 } from './xml-utils';
@@ -201,11 +203,13 @@ export function removeExtension(xmlText: string, appIndex: number, extIndex: num
 }
 
 /**
- * Update an attribute on an extension element.
- * fieldPath is "ElementName.AttributeName" as produced by parseExtensionFields in the webview.
+ * Update an attribute or text value inside an extension element. fieldPath is "Element.Attribute"
+ * (or "Element" for text). elementPath, when given, picks the exact element by child indexes from
+ * the extension root; without it the first element with a matching name is used.
  */
 export function updateExtensionField(
     xmlText: string, appIndex: number, extIndex: number, fieldPath: string, value: string, isTextContent?: boolean,
+    elementPath?: readonly number[],
 ): string {
     // Use findNthApplicationRegion for reliable application boundary detection
     const appRegion = findNthApplicationRegion(xmlText, appIndex);
@@ -227,37 +231,64 @@ export function updateExtensionField(
     const children = findDirectChildElementBounds(xmlText, contentStart, contentEnd);
     if (extIndex < 0 || extIndex >= children.length) { return xmlText; }
 
-    const target = children[extIndex];
+    const extension = children[extIndex];
+    const target = elementPath ? findElementByPath(xmlText, extension, elementPath) : extension;
+    if (!target) { return xmlText; }
     let extXml = xmlText.substring(target.start, target.end);
 
-    if (isTextContent) {
-        // fieldPath is just the element name — find <ElementName>text</ElementName>
-        const elemPattern = new RegExp(
-            `(<(?:[a-zA-Z0-9]+:)?${escapeRegex(fieldPath)}\\b[^>]*>)([\\s\\S]*?)(<\\/(?:[a-zA-Z0-9]+:)?${escapeRegex(fieldPath)}\\s*>)`
-        );
-        const match = elemPattern.exec(extXml);
-        if (!match) { return xmlText; }
-        extXml = extXml.substring(0, match.index) + match[1] + escapeXmlText(value) + match[3] + extXml.substring(match.index + match[0].length);
+    const dotIdx = fieldPath.indexOf('.');
+    if (!isTextContent && dotIdx < 0) { return xmlText; }
+    const elemName = isTextContent ? fieldPath : fieldPath.substring(0, dotIdx);
+    const namePattern = `<(?:[a-zA-Z0-9]+:)?${escapeRegex(elemName)}\\b`;
+
+    // Opening tag bounds. With an element path the target is the element itself, so use the
+    // quote-aware tag end; otherwise keep the first element with this name.
+    let openStart: number;
+    let openEnd: number;
+    if (elementPath) {
+        if (!new RegExp(`^${namePattern}`).test(extXml)) { return xmlText; }
+        const gt = findTagEnd(extXml, 0);
+        if (gt < 0) { return xmlText; }
+        openStart = 0;
+        openEnd = gt + 1;
     } else {
-        const dotIdx = fieldPath.indexOf('.');
-        if (dotIdx < 0) { return xmlText; }
-        const elemName = fieldPath.substring(0, dotIdx);
+        const tagStart = new RegExp(namePattern).exec(extXml);
+        const gt = tagStart ? findTagEnd(extXml, tagStart.index) : -1;
+        if (!tagStart || gt < 0) { return xmlText; }
+        openStart = tagStart.index;
+        openEnd = gt + 1;
+    }
+    const openTag = extXml.substring(openStart, openEnd);
+
+    if (isTextContent) {
+        if (openTag.endsWith('/>')) { return xmlText; }
+        let closeStart: number;
+        if (elementPath) {
+            closeStart = extXml.lastIndexOf('</');
+        } else {
+            const close = new RegExp(`<\\/(?:[a-zA-Z0-9]+:)?${escapeRegex(elemName)}\\s*>`).exec(extXml.substring(openEnd));
+            closeStart = close ? openEnd + close.index : -1;
+        }
+        if (closeStart < openEnd) { return xmlText; }
+        extXml = extXml.substring(0, openEnd) + encodeElementText(extXml.substring(openEnd, closeStart), value) + extXml.substring(closeStart);
+    } else {
         const attrName = fieldPath.substring(dotIdx + 1);
-
-        // Find the element's opening tag within the extension XML
-        const elemPattern = new RegExp(`<(?:[a-zA-Z0-9]+:)?${escapeRegex(elemName)}\\b[^>]*\\/?>`, 's');
-        const match = elemPattern.exec(extXml);
-        if (!match) { return xmlText; }
-
-        // Replace the attribute value within the matched element tag
-        const attrRegex = new RegExp(`(${escapeRegex(attrName)}\\s*=\\s*)(["'])((?:(?!\\2).)*?)\\2`);
-        const attrMatch = attrRegex.exec(match[0]);
+        // Walk the opening tag's attributes in order so a name inside another quoted value can't match.
+        const tagName = /^<[^\s/>]+/.exec(openTag);
+        const attrPattern = /\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/y;
+        attrPattern.lastIndex = tagName ? tagName[0].length : 0;
+        const isTarget = (name: string): boolean => name !== 'xmlns' && !name.startsWith('xmlns:') && (name === attrName || name.endsWith(`:${attrName}`));
+        let attrMatch = attrPattern.exec(openTag);
+        while (attrMatch && !isTarget(attrMatch[1])) {
+            attrMatch = attrPattern.exec(openTag);
+        }
         if (!attrMatch) { return xmlText; }
 
-        const newElem = match[0].substring(0, attrMatch.index)
-            + attrMatch[1] + attrMatch[2] + escapeXmlAttr(value) + attrMatch[2]
-            + match[0].substring(attrMatch.index + attrMatch[0].length);
-        extXml = extXml.substring(0, match.index) + newElem + extXml.substring(match.index + match[0].length);
+        const valueStart = attrMatch.index + attrMatch[0].length - attrMatch[2].length;
+        const quote = attrMatch[2][0];
+        const newElem = openTag.substring(0, valueStart) + quote + escapeXmlAttr(value) + quote
+            + openTag.substring(attrMatch.index + attrMatch[0].length);
+        extXml = extXml.substring(0, openStart) + newElem + extXml.substring(openEnd);
     }
 
     return xmlText.substring(0, target.start) + extXml + xmlText.substring(target.end);
