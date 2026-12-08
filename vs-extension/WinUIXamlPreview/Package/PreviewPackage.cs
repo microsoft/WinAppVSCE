@@ -28,6 +28,7 @@ namespace WinUIXamlPreview
     [ProvideAutoLoad(VSConstants.UICONTEXT.ShellInitialized_string, PackageAutoLoadFlags.BackgroundLoad)]
     [ProvideToolWindow(typeof(PreviewToolWindow), Style = VsDockStyle.Tabbed, Orientation = ToolWindowOrientation.Right)]
     [ProvideToolWindow(typeof(PropertiesToolWindow), Style = VsDockStyle.Tabbed, Orientation = ToolWindowOrientation.Right)]
+    [ProvideOptionPage(typeof(PreviewOptionsPage), "WinUI XAML Preview", "General", 0, 0, true)]
     public sealed class PreviewPackage : AsyncPackage
     {
         /// <summary>
@@ -202,11 +203,20 @@ namespace WinUIXamlPreview
             {
                 try
                 {
-                    // Let the solution load, restores start, and the first preview (if any) claim its own build.
-                    await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(15), cts.Token);
                     await JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
-                    // Read on the UI thread first: the settings store loads lazily and is cached afterwards.
-                    if (!PreviewOptions.FullFidelityAutoBuild)
+                    var mode = PreviewOptions.HostMode;
+                    if (mode == HostResolutionMode.BundledOnly || !PreviewOptions.FullFidelityAutoBuild)
+                    {
+                        return;
+                    }
+
+                    // Thin assembly is ~1.5 s and light on CPU, so warm shortly after solution open; legacy
+                    // dotnet builds wait longer so solution load and restore finish first.
+                    var delay = mode == HostResolutionMode.Thin ? TimeSpan.FromSeconds(3) : TimeSpan.FromSeconds(15);
+                    await System.Threading.Tasks.Task.Delay(delay, cts.Token);
+                    await JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
+                    mode = PreviewOptions.HostMode;
+                    if (mode == HostResolutionMode.BundledOnly || !PreviewOptions.FullFidelityAutoBuild)
                     {
                         return;
                     }
@@ -218,7 +228,12 @@ namespace WinUIXamlPreview
                     }
 
                     await TaskScheduler.Default;
-                    await MatchedHostPrebuild.RunAsync(projects, () => PreviewOptions.FullFidelityAutoBuild, Log.Write, cts.Token);
+                    await MatchedHostPrebuild.RunAsync(
+                        projects,
+                        () => PreviewOptions.HostMode != HostResolutionMode.BundledOnly && PreviewOptions.FullFidelityAutoBuild,
+                        Log.Write,
+                        cts.Token,
+                        hostMode: mode);
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception ex) { Log.Write("Matched-host prebuild failed: " + ex.Message); }

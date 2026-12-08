@@ -218,7 +218,16 @@ namespace WinUIXamlPreview.Protocol
                         throw new InvalidDataException("Matched PRI must belong to the supplied payload.");
                     _privateRun = Path.Combine(RunRoot, Guid.NewGuid().ToString("N"));
                     var rcSw = Stopwatch.StartNew();
-                    HostPayload.CreateRunCopy(source, _privateRun);
+                    if (HostPayload.IsThinHost(source))
+                    {
+                        // Thin hosts are read-only cache entries without .payload.json; StageUserPri unlinks
+                        // Surface.pri before writing, so hardlinking every file is fast (~20ms) and safe.
+                        HostPayload.CreateLinkedRunCopy(source, _privateRun, _log);
+                    }
+                    else
+                    {
+                        HostPayload.CreateRunCopy(source, _privateRun);
+                    }
                     _log($"PERF client.runcopy ms={rcSw.ElapsedMilliseconds}");
                 }
                 catch (Exception ex) { Fault("Failed to stage the matched-host PRI run-copy.", ex); return _ready.Task; }

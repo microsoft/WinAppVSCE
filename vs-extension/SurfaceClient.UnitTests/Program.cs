@@ -40,6 +40,7 @@ internal static partial class Program
             Run("IsWinUiXaml", IsWinUiXamlTests);
             Run("SurfaceResolver", SurfaceResolverTests);
             Run("MatchedHostResolver", MatchedHostResolverTests);
+            Run("ThinHost", ThinHostTests);
             Run("LineDecoder", LineDecoderTests);
             Run("XamlSourceMap", XamlSourceMapTests);
             Run("PreviewerSelection", PreviewerSelectionTests);

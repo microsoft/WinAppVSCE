@@ -13,6 +13,20 @@ namespace WinUIXamlPreview.Editor
     }
 
     /// <summary>
+    /// How project-matched preview hosts are acquired. Exposed in Tools -&gt; Options and via the
+    /// <c>WINUI_PREVIEW_HOST_MODE</c> environment variable for A/B comparison and escape-hatch fallback.
+    /// </summary>
+    internal enum HostResolutionMode
+    {
+        /// <summary>Assemble a thin host directly from the project's restored NuGet packages (hardlinks + mt + makepri); fall back to legacy/bundled on miss.</summary>
+        Thin,
+        /// <summary>Legacy v2 path: launch bundled host immediately, then build a matched host via SurfaceProvisioner (dotnet build) in the background.</summary>
+        Legacy,
+        /// <summary>Escape hatch: stay on the bundled host without project matching.</summary>
+        BundledOnly,
+    }
+
+    /// <summary>
     /// Pure parse/normalize/format rules for the persisted preview settings. Kept free of any VS dependency so
     /// the rules can be unit-tested; <see cref="PreviewOptions"/> owns the settings store and caching. Every
     /// parser tolerates null, garbage, and out-of-range input by falling back to a safe value.
@@ -57,6 +71,51 @@ namespace WinUIXamlPreview.Editor
         public static string FormatFlag(bool b) => b ? "1" : "0";
 
         public static string FormatDouble(double v) => v.ToString(CultureInfo.InvariantCulture);
+
+        public const string HostModeEnvVar = "WINUI_PREVIEW_HOST_MODE";
+
+        public static bool TryParseHostMode(string? s, out HostResolutionMode mode)
+        {
+            var trimmed = s?.Trim();
+            if (string.Equals(trimmed, "Thin", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = HostResolutionMode.Thin;
+                return true;
+            }
+            if (string.Equals(trimmed, "Legacy", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = HostResolutionMode.Legacy;
+                return true;
+            }
+            if (string.Equals(trimmed, "BundledOnly", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "Bundled", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, "Off", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = HostResolutionMode.BundledOnly;
+                return true;
+            }
+            mode = HostResolutionMode.Thin;
+            return false;
+        }
+
+        public static HostResolutionMode ParseHostMode(string? s) =>
+            TryParseHostMode(s, out var mode) ? mode : HostResolutionMode.Thin;
+
+        public static string FormatHostMode(HostResolutionMode mode) => mode switch
+        {
+            HostResolutionMode.Legacy => "Legacy",
+            HostResolutionMode.BundledOnly => "BundledOnly",
+            _ => "Thin",
+        };
+
+        /// <summary>Resolves the effective host mode: <c>WINUI_PREVIEW_HOST_MODE</c> env var overrides persisted setting when set to a recognized value.</summary>
+        public static HostResolutionMode EffectiveHostMode(HostResolutionMode persisted, string? envOverride = null)
+        {
+            var raw = envOverride ?? Environment.GetEnvironmentVariable(HostModeEnvVar);
+            return !string.IsNullOrWhiteSpace(raw) && TryParseHostMode(raw, out var parsed)
+                ? parsed
+                : persisted;
+        }
 
         private static bool TryParseDouble(string? s, out double v) =>
             double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out v) && !double.IsNaN(v);

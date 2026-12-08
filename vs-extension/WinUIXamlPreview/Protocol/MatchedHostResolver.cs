@@ -7,7 +7,7 @@ using WinUISurface.Shared;
 namespace WinUIXamlPreview.Protocol;
 
 internal enum HostFidelity { Baseline, Matched }
-internal enum HostUpgradeKind { None, Build }
+internal enum HostUpgradeKind { None, Build, Thin }
 internal sealed class HostSelection
 {
     public string? ExePath { get; init; }
@@ -19,6 +19,9 @@ internal sealed class HostSelection
     public string? TargetVersion { get; init; }
     public string? TargetProject { get; init; }
     public string? Note { get; init; }
+    public bool IsThinHost { get; init; }
+    public ThinHostPlan? ThinPlan { get; init; }
+    public string? ThinFallbackReason { get; init; }
 }
 
 // VS selects the instant bundled host; ONLY the shared provisioner owns cache identity/discovery.
@@ -42,7 +45,10 @@ internal static class MatchedHostResolver
     public static bool IsBundledCompatible(string version) =>
         string.Equals(version, BundledVersion, StringComparison.OrdinalIgnoreCase);
 
-    public static HostSelection Resolve(string? xamlPath, Action<string>? log = null)
+    public static HostSelection Resolve(
+        string? xamlPath,
+        Action<string>? log = null,
+        Editor.HostResolutionMode hostMode = Editor.HostResolutionMode.Thin)
     {
         log ??= _ => { };
         var bundled = SurfaceResolver.Resolve(preferred: null, nearPath: xamlPath, log: log);
@@ -55,6 +61,68 @@ internal static class MatchedHostResolver
         var needsTemplates = !versionMismatch && !string.IsNullOrEmpty(version) &&
             discovery.Source == WasdkVersionSource.ProjectAssetsJson && NeedsTemplatePackages(discovery.SourcePath!, log);
         var needsMatch = versionMismatch || needsTemplates;
+
+        if (hostMode == Editor.HostResolutionMode.BundledOnly)
+        {
+            if (needsMatch)
+            {
+                log($"HostResolutionMode=BundledOnly: staying on bundled {BundledVersion} (project targets {version}).");
+            }
+            return new HostSelection
+            {
+                ExePath = bundled, Fidelity = HostFidelity.Baseline, VersionLabel = version ?? BundledVersion,
+                NeedsUpgrade = false, Upgrade = HostUpgradeKind.None,
+                TargetVersion = version, TargetProject = project,
+            };
+        }
+
+        string? thinFallbackReason = null;
+        if (hostMode == Editor.HostResolutionMode.Thin && needsMatch && bundled != null && project != null && !string.IsNullOrEmpty(version))
+        {
+            var engineDir = Path.GetDirectoryName(bundled)!;
+            var engineStamp = TryGetEngineStamp(engineDir);
+            if (ThinHostAssembler.TryPlan(project, version!, engineDir, engineStamp, HostArch.Rid, out var thinPlan, out thinFallbackReason)
+                && thinPlan != null)
+            {
+                if (ThinHostAssembler.IsCached(thinPlan))
+                {
+                    log($"ThinHost: cache hit for WinAppSDK {version} ({Path.GetFileName(project)}); launching matched host directly.");
+                    return new HostSelection
+                    {
+                        ExePath = Path.Combine(thinPlan.CacheEntryDir, "Surface.exe"),
+                        UserPri = Path.Combine(thinPlan.CacheEntryDir, "Surface.designtime.pri"),
+                        Fidelity = HostFidelity.Matched,
+                        VersionLabel = version,
+                        NeedsUpgrade = false,
+                        Upgrade = HostUpgradeKind.None,
+                        TargetVersion = version,
+                        TargetProject = project,
+                        IsThinHost = true,
+                        ThinPlan = thinPlan,
+                    };
+                }
+
+                log($"ThinHost: planned for WinAppSDK {version} ({thinPlan.Components.Count} components, {thinPlan.ThirdPartyPris.Count} third-party PRIs); ready to assemble.");
+                return new HostSelection
+                {
+                    ExePath = bundled,
+                    Fidelity = HostFidelity.Baseline,
+                    VersionLabel = version,
+                    NeedsUpgrade = true,
+                    Upgrade = HostUpgradeKind.Thin,
+                    TargetVersion = version,
+                    TargetProject = project,
+                    IsThinHost = true,
+                    ThinPlan = thinPlan,
+                };
+            }
+
+            if (!string.IsNullOrEmpty(thinFallbackReason))
+            {
+                log($"ThinHost: falling back for WinAppSDK {version} ({thinFallbackReason}); checking legacy/bundled path.");
+            }
+        }
+
         var probe = needsMatch && project != null ? HostBuildEnvironment.Probe(log) : null;
         var canBuild = probe?.CanBuild == true;
         string? note = null;
@@ -70,8 +138,23 @@ internal static class MatchedHostResolver
             NeedsUpgrade = bundled != null && canBuild,
             Upgrade = canBuild ? HostUpgradeKind.Build : HostUpgradeKind.None,
             TargetVersion = version, TargetProject = project,
-            Note = note
+            Note = note,
+            ThinFallbackReason = thinFallbackReason,
         };
+    }
+
+    internal static string TryGetEngineStamp(string engineDir)
+    {
+        try { return ShippedEngineStamp; }
+        catch { }
+
+        // Dev/test builds without HostSDK/engine.stamp: derive a stable fingerprint from Surface.dll's size + mtime.
+        try
+        {
+            var dll = new FileInfo(Path.Combine(engineDir, "Surface.dll"));
+            return dll.Exists ? $"dev-{dll.Length}-{dll.LastWriteTimeUtc.Ticks}" : "dev-unknown";
+        }
+        catch { return "dev-unknown"; }
     }
 
     // True when the project's restore graph has a PRI-bearing package (id/version) the bundled host's

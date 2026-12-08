@@ -24,6 +24,7 @@
     <Compile Include="..\WinUIXamlPreview\Protocol\SurfaceResolver.cs" Link="Protocol\SurfaceResolver.cs" />
     <Compile Include="..\WinUIXamlPreview\Protocol\ProjectDllLocator.cs" Link="Protocol\ProjectDllLocator.cs" />
     <Compile Include="..\WinUIXamlPreview\Protocol\MatchedHostResolver.cs" Link="Protocol\MatchedHostResolver.cs" />
+    <Compile Include="..\WinUIXamlPreview\Protocol\ThinHostAssembler.cs" Link="Protocol\ThinHostAssembler.cs" />
     <Compile Include="..\WinUIXamlPreview\Protocol\ProjectOutputWatcher.cs" Link="Protocol\ProjectOutputWatcher.cs" />
     <Compile Include="..\WinUIXamlPreview\Protocol\SurfaceHangWatchdog.cs" Link="Protocol\SurfaceHangWatchdog.cs" />
     <Compile Include="..\WinUIXamlPreview\Protocol\AppFatal.cs" Link="Protocol\AppFatal.cs" />
@@ -51,6 +52,10 @@
     <Compile Include="..\WinUIXamlPreview\Telemetry\Events.cs" Link="Telemetry\Events.cs" />
     <Compile Include="..\WinUIXamlPreview\Telemetry\TelemetryClassifier.cs" Link="Telemetry\TelemetryClassifier.cs" />
     <Compile Include="..\WinUIXamlPreview\Logging\LogFileSink.cs" Link="Logging\LogFileSink.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Xml.Linq" />
   </ItemGroup>
 
   <ItemGroup>

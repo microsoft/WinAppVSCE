@@ -117,18 +117,19 @@ namespace WinUIXamlPreview.Protocol
         // A solution with dozens of WinUI projects shouldn't queue dozens of builds; previews build the rest.
         internal const int MaxProjects = 8;
 
-        /// <summary>Whether <paramref name="plan"/> calls for building a matched host ahead of time.</summary>
+        /// <summary>Whether <paramref name="plan"/> calls for building or assembling a matched host ahead of time.</summary>
         public static bool ShouldPrebuild(HostSelection? plan, bool fullFidelityOn, Func<string, string, bool> failed) =>
             fullFidelityOn &&
-            plan is { NeedsUpgrade: true, Upgrade: HostUpgradeKind.Build } &&
+            plan is { NeedsUpgrade: true } &&
+            (plan.Upgrade == HostUpgradeKind.Build || plan.Upgrade == HostUpgradeKind.Thin) &&
             !string.IsNullOrEmpty(plan.TargetVersion) &&
             !string.IsNullOrEmpty(plan.TargetProject) &&
             !failed(plan.TargetVersion!, plan.TargetProject!);
 
         /// <summary>
-        /// Prebuild for each of <paramref name="projects"/> in turn (one build at a time). Stops early when
-        /// <paramref name="fullFidelityOn"/> turns false, the toolchain is missing, or <paramref name="ct"/> is
-        /// cancelled. Background thread; never throws except <see cref="OperationCanceledException"/>.
+        /// Prebuild (or assemble in Thin mode) the matched host for each of <paramref name="projects"/> in turn.
+        /// Stops early when <paramref name="fullFidelityOn"/> turns false, the toolchain is missing, or
+        /// <paramref name="ct"/> is cancelled. Background thread; never throws except <see cref="OperationCanceledException"/>.
         /// </summary>
         public static async Task RunAsync(
             IEnumerable<string> projects,
@@ -136,9 +137,10 @@ namespace WinUIXamlPreview.Protocol
             Action<string> log,
             CancellationToken ct,
             Func<string, HostSelection>? resolve = null,
-            Func<string, string, MatchedHostBuild?>? acquire = null)
+            Func<string, string, MatchedHostBuild?>? acquire = null,
+            Editor.HostResolutionMode hostMode = Editor.HostResolutionMode.Thin)
         {
-            resolve ??= csproj => MatchedHostResolver.Resolve(csproj, _ => { });
+            resolve ??= csproj => MatchedHostResolver.Resolve(csproj, _ => { }, hostMode);
             acquire ??= (version, project) => HostProvisionerRunner.Acquire(version, project, log);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var started = 0;
@@ -169,6 +171,22 @@ namespace WinUIXamlPreview.Protocol
                 }
 
                 var version = plan.TargetVersion!;
+                if (plan.Upgrade == HostUpgradeKind.Thin && plan.ThinPlan != null)
+                {
+                    started++;
+                    log($"Prebuild: assembling thin WinAppSDK {version} preview host for {Path.GetFileName(plan.TargetProject)}.");
+                    var thin = await ThinHostAssembler.EnsureAssembledAsync(plan.ThinPlan, log, cancellation: ct).ConfigureAwait(false);
+                    if (thin.Success)
+                    {
+                        log($"Prebuild: thin WinAppSDK {version} preview host ready ({(thin.CacheHit ? "cached" : "assembled")}, {thin.ElapsedMs} ms).");
+                    }
+                    else
+                    {
+                        log($"Prebuild: thin WinAppSDK {version} host fell back ({thin.FallbackReason}); preview will handle fallback on open.");
+                    }
+                    continue;
+                }
+
                 var build = acquire(version, plan.TargetProject!);
                 if (build == null)
                 {

@@ -31,6 +31,7 @@ namespace WinUIXamlPreview.Editor
         private const string CanvasWidthKey = "CanvasWidth";
         private const string CanvasHeightKey = "CanvasHeight";
         private const string FullFidelityAutoBuildKey = "FullFidelityAutoBuild";
+        private const string HostModeKey = "HostResolutionMode";
 
         public const double MinWidth = PreviewSettingsParser.MinWidth;
         public const double MaxWidth = PreviewSettingsParser.MaxWidth;
@@ -52,6 +53,7 @@ namespace WinUIXamlPreview.Editor
         private static double _canvasWidth;  // 0 = auto (page's own size / default canvas)
         private static double _canvasHeight; // 0 = auto
         private static bool _fullFidelityAutoBuild = true; // default ON — auto-build a version-matched host on cache-miss
+        private static HostResolutionMode _hostMode = HostResolutionMode.Thin; // default Thin — zero-compile host from restored NuGet packages
         private static bool _loaded;
 
         public static PreviewLocation Location
@@ -256,6 +258,42 @@ namespace WinUIXamlPreview.Editor
             }
         }
 
+        /// <summary>
+        /// How a project-matched WinUI preview host is obtained: <see cref="HostResolutionMode.Thin"/> (default,
+        /// zero-compile assembly from the project's restored NuGet packages), <see cref="HostResolutionMode.Legacy"/>
+        /// (bundled host first + background <c>SurfaceProvisioner</c> build and hot-swap), or
+        /// <see cref="HostResolutionMode.BundledOnly"/> (escape hatch: always stay on the bundled host).
+        /// Overridable via <c>WINUI_PREVIEW_HOST_MODE</c> (<c>thin</c> / <c>legacy</c> / <c>bundled</c>).
+        /// </summary>
+        public static HostResolutionMode HostMode
+        {
+            get
+            {
+                EnsureLoaded();
+                var env = Environment.GetEnvironmentVariable(PreviewSettingsParser.HostModeEnvVar);
+                return PreviewSettingsParser.EffectiveHostMode(_hostMode, env);
+            }
+            set
+            {
+                EnsureLoaded();
+                if (_hostMode == value)
+                {
+                    return;
+                }
+
+                _hostMode = value;
+                Save();
+                PreviewSettingsChanged?.Invoke();
+            }
+        }
+
+        /// <summary>The persisted HostMode setting without the <c>WINUI_PREVIEW_HOST_MODE</c> env override (for Tools → Options).</summary>
+        internal static HostResolutionMode StoredHostMode
+        {
+            get { EnsureLoaded(); return _hostMode; }
+            set => HostMode = value;
+        }
+
         internal static double Clamp(double v, double lo, double hi) => PreviewSettingsParser.Clamp(v, lo, hi);
 
         private static WritableSettingsStore? Store()
@@ -340,6 +378,11 @@ namespace WinUIXamlPreview.Editor
                         // default ON: anything but an explicit "0" is treated as enabled.
                         _fullFidelityAutoBuild = PreviewSettingsParser.ParseFlagDefaultOn(store.GetString(Collection, FullFidelityAutoBuildKey));
                     }
+
+                    if (store.PropertyExists(Collection, HostModeKey))
+                    {
+                        _hostMode = PreviewSettingsParser.ParseHostMode(store.GetString(Collection, HostModeKey));
+                    }
                 }
                 catch
                 {
@@ -373,6 +416,7 @@ namespace WinUIXamlPreview.Editor
                 store.SetString(Collection, CanvasWidthKey, PreviewSettingsParser.FormatDouble(_canvasWidth));
                 store.SetString(Collection, CanvasHeightKey, PreviewSettingsParser.FormatDouble(_canvasHeight));
                 store.SetString(Collection, FullFidelityAutoBuildKey, PreviewSettingsParser.FormatFlag(_fullFidelityAutoBuild));
+                store.SetString(Collection, HostModeKey, PreviewSettingsParser.FormatHostMode(_hostMode));
             }
             catch
             {

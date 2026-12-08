@@ -187,6 +187,7 @@ namespace WinUIXamlPreview.UI
 
         private bool _appliedDesignMode = PreviewOptions.DesignMode;
         private bool _appliedFullFidelity = PreviewOptions.FullFidelityAutoBuild;
+        private HostResolutionMode _appliedHostMode = PreviewOptions.HostMode;
         private double _appliedCanvasWidth = PreviewOptions.CanvasWidth;
         private double _appliedCanvasHeight = PreviewOptions.CanvasHeight;
         private bool _settingsSyncQueued;
@@ -277,7 +278,20 @@ namespace WinUIXamlPreview.UI
                         ApplyTheme(theme);
                     }
 
-                    if (_appliedFullFidelity != PreviewOptions.FullFidelityAutoBuild)
+                    if (_appliedHostMode != PreviewOptions.HostMode)
+                    {
+                        _appliedHostMode = PreviewOptions.HostMode;
+                        var docPath = _pinnedPath ?? _currentPath;
+                        if (live && !string.IsNullOrEmpty(docPath))
+                        {
+                            Log.Write($"Host resolution mode changed to {_appliedHostMode}; restarting preview.");
+                            _recoverMatchedHost = null;
+                            _currentPath = null;
+                            _carryViewOnPromote = true;
+                            ShowDocument(docPath);
+                        }
+                    }
+                    else if (_appliedFullFidelity != PreviewOptions.FullFidelityAutoBuild)
                     {
                         ApplyFullFidelity(PreviewOptions.FullFidelityAutoBuild);
                     }
@@ -685,13 +699,18 @@ namespace WinUIXamlPreview.UI
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 xaml = ReadDocumentText(path);
                 // BB PJ11: project discovery walks the disk (bin scans, where.exe) — keep it off the UI thread.
+                var effectiveMode = PreviewOptions.FullFidelityAutoBuild
+                    ? PreviewOptions.HostMode
+                    : HostResolutionMode.BundledOnly;
+                _appliedHostMode = PreviewOptions.HostMode;
                 var discovered = await System.Threading.Tasks.Task.Run(() =>
                 {
                     var dll = ProjectDllLocator.FindUserDll(path, Log.Write);
                     var appXaml = ProjectDllLocator.FindAppXaml(path, Log.Write);
-                    // Resolve the host PLAN: which host to launch now (always the bundled 2.2.0 host for the instant
-                    // preview) and whether/how to upgrade to a version-matched host in the background.
-                    return (dll, appXaml, MatchedHostResolver.Resolve(path, Log.Write));
+                    // Resolve the host PLAN: in Thin mode a cached matched host launches directly, a cold
+                    // thin host assembles directly (~1.5s) before first launch, and unrestored/unsupported
+                    // projects fall back to the bundled host (+ optional legacy build-on-demand).
+                    return (dll, appXaml, MatchedHostResolver.Resolve(path, Log.Write, effectiveMode));
                 });
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 if (_disposed || _suspended || gen != _startGen || !IsCurrent(path))
@@ -709,7 +728,7 @@ namespace WinUIXamlPreview.UI
                 return;
             }
 
-            string? recoverPri = null;
+            string? initialUserPri = null;
             var recover = _recoverMatchedHost;
             _recoverMatchedHost = null;
             if (recover.HasValue
@@ -717,12 +736,67 @@ namespace WinUIXamlPreview.UI
                 && File.Exists(recover.Value.Exe))
             {
                 surfaceExe = recover.Value.Exe;
-                recoverPri = recover.Value.Pri;
+                initialUserPri = recover.Value.Pri;
                 Log.Write($"Recovery: relaunching on the active version-matched host ({surfaceExe}); skipping the bundled leg + upgrade.");
             }
             else if (TryAdoptParked(path, xaml, userDll, userAppXaml, plan))
             {
                 return;
+            }
+
+            // Packaged (MSIX) user builds normally load without identity: the surface neutralizes the WinAppSDK
+            // deployment auto-initializer in memory (PackagedAppShim). Only when that fails does the surface
+            // report WXP:IDENTITY-REQUIRED; we then register the sparse package (external location = the surface
+            // folder) and relaunch the bundled host with identity.
+            var bundledForIdentity = SurfaceIdentity.FallbackActive
+                ? SurfaceResolver.Resolve(preferred: null, nearPath: path, log: _ => { })
+                : null;
+            var identityFallback = initialUserPri == null && userDll != null && SurfaceIdentity.FallbackActive
+                && ProjectDllLocator.IsPackagedBuild(userDll) && bundledForIdentity != null
+                && SurfaceIdentity.HasIdentityPayload(bundledForIdentity);
+
+            if (identityFallback)
+            {
+                surfaceExe = bundledForIdentity;
+            }
+            else if (initialUserPri == null && plan != null)
+            {
+                if (plan.Fidelity == HostFidelity.Matched && !string.IsNullOrEmpty(plan.ExePath) && !string.IsNullOrEmpty(plan.UserPri))
+                {
+                    // Cached thin host: launch directly with no bundled-first swap.
+                    surfaceExe = plan.ExePath;
+                    initialUserPri = plan.UserPri;
+                }
+                else if (plan.Upgrade == HostUpgradeKind.Thin && plan.ThinPlan != null)
+                {
+                    // Cold thin host: assemble from restored NuGet packages (~1.5s, zero compile) and
+                    // launch directly instead of double-launching bundled + swapping.
+                    SetStatus($"Preparing WinAppSDK {plan.TargetVersion} preview…", spinner: true, detail: Path.GetFileName(path));
+                    var thinResult = await ThinHostAssembler.EnsureAssembledAsync(plan.ThinPlan, Log.Write);
+                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                    if (_disposed || _suspended || gen != _startGen || !IsCurrent(path))
+                    {
+                        return;
+                    }
+
+                    if (thinResult.Success && !string.IsNullOrEmpty(thinResult.ExePath) && !string.IsNullOrEmpty(thinResult.DesigntimePriPath))
+                    {
+                        surfaceExe = thinResult.ExePath;
+                        initialUserPri = thinResult.DesigntimePriPath;
+                        Log.Write($"PERF open.thin ms={thinResult.ElapsedMs} cacheHit={thinResult.CacheHit} ver={plan.TargetVersion}");
+                    }
+                    else
+                    {
+                        Log.Write($"ThinHost: assembly fell back ({thinResult.FallbackReason}); using bundled/legacy path.");
+                        plan = await System.Threading.Tasks.Task.Run(() => MatchedHostResolver.Resolve(path, Log.Write, HostResolutionMode.Legacy));
+                        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                        if (_disposed || _suspended || gen != _startGen || !IsCurrent(path))
+                        {
+                            return;
+                        }
+                        surfaceExe = plan.ExePath;
+                    }
+                }
             }
 
             if (surfaceExe == null)
@@ -741,20 +815,11 @@ namespace WinUIXamlPreview.UI
             _activeUserAppXaml = userAppXaml;
             _activeProject = plan?.TargetProject;
             _activeTheme = PreviewOptions.Theme;
-            // The instant launch is the bundled 2.2.0 host — always byte-clean (no --user-pri). A version-
-            // matched host (with its merged pri) is swapped in later by the background upgrade, which updates
-            // _activeUserPri at promote time. A P7 matched recovery launches the matched host + pri directly.
-            _activeUserPri = recoverPri;
+            // Set for direct matched launches (cached/assembled thin host or P7 recovery); null on the bundled leg.
+            _activeUserPri = initialUserPri;
             _session.OnNewDocument();
             _heldError = null;
 
-            // Packaged (MSIX) user builds normally load without identity: the surface neutralizes the WinAppSDK
-            // deployment auto-initializer in memory (PackagedAppShim). Only when that fails does the surface
-            // report WXP:IDENTITY-REQUIRED; we then register the sparse package (external location = the surface
-            // folder) and relaunch the bundled host with identity. Off the UI thread (spawns PowerShell);
-            // non-fatal on failure — we still launch and render framework types.
-            var identityFallback = recoverPri == null && userDll != null && SurfaceIdentity.FallbackActive
-                && ProjectDllLocator.IsPackagedBuild(userDll) && SurfaceIdentity.HasIdentityPayload(surfaceExe);
             if (identityFallback)
             {
                 SetStatus("Preparing packaged preview…", spinner: true, detail: Path.GetFileName(path));
@@ -778,7 +843,7 @@ namespace WinUIXamlPreview.UI
             TelemetryPreviewOpened(plan, userDll, identityFallback);
 
             Log.Write($"Constructing surface client (surfaceExe='{surfaceExe}', userDll='{userDll ?? "(none)"}', appXaml='{userAppXaml ?? "(none)"}', xaml={xaml.Length} chars)…");
-            var client = new SurfaceClient(surfaceExe, userDll, Log.Write, userAppXaml, PreviewOptions.Theme, userPri: recoverPri) { SampleData = PreviewOptions.DesignTimeData, DocumentPathSource = () => _currentPath ?? _pinnedPath };
+            var client = new SurfaceClient(surfaceExe, userDll, Log.Write, userAppXaml, PreviewOptions.Theme, userPri: initialUserPri) { SampleData = PreviewOptions.DesignTimeData, DocumentPathSource = () => _currentPath ?? _pinnedPath };
             AttachClient(client);
             _client = client;
             // A fresh process (it hasn't rendered yet); allow its unexpected death to trigger an auto-restart.
@@ -820,13 +885,11 @@ namespace WinUIXamlPreview.UI
                 }
                 ArmLoadWatchdog(client);
 
-                // Instant bundled preview is now on its way. If this project needs a version-matched host, kick
-                // the background upgrade (run-copy a cached host, or provisioner --build) → hot-swap when ready.
-                // A P7 matched recovery is already on the matched host, so there's nothing to upgrade. Under the
-                // identity fallback the matched host (an unregistered run-copy) can't get identity, so stay bundled.
-                _fidelityPlan = recoverPri == null && !identityFallback ? plan : null;
-                SetFidelityUnavailable(identityFallback ? IdentityFallbackFidelityNote : recoverPri == null ? plan?.Note : null);
-                if (recoverPri == null && !identityFallback)
+                // Direct matched launch (thin host or P7 recovery) is already matched — skip background upgrade.
+                // Otherwise (bundled leg in Legacy mode or after thin fallback), kick background upgrade if needed.
+                _fidelityPlan = initialUserPri == null && !identityFallback ? plan : null;
+                SetFidelityUnavailable(identityFallback ? IdentityFallbackFidelityNote : initialUserPri == null ? plan?.Note : null);
+                if (initialUserPri == null && !identityFallback)
                 {
                     KickFidelityUpgrade(plan);
                 }
@@ -1463,6 +1526,13 @@ namespace WinUIXamlPreview.UI
         /// <summary>Start (in the background) an idle spare surface matching the active launch config.</summary>
         private void WarmSpare()
         {
+            // Skip warming a bundled spare while a fidelity upgrade is in flight — it would be immediately
+            // discarded when the matched host promotes.
+            if (_session.UpgradeInProgress)
+            {
+                return;
+            }
+
             var warm = _session.TryBeginSpareWarm(_spareClient != null, !string.IsNullOrEmpty(_activeSurfaceExe), _disposed);
             if (warm == null)
             {
@@ -2053,7 +2123,6 @@ namespace WinUIXamlPreview.UI
             Log.Write($"Fidelity upgrade: hot-swapped to the version-matched WinAppSDK {version} host.");
             _heldError = null; // the matched host's own render (or error) decides now
             EndUpgrade(gen, note: null);
-            ShowFidelityReady(version);
         }
 
         /// <summary>Finish an upgrade attempt for generation <paramref name="gen"/>: release build interest, clear the in-progress flag, and show the note (or hide the banner). UI thread.</summary>

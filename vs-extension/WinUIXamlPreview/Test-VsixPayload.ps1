@@ -11,7 +11,7 @@ try {
     $names = @($zip.Entries | ForEach-Object { [Uri]::UnescapeDataString($_.FullName).Replace('\', '/') })
     $required = @(
         "extension.vsixmanifest", "WinUIXamlPreview.dll", "WinUIXamlPreview.handcrafted.pkgdef",
-        "WinUIXamlPreview.Properties.pkgdef",
+        "WinUIXamlPreview.Properties.pkgdef", "WinUIXamlPreview.Options.pkgdef",
         "LICENSE.winui-vsc.txt", "System.Text.Json.dll", "System.IO.Pipelines.dll",
         "Microsoft.Bcl.AsyncInterfaces.dll", "System.Text.Encodings.Web.dll",
         "Surface/Surface.exe", "Surface/Surface.dll", "Surface/Surface.pri", "Surface/Surface.wasdk.version",
@@ -39,7 +39,7 @@ try {
     try { [xml]$extension = $reader.ReadToEnd() } finally { $reader.Dispose() }
     $packageAssets = @($extension.SelectNodes("//*[local-name()='Asset'][@Type='Microsoft.VisualStudio.VsPackage']") |
         ForEach-Object { $_.Path })
-    foreach ($registration in @("WinUIXamlPreview.handcrafted.pkgdef", "WinUIXamlPreview.Properties.pkgdef")) {
+    foreach ($registration in @("WinUIXamlPreview.handcrafted.pkgdef", "WinUIXamlPreview.Properties.pkgdef", "WinUIXamlPreview.Options.pkgdef")) {
         if ($packageAssets -cnotcontains $registration) {
             throw "VSIX does not advertise the package registration asset: $registration"
         }

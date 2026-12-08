@@ -101,8 +101,11 @@
       <Link>WinUIXamlPreview.pkgdef</Link>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
-    <!-- GeneratePkgDefFile is intentionally false; keep the second tool window registered too. -->
+    <!-- GeneratePkgDefFile is intentionally false; keep the second tool window and options page registered too. -->
     <Content Include="WinUIXamlPreview.Properties.pkgdef">
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+    <Content Include="WinUIXamlPreview.Options.pkgdef">
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
 
