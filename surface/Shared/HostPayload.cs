@@ -22,9 +22,40 @@ internal sealed class PayloadManifest
 internal static class HostPayload
 {
     public const string ManifestName = ".payload.json";
+    public const string ThinManifestName = ".thin.json";
     public const string RunMarker = ".surface-run";
     /// <summary>Provisioner stderr line emitted on a cache miss, just before the slow compile starts.</summary>
     public const string CompilingMarker = "PHASE: compiling matched host";
+
+    /// <summary>True when <paramref name="hostDir"/> is a thin-assembled matched host (sealed with <see cref="ThinManifestName"/>).</summary>
+    public static bool IsThinHost(string hostDir) =>
+        !string.IsNullOrEmpty(hostDir) && File.Exists(Path.Combine(hostDir, ThinManifestName));
+
+    /// <summary>Creates an NTFS hardlink at <paramref name="destination"/> pointing to <paramref name="source"/>,
+    /// falling back to a regular file copy when cross-volume, read-only, or denied. Returns true if linked.</summary>
+    public static bool LinkOrCopyFile(string source, string destination, CancellationToken cancellation = default)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        var parent = Path.GetDirectoryName(destination);
+        if (!string.IsNullOrEmpty(parent))
+        {
+            Directory.CreateDirectory(parent!);
+        }
+
+        if (File.Exists(destination))
+        {
+            ClearReadOnly(destination);
+            File.Delete(destination);
+        }
+
+        if ((File.GetAttributes(source) & FileAttributes.ReadOnly) == 0 && CreateHardLink(destination, source, IntPtr.Zero))
+        {
+            return true;
+        }
+
+        Copy(source, destination, null, cancellation);
+        return false;
+    }
     public static string Hash(string path, CancellationToken cancellation = default)
     {
         cancellation.ThrowIfCancellationRequested();

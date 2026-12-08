@@ -32,11 +32,37 @@ internal sealed class FrameServer
     private const int MinProtocol = 1;
     private static readonly string[] Caps = { "frame-stream", "native-hwnd" };
 
-    /// <summary>The WASDK this binary was built against (Surface.csproj stamps $(WinUISurfaceWasdkVersion)).</summary>
-    private static readonly string WasdkVersion =
-        typeof(FrameServer).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+    /// <summary>
+    /// The WASDK version this host runs against. Thin-assembled hosts stamp <c>Surface.wasdk.version</c>
+    /// beside <c>Surface.dll</c> (or set <c>SURFACE_WASDK_VERSION</c>); compiled hosts fall back to the
+    /// assembly metadata attribute stamped by <c>Surface.csproj</c>.
+    /// </summary>
+    private static readonly string WasdkVersion = ResolveWasdkVersion();
+
+    private static string ResolveWasdkVersion()
+    {
+        var env = Environment.GetEnvironmentVariable("SURFACE_WASDK_VERSION");
+        if (!string.IsNullOrWhiteSpace(env))
+        {
+            return env.Trim();
+        }
+        try
+        {
+            var stamp = Path.Combine(AppContext.BaseDirectory, "Surface.wasdk.version");
+            if (File.Exists(stamp))
+            {
+                var text = File.ReadAllText(stamp).Trim();
+                if (!string.IsNullOrEmpty(text))
+                {
+                    return text;
+                }
+            }
+        }
+        catch { }
+        return typeof(FrameServer).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
             .Cast<System.Reflection.AssemblyMetadataAttribute>()
             .FirstOrDefault(a => a.Key == "WinUISurfaceWasdkVersion")?.Value ?? "unknown";
+    }
 
     internal static bool IsCompatible(int? peerProtocol, int? peerMin)
     {

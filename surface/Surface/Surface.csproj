@@ -20,19 +20,14 @@
     <WindowsPackageType>None</WindowsPackageType>
     <!-- Disable single-project MSIX tooling so Package.appxmanifest is not consumed. -->
     <EnableMsixTooling>false</EnableMsixTooling>
-    <!-- Framework-dependent: rely on the installed Windows App Runtime 2.x.
-         The SDK auto-adds the bootstrap auto-initializer because
-         WindowsPackageType==None + OutputType==WinExe (see BootstrapCommon.targets). -->
-    <!-- Dual-mode runtime acquisition: when the surface runs WITHOUT package identity
-         (normal unpackaged dev/host case) the bootstrapper initializes the Windows App
-         Runtime as usual. When the surface is launched WITH a sparse debug identity
-         (so it can host packaged/MSIX-built user assemblies whose module initializer
-         calls DeploymentManager.Initialize() and demands package identity), the
-         bootstrapper would otherwise fail 0x80070032 (ERROR_NOT_SUPPORTED) before Main.
-         OnPackageIdentity_NoOp makes the auto-initializer no-op when identity is present
-         (the Windows App Runtime is then supplied via the sparse manifest's
-         <PackageDependency Name="Microsoft.WindowsAppRuntime.2" ...> in the package graph). -->
-    <WindowsAppSDKBootstrapAutoInitializeOptions_OnPackageIdentity_NoOp>true</WindowsAppSDKBootstrapAutoInitializeOptions_OnPackageIdentity_NoOp>
+    <!-- Dual-mode runtime initialization (HostRuntimeInit.cs): replaces both the framework-dependent
+         bootstrap auto-initializer and the self-contained UndockedRegFreeWinRT auto-initializer so one
+         compiled Surface.dll can run either framework-dependent (bundled fallback) or self-contained
+         (thin-assembled / provisioner matched host) depending on whether Microsoft.WindowsAppRuntime.dll
+         sits in AppContext.BaseDirectory. Keep VersionInfo generated for the framework-dependent branch. -->
+    <WindowsAppSdkBootstrapInitialize>false</WindowsAppSdkBootstrapInitialize>
+    <WindowsAppSdkUndockedRegFreeWinRTInitialize>false</WindowsAppSdkUndockedRegFreeWinRTInitialize>
+    <WindowsAppSdkIncludeVersionInfo>true</WindowsAppSdkIncludeVersionInfo>
   </PropertyGroup>
 
   <!-- ===== Per-version host parameterization (nov-pvh-productize) =====
