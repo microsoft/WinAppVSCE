@@ -48,6 +48,8 @@ import {
     hideXmlNoise,
     removeVisualAsset,
 } from '../manifest-editor/manifest-parser';
+import { loadSchemaModel } from '../manifest-schema/xsd-parser';
+import { validateManifestText } from '../manifest-schema/schema-validation';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -296,6 +298,55 @@ describe('applyFieldChange — Properties', () => {
         const result = applyFieldChange(BASE_MANIFEST, 'properties', 'logo', 'Assets\\NewLogo.png');
         const parsed = parseManifest(result);
         assert.equal(parsed.properties.logo, 'Assets\\NewLogo.png');
+    });
+});
+
+describe('applyFieldChange — nested Properties round-trip (#131)', () => {
+    const schema = loadSchemaModel(join(__dirname, '..', '..', 'schemas'));
+    const cases = [
+        { field: 'autoUpdateUri', element: 'AutoUpdate', prefix: 'uap13', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/13', first: 'App.appinstaller', second: 'Updates.appinstaller' },
+        { field: 'packageIntegrityEnforcement', element: 'PackageIntegrity', prefix: 'uap10', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10', first: 'on', second: 'off' },
+        { field: 'updateWhileInUse', element: 'UpdateWhileInUse', prefix: 'uap17', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/17', first: 'defer', second: 'allow' },
+    ] as const;
+    type Field = typeof cases[number]['field'];
+    const read = (xml: string, field: Field) => parseManifest(xml).properties[field];
+    const count = (xml: string, element: string) => (xml.match(new RegExp(`<[\\w]*:?${element}\\b`, 'g')) || []).length;
+
+    for (const c of cases) {
+        it(`inserts, updates, and removes ${c.field} without disturbing other properties`, () => {
+            const inserted = applyFieldChange(BASE_MANIFEST, 'properties', c.field, c.first);
+            assert.equal(read(inserted, c.field), c.first);
+            assert.ok(inserted.includes(`xmlns:${c.prefix}="${c.uri}"`), `declares ${c.prefix} with its schema URI`);
+            assert.equal(count(inserted, c.element), 1);
+            const schemaIssues = validateManifestText(schema, inserted)
+                .filter(d => d.severity !== 'hint' && (d.message.includes(c.element) || d.schemaUri === c.uri));
+            assert.deepEqual(schemaIssues.map(d => d.message), [], 'inserted markup is schema-valid');
+
+            const updated = applyFieldChange(inserted, 'properties', c.field, c.second);
+            assert.equal(read(updated, c.field), c.second);
+            assert.equal(count(updated, c.element), 1, 'updates in place rather than adding a second element');
+
+            const cleared = applyFieldChange(updated, 'properties', c.field, '');
+            assert.equal(read(cleared, c.field), '');
+            assert.equal(count(cleared, c.element), 0);
+            const { [c.field]: _changed, ...others } = parseManifest(cleared).properties;
+            const { [c.field]: _original, ...originalOthers } = parseManifest(BASE_MANIFEST).properties;
+            assert.deepEqual(others, originalOthers);
+        });
+    }
+
+    it('migrates AutoUpdate markup written by older editor builds to the schema shape', () => {
+        const legacy = BASE_MANIFEST
+            .replace('<Package\n', '<Package\n  xmlns:uap13="http://schemas.microsoft.com/appx/manifest/uap/windows/10/13"\n')
+            .replace('</Properties>', '  <uap13:AutoUpdate>\n      <uap13:AppInstaller Uri="Old.appinstaller" />\n    </uap13:AutoUpdate>\n  </Properties>');
+        assert.equal(read(legacy, 'autoUpdateUri'), 'Old.appinstaller', 'legacy Uri is still shown');
+
+        const migrated = applyFieldChange(legacy, 'properties', 'autoUpdateUri', 'New.appinstaller');
+        assert.match(migrated, /<uap13:AppInstaller File="New\.appinstaller" \/>/);
+        assert.ok(!migrated.includes('windows/10/13'), 'legacy namespace URI is corrected');
+        const schemaIssues = validateManifestText(schema, migrated)
+            .filter(d => d.severity !== 'hint' && /AutoUpdate|AppInstaller/.test(d.message));
+        assert.deepEqual(schemaIssues.map(d => d.message), []);
     });
 });
 

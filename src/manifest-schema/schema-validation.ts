@@ -238,6 +238,88 @@ function validateChildren(
     // Check for required child elements that are missing
     if (schemaDef) {
         validateRequiredChildren(schema, element, schemaDef, diagnostics, severity, lines);
+        validateChildOccurrences(schema, element, schemaDef, diagnostics, lines);
+    }
+}
+
+/**
+ * Enforce maxOccurs and xs:choice exclusivity for direct children. Skips any
+ * case where a repeating compositor or an ambiguous match could make it valid.
+ */
+function validateChildOccurrences(
+    schema: SchemaModel,
+    element: Element,
+    schemaDef: SchemaElement,
+    diagnostics: ManifestDiagnostic[],
+    lines: string[]
+): void {
+    if (schemaDef.allowsAnyChildren) { return; }
+
+    const parentName = element.localName || element.nodeName.split(':').pop() || '';
+    const matches: Array<{ element: Element; refs: SchemaChildRef[] }> = [];
+    for (let i = 0; i < element.childNodes.length; i++) {
+        const child = element.childNodes[i];
+        if (child.nodeType !== 1) { continue; }
+        const childElement = child as Element;
+        const refs = schemaDef.children.filter(childRef => matchesChildRef(schema, childElement, childRef));
+        if (refs.length > 0) {
+            matches.push({ element: childElement, refs });
+        }
+    }
+
+    const byName = new Map<string, { refs: Set<SchemaChildRef>; elements: Element[] }>();
+    for (const match of matches) {
+        const key = `${match.element.namespaceURI || ''}|${match.element.localName || match.element.nodeName}`;
+        const entry = byName.get(key) || { refs: new Set<SchemaChildRef>(), elements: [] };
+        match.refs.forEach(childRef => entry.refs.add(childRef));
+        entry.elements.push(match.element);
+        byName.set(key, entry);
+    }
+
+    for (const entry of byName.values()) {
+        const refs = Array.from(entry.refs);
+        if (refs.some(childRef => childRef.groupRepeats || childRef.maxOccurs < 0)) { continue; }
+        const limit = refs.reduce((sum, childRef) => sum + childRef.maxOccurs, 0);
+        for (const extra of entry.elements.slice(limit)) {
+            const childName = extra.localName || extra.nodeName.split(':').pop() || '';
+            const times = limit === 1 ? 'once' : `${limit} times`;
+            diagnostics.push({
+                message: `Element <${childName}> can appear at most ${times} in <${parentName}>`,
+                severity: 'error',
+                schemaUri: extra.namespaceURI || undefined,
+                ...getElementRange(extra, lines),
+            });
+        }
+    }
+
+    const choiceGroups = new Map<string, SchemaChildRef[]>();
+    for (const childRef of schemaDef.children) {
+        if (childRef.groupKind !== 'choice' || !childRef.groupId || childRef.groupRepeats) { continue; }
+        const group = choiceGroups.get(childRef.groupId) || [];
+        group.push(childRef);
+        choiceGroups.set(childRef.groupId, group);
+    }
+
+    for (const [groupId, group] of choiceGroups) {
+        if (group.length < 2) { continue; }
+        let chosen: SchemaChildRef | undefined;
+        for (const match of matches) {
+            // A child that could also satisfy a ref outside this choice is ambiguous.
+            if (match.refs.length !== 1 || match.refs[0].groupId !== groupId) { continue; }
+            const branch = match.refs[0];
+            if (!chosen) {
+                chosen = branch;
+                continue;
+            }
+            if (branch === chosen) { continue; }
+            const options = group.map(childRef => `<${childRef.name}>`).join(', ');
+            diagnostics.push({
+                message: `Only one of ${options} is allowed in <${parentName}>, but <${chosen.name}> is already present`,
+                severity: 'error',
+                schemaUri: match.element.namespaceURI || undefined,
+                ...getElementRange(match.element, lines),
+            });
+        }
     }
 }
 

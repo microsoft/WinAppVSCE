@@ -135,7 +135,7 @@ test('description textarea is editable', async () => {
 
 // ─── Optional Properties fields ─────────────────────────
 
-test('can add Auto Update App Installer URI', async () => {
+test('can add Auto Update App Installer File', async () => {
     const addBtn = frame.locator('#add-props-autoupdate');
     await expect(addBtn).toBeVisible();
     await addBtn.click();
@@ -145,18 +145,18 @@ test('can add Auto Update App Installer URI', async () => {
     const group = frame.locator('#props-autoupdate-group');
     await expect(group).toBeVisible();
 
-    // Fill in a URI and verify it persists
+    // Fill in a package-relative .appinstaller path and verify it persists
     const input = group.locator('input[data-field-name="autoUpdateUri"]');
-    await input.fill('https://example.com/appinstaller');
+    await input.fill('Update.appinstaller');
     await input.dispatchEvent('input');
     await waitForDebounce(ctx.page);
     await ctx.page.waitForTimeout(1_000);
 
-    const xml = await readManifestXml(ctx.page, ctx.workspacePath, 'https://example.com/appinstaller');
-    expect(xml).toContain('https://example.com/appinstaller');
+    const xml = await readManifestXml(ctx.page, ctx.workspacePath, 'Update.appinstaller');
+    expect(xml).toContain('Update.appinstaller');
 });
 
-test('can remove Auto Update App Installer URI', async () => {
+test('can remove Auto Update App Installer File', async () => {
     const group = frame.locator('#props-autoupdate-group');
     const removeBtn = group.locator('.btn-remove-field');
     await removeBtn.click();

@@ -26,6 +26,7 @@ import {
     isPathWithin,
     getImageDimensions,
     checkAspectRatio,
+    copyIntoAssets,
 } from '../manifest-editor/image-utils';
 
 describe('isSingleQualifierToken', () => {
@@ -465,6 +466,28 @@ describe('relativeImagePathOrCopy (Choose file)', () => {
     it('asks for a copy for images outside the package and every workspace folder', () => {
         assert.equal(relativeImagePathOrCopy(manifestDir, [workspace], path.join('C:', 'Users', 'me', 'Downloads', 'Logo.png')), null);
         assert.equal(relativeImagePathOrCopy(manifestDir, [], path.join(workspace, 'Shared', 'Logo.png')), null);
+    });
+});
+
+describe('copyIntoAssets (#131)', () => {
+    let tempDir: string;
+    before(() => { tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'winapp-copy-assets-')); });
+    after(() => { fs.rmSync(tempDir, { recursive: true, force: true }); });
+
+    it('creates Assets and renames on collisions instead of overwriting', () => {
+        const manifestDir = path.join(tempDir, 'pkg');
+        const source = path.join(tempDir, 'Logo.png');
+        fs.mkdirSync(manifestDir);
+        fs.writeFileSync(source, 'first');
+
+        assert.equal(copyIntoAssets(manifestDir, source), 'Assets\\Logo.png');
+        fs.writeFileSync(source, 'second');
+        assert.equal(copyIntoAssets(manifestDir, source), 'Assets\\Logo_1.png');
+        assert.equal(copyIntoAssets(manifestDir, source), 'Assets\\Logo_2.png');
+
+        const assets = path.join(manifestDir, 'Assets');
+        assert.equal(fs.readFileSync(path.join(assets, 'Logo.png'), 'utf8'), 'first', 'original copy is untouched');
+        assert.equal(fs.readFileSync(path.join(assets, 'Logo_1.png'), 'utf8'), 'second');
     });
 });
 

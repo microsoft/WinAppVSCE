@@ -38,6 +38,8 @@ export class ManifestCompletionProvider implements vscode.CompletionItemProvider
                 : undefined;
             item.sortText = suggestion.sortText;
             item.filterText = suggestion.filterText;
+            item.additionalTextEdits = suggestion.additionalEdits?.map(edit =>
+                vscode.TextEdit.insert(document.positionAt(edit.offset), edit.text));
             return item;
         });
     }

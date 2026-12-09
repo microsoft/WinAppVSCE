@@ -1,7 +1,14 @@
 import { MANIFEST_NAMESPACES, SchemaAttribute, SchemaElement, SchemaModel, URI_TO_PREFIX } from '../manifest-schema/schema-model';
 import { getXmlContext, splitPrefixedName } from '../manifest-schema/xml-context';
+import { ensureNamespace } from '../manifest-editor/xml-utils';
 
 export type ManifestCompletionKind = 'element' | 'attribute' | 'enumValue' | 'closingTag';
+
+/** Text to insert at a document offset alongside the completion. */
+export interface ManifestTextInsertion {
+    offset: number;
+    text: string;
+}
 
 export interface ManifestCompletionSuggestion {
     kind: ManifestCompletionKind;
@@ -11,6 +18,92 @@ export interface ManifestCompletionSuggestion {
     documentation?: string;
     sortText?: string;
     filterText?: string;
+    /** Edits applied with the completion, such as declaring a missing xmlns prefix. */
+    additionalEdits?: ManifestTextInsertion[];
+}
+
+interface InsertablePrefix {
+    /** Prefix to use, or '' for the document's default namespace. */
+    prefix: string;
+    /** Declaration edit when the prefix is not yet declared in the document. */
+    declaration?: ManifestTextInsertion;
+}
+
+/** Caches namespace resolution for a single completion request. */
+type PrefixResolver = (namespace: string) => InsertablePrefix | undefined;
+
+function createPrefixResolver(docText: string, docPrefixes: Map<string, string>): PrefixResolver {
+    const cache = new Map<string, InsertablePrefix | undefined>();
+    return (namespace: string) => {
+        if (!cache.has(namespace)) {
+            cache.set(namespace, resolveInsertablePrefix(namespace, docText, docPrefixes));
+        }
+        return cache.get(namespace);
+    };
+}
+
+function resolveInsertablePrefix(
+    namespace: string,
+    docText: string,
+    docPrefixes: Map<string, string>
+): InsertablePrefix | undefined {
+    if (namespace === (docPrefixes.get('') || '')) {
+        return { prefix: '' };
+    }
+
+    const declaredPrefix = getDeclaredPrefixForNamespace(namespace, docPrefixes);
+    if (declaredPrefix) {
+        return { prefix: declaredPrefix };
+    }
+
+    // Only declare the canonical prefix when it is free, so we never rebind an existing one.
+    const canonicalPrefix = URI_TO_PREFIX.get(namespace);
+    if (!canonicalPrefix || docPrefixes.has(canonicalPrefix)) {
+        return undefined;
+    }
+
+    const declaration = getNamespaceDeclarationInsertion(docText, canonicalPrefix, namespace);
+    return declaration ? { prefix: canonicalPrefix, declaration } : undefined;
+}
+
+function getNamespaceDeclarationInsertion(
+    docText: string,
+    prefix: string,
+    namespace: string
+): ManifestTextInsertion | undefined {
+    if (!/<Package\b[^>]*>/s.test(docText)) {
+        return undefined;
+    }
+
+    const updated = ensureNamespace(docText, prefix, namespace);
+    const insertedLength = updated.length - docText.length;
+    if (insertedLength <= 0) {
+        return undefined;
+    }
+
+    let offset = 0;
+    while (offset < docText.length && docText[offset] === updated[offset]) {
+        offset++;
+    }
+    return { offset, text: updated.slice(offset, offset + insertedLength) };
+}
+
+function withDeclaration(
+    item: ManifestCompletionSuggestion,
+    namespace: string,
+    insertable: InsertablePrefix
+): ManifestCompletionSuggestion {
+    if (!insertable.declaration) {
+        return item;
+    }
+
+    return {
+        ...item,
+        detail: `${item.detail ? `${item.detail} ` : ''}adds xmlns:${insertable.prefix}`,
+        documentation: `${item.documentation ? `${item.documentation}\n\n` : ''}Adds \`xmlns:${insertable.prefix}="${namespace}"\` to \`<Package>\`.`,
+        sortText: `3_${item.label}`,
+        additionalEdits: [insertable.declaration],
+    };
 }
 
 export interface ManifestHoverInfo {
@@ -141,44 +234,41 @@ export function getChildCompletions(
     if (!parentElem) { return items; }
 
     const seen = new Set<string>();
+    const resolvePrefix = createPrefixResolver(docText, docPrefixes);
+    const addElement = (
+        name: string,
+        namespace: string,
+        elementDef: SchemaElement | undefined,
+        sortText: string
+    ): void => {
+        const insertable = resolvePrefix(namespace);
+        if (!insertable) { return; }
+        const displayName = insertable.prefix ? `${insertable.prefix}:${name}` : name;
+        if (seen.has(displayName)) { return; }
+        seen.add(displayName);
+
+        items.push(withDeclaration({
+            kind: 'element',
+            label: displayName,
+            insertText: buildElementSnippet(displayName, elementDef),
+            detail: namespace ? `(${URI_TO_PREFIX.get(namespace) || namespace})` : undefined,
+            documentation: elementDef?.documentation,
+            sortText,
+        }, namespace, insertable));
+    };
 
     for (const child of parentElem.children) {
         const substitutions = schema.substitutionGroups.get(child.name);
         if (substitutions) {
             for (const sub of substitutions) {
-                const subDisplayName = getInsertableElementName(sub.name, sub.namespace, docPrefixes);
-                if (!subDisplayName) { continue; }
-                if (seen.has(subDisplayName)) { continue; }
-                seen.add(subDisplayName);
-
-                const subElem = schema.elements.get(`${sub.namespace}|${sub.name}`);
-                items.push({
-                    kind: 'element',
-                    label: subDisplayName,
-                    insertText: buildElementSnippet(subDisplayName, subElem),
-                    detail: `(${URI_TO_PREFIX.get(sub.namespace) || sub.namespace})`,
-                    documentation: subElem?.documentation,
-                    sortText: `0_${sub.name}`,
-                });
+                addElement(sub.name, sub.namespace, schema.elements.get(`${sub.namespace}|${sub.name}`), `0_${sub.name}`);
             }
             continue;
         }
 
         const childElem = schema.elements.get(`${child.namespace}|${child.name}`);
         if (childElem?.abstract) { continue; }
-        const displayName = getInsertableElementName(child.name, child.namespace, docPrefixes);
-        if (!displayName) { continue; }
-        if (seen.has(displayName)) { continue; }
-        seen.add(displayName);
-
-        items.push({
-            kind: 'element',
-            label: displayName,
-            insertText: buildElementSnippet(displayName, childElem),
-            detail: child.namespace ? `(${URI_TO_PREFIX.get(child.namespace) || child.namespace})` : undefined,
-            documentation: childElem?.documentation,
-            sortText: child.minOccurs > 0 ? `0_${child.name}` : `1_${child.name}`,
-        });
+        addElement(child.name, child.namespace, childElem, child.minOccurs > 0 ? `0_${child.name}` : `1_${child.name}`);
     }
 
     return items;
@@ -199,9 +289,18 @@ export function getAttributeCompletions(
 
     const existing = new Set(existingAttrs || []);
     const items: ManifestCompletionSuggestion[] = [];
+    const resolvePrefix = createPrefixResolver(docText, docPrefixes);
 
     for (const attr of elem.attributes) {
-        const displayName = formatAttributeName(attr, docPrefixes, schema, true);
+        let displayName = formatAttributeName(attr, docPrefixes, schema, true);
+        let insertable: InsertablePrefix | undefined;
+        if (!displayName && attr.qualified && attr.namespace) {
+            insertable = resolvePrefix(attr.namespace);
+            // Qualified attributes always need a prefix, so the default namespace cannot be used.
+            if (insertable?.prefix) {
+                displayName = `${insertable.prefix}:${attr.name}`;
+            }
+        }
         if (!displayName) { continue; }
         if (existing.has(displayName)) { continue; }
 
@@ -215,14 +314,15 @@ export function getAttributeCompletions(
             }
         }
 
-        items.push({
+        const item: ManifestCompletionSuggestion = {
             kind: 'attribute',
             label: displayName,
             insertText,
             detail,
             documentation: attr.documentation,
             sortText: attr.required ? `0_${displayName}` : `1_${displayName}`,
-        });
+        };
+        items.push(insertable && attr.namespace ? withDeclaration(item, attr.namespace, insertable) : item);
     }
 
     return items;

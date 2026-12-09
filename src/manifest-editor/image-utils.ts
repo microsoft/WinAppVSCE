@@ -262,6 +262,21 @@ export function relativeImagePathOrCopy(
     return insideRoots ? path.relative(manifestDir, pickedPath) : null;
 }
 
+/** Copies a file into the manifest's Assets folder without overwriting; returns the manifest-relative path. */
+export function copyIntoAssets(manifestDir: string, sourcePath: string): string {
+    const assetsDir = path.join(manifestDir, 'Assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    const fileName = path.basename(sourcePath);
+    const ext = path.extname(fileName);
+    const base = path.basename(fileName, ext);
+    let destName = fileName;
+    for (let counter = 1; fs.existsSync(path.join(assetsDir, destName)); counter++) {
+        destName = `${base}_${counter}${ext}`;
+    }
+    fs.copyFileSync(sourcePath, path.join(assetsDir, destName));
+    return `Assets\\${destName}`;
+}
+
 /** Reads width/height from PNG or JPEG file headers without loading the full image. */
 export function getImageDimensions(filePath: string): { width: number; height: number } | null {
     let fd: number | undefined;

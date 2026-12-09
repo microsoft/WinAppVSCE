@@ -274,14 +274,14 @@ function parsePhoneIdentity(root: Element): PhoneIdentityData | null {
 function parseProperties(root: Element): PropertiesData {
     const el = getChildByLocalName(root, 'Properties');
 
-    // Parse uap13:AutoUpdate → AppInstaller Uri
+    // Parse uap13:AutoUpdate → AppInstaller File (older editor builds wrote a Uri attribute)
     let autoUpdateUri = '';
     if (el) {
         const autoUpdateEl = findChildByLocalNameNS(el, 'AutoUpdate');
         if (autoUpdateEl) {
             const appInstallerEl = findChildByLocalNameNS(autoUpdateEl, 'AppInstaller');
             if (appInstallerEl) {
-                autoUpdateUri = appInstallerEl.getAttribute('Uri') ?? '';
+                autoUpdateUri = appInstallerEl.getAttribute('File') || appInstallerEl.getAttribute('Uri') || '';
             }
         }
     }
@@ -598,7 +598,7 @@ function applyPropertiesChangeString(xml: string, field: string, value: string):
         updateWhileInUse: { prefix: 'uap17', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/17' },
     };
 
-    // Special handling for autoUpdateUri (nested: uap13:AutoUpdate > uap13:AppInstaller Uri="...")
+    // Special handling for autoUpdateUri (nested: uap13:AutoUpdate > uap13:AppInstaller File="...")
     if (field === 'autoUpdateUri') {
         return applyAutoUpdateUri(xml, value);
     }
@@ -657,7 +657,10 @@ function applyPropertiesChangeString(xml: string, field: string, value: string):
     return insertChildBeforeClose(workXml, propsBounds.contentEnd, `<${elemTag}>${escapeXmlText(value)}</${elemTag}>`, propIndent);
 }
 
-/** Handle autoUpdateUri: manages uap13:AutoUpdate > uap13:AppInstaller Uri="..." */
+/** Namespace URI that older editor builds wrote for uap13 by mistake. */
+const LEGACY_UAP13_URI = 'http://schemas.microsoft.com/appx/manifest/uap/windows/10/13';
+
+/** Handle autoUpdateUri: manages uap13:AutoUpdate > uap13:AppInstaller File="..." */
 function applyAutoUpdateUri(xml: string, value: string): string {
     const autoUpdateRegex = /[ \t]*<[a-zA-Z0-9]*:?AutoUpdate\b[^>]*>[\s\S]*?<\/[a-zA-Z0-9]*:?AutoUpdate\s*>[ \t]*\r?\n?/s;
     if (!value) {
@@ -669,29 +672,34 @@ function applyAutoUpdateUri(xml: string, value: string): string {
         return xml;
     }
 
-    // Try to update existing AppInstaller Uri attribute (scoped to AutoUpdate block)
-    const autoUpdateBounds = findParentBounds(xml, 'AutoUpdate');
+    // Update the existing AppInstaller File, migrating markup written by older editor builds.
+    const workingXml = xml.replace(`"${LEGACY_UAP13_URI}"`, `"${NS.uap13}"`);
+    const autoUpdateBounds = findParentBounds(workingXml, 'AutoUpdate');
     if (autoUpdateBounds) {
         const appInstallerRegex = /<[a-zA-Z0-9]*:?AppInstaller\b[^>]*\/?>/s;
-        const scopedXml = xml.substring(autoUpdateBounds.contentStart, autoUpdateBounds.contentEnd);
+        const scopedXml = workingXml.substring(autoUpdateBounds.contentStart, autoUpdateBounds.contentEnd);
         const appInstallerMatch = appInstallerRegex.exec(scopedXml);
         if (appInstallerMatch) {
             const absStart = autoUpdateBounds.contentStart + appInstallerMatch.index;
             const absEnd = absStart + appInstallerMatch[0].length;
-            const fullRegex = new RegExp(escapeRegex(xml.substring(absStart, absEnd)));
-            const result = replaceAttribute(xml, fullRegex, 'Uri', value);
+            let tag = workingXml.substring(absStart, absEnd);
+            if (!/\sFile\s*=/.test(tag)) {
+                tag = tag.replace(/(\s)Uri(\s*=)/, '$1File$2');
+            }
+            const migrated = workingXml.substring(0, absStart) + tag + workingXml.substring(absEnd);
+            const result = replaceAttribute(migrated, new RegExp(escapeRegex(tag)), 'File', value);
             if (result !== null) { return result; }
         }
     }
 
     // No AutoUpdate element — insert one into Properties (guard against duplicate)
     if (/AutoUpdate/i.test(xml)) { return xml; }
-    let workXml = ensureNamespace(xml, 'uap13', 'http://schemas.microsoft.com/appx/manifest/uap/windows/10/13');
+    let workXml = ensureNamespace(xml, 'uap13', NS.uap13);
     const propsBounds = findParentBounds(workXml, 'Properties');
     if (!propsBounds) { return xml; }
     const propIndent = detectIndent(workXml, propsBounds.openStart);
     const childIndent = propIndent + '  ';
-    const block = `<uap13:AutoUpdate>\n${childIndent}  <uap13:AppInstaller Uri="${escapeXmlAttr(value)}" />\n${childIndent}</uap13:AutoUpdate>`;
+    const block = `<uap13:AutoUpdate>\n${childIndent}  <uap13:AppInstaller File="${escapeXmlAttr(value)}" />\n${childIndent}</uap13:AutoUpdate>`;
     return insertChildBeforeClose(workXml, propsBounds.contentEnd, block, propIndent);
 }
 

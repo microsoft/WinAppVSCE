@@ -14,6 +14,7 @@ export const NS = {
     uap5: MANIFEST_NAMESPACES['uap5'],
     uap7: MANIFEST_NAMESPACES['uap7'],
     uap10: MANIFEST_NAMESPACES['uap10'],
+    uap13: MANIFEST_NAMESPACES['uap13'],
     rescap: MANIFEST_NAMESPACES['rescap'],
     desktop: MANIFEST_NAMESPACES['desktop'],
     desktop4: MANIFEST_NAMESPACES['desktop4'],

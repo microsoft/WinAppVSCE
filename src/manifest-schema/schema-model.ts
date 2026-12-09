@@ -52,6 +52,8 @@ export interface SchemaChildRef {
     groupId?: string;
     /** Effective minOccurs for the containing compositor group. */
     groupMinOccurs?: number;
+    /** True when the containing compositor, or any ancestor compositor, can repeat. */
+    groupRepeats?: boolean;
 }
 
 /** Represents an attribute on an element. */

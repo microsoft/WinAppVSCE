@@ -5,7 +5,6 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
-import * as fs from 'fs';
 import * as crypto from 'crypto';
 import { execFile } from 'child_process';
 import { requireTrustedWorkspace } from '../workspace-trust';
@@ -18,7 +17,7 @@ import { SchemaModel } from '../manifest-schema/schema-model';
 import { AssetCopyTokenStore } from './asset-copy-token-store';
 import { detectProjectAppKind } from './project-app-kind';
 import type { ProjectAppKind } from '../manifest-schema/semantic-validation';
-import { MrtResolution, checkAspectRatio, getImageDimensions, relativeImagePathOrCopy, resolveManifestImagePath } from './image-utils';
+import { MrtResolution, checkAspectRatio, copyIntoAssets as copyFileIntoAssets, getImageDimensions, relativeImagePathOrCopy, resolveManifestImagePath } from './image-utils';
 import { applyFlushedChanges, documentParses } from './flush-changes';
 
 /** Debounce window for external document changes (e.g. typing in the XML text editor). */
@@ -132,17 +131,7 @@ export class ManifestEditorProvider implements vscode.CustomTextEditorProvider {
 
         /** Copy a file into the manifest's Assets folder without overwriting; returns the manifest-relative path. */
         function copyIntoAssets(sourcePath: string): string {
-            const assetsDir = path.join(path.dirname(document.uri.fsPath), 'Assets');
-            fs.mkdirSync(assetsDir, { recursive: true });
-            const fileName = path.basename(sourcePath);
-            const ext = path.extname(fileName);
-            const base = path.basename(fileName, ext);
-            let destName = fileName;
-            for (let counter = 1; fs.existsSync(path.join(assetsDir, destName)); counter++) {
-                destName = `${base}_${counter}${ext}`;
-            }
-            fs.copyFileSync(sourcePath, path.join(assetsDir, destName));
-            return `Assets\\${destName}`;
+            return copyFileIntoAssets(path.dirname(document.uri.fsPath), sourcePath);
         }
 
         /** Show a native file picker starting in the manifest directory; returns the picked path. */

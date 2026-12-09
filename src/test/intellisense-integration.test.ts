@@ -301,9 +301,48 @@ describe('manifest completion logic', () => {
         assert.equal(prefixes.get('ux'), UAP_NS);
     });
 
-    it('skips qualified attribute completions when the namespace is not declared', () => {
-        const items = getAttributeCompletions(model, 'Application', undefined, [], makeManifest(''));
-        assert.ok(!items.some(item => item.label.endsWith(':TrustLevel')));
+    it('offers qualified attributes from undeclared namespaces with a declaration edit (#133)', () => {
+        const text = makeManifest('');
+        const items = getAttributeCompletions(model, 'Application', undefined, [], text);
+        const trustLevel = items.find(item => item.label === 'uap10:TrustLevel');
+
+        assert.ok(trustLevel);
+        assert.match(trustLevel.detail || '', /adds xmlns:uap10$/);
+        assert.equal(trustLevel.additionalEdits?.length, 1);
+        const edit = trustLevel.additionalEdits[0];
+        const updated = text.slice(0, edit.offset) + edit.text + text.slice(edit.offset);
+        assert.match(updated, new RegExp(`<Package [^>]*xmlns:uap10="${MANIFEST_NAMESPACES['uap10']}"[^>]*>`));
+    });
+
+    it('offers child elements from undeclared namespaces with a root xmlns edit (#133)', () => {
+        const text = makeManifest(`
+  <Properties>
+    
+  </Properties>`);
+        const items = getChildCompletions(model, 'Properties', undefined, text);
+        const desktop = items.find(item => item.label === 'desktop6:RegistryWriteVirtualization');
+        const uap = items.find(item => item.label === 'uap:SupportedUsers');
+
+        assert.ok(uap, 'declared namespace items are still offered');
+        assert.equal(uap.additionalEdits, undefined);
+        assert.ok(desktop, 'undeclared desktop6 namespace should be discoverable');
+        assert.ok((desktop.sortText || '') > (uap.sortText || ''), 'undeclared items rank after declared ones');
+        const edit = desktop.additionalEdits?.[0];
+        assert.ok(edit);
+        const updated = text.slice(0, edit.offset) + edit.text + text.slice(edit.offset);
+        assert.equal(extractDocumentPrefixes(updated).get('desktop6'), MANIFEST_NAMESPACES['desktop6']);
+        assert.ok(updated.indexOf('xmlns:desktop6=') < updated.indexOf('<Properties>'));
+    });
+
+    it('does not rebind a canonical prefix the document already uses for another namespace (#133)', () => {
+        const items = getChildCompletions(
+            model,
+            'Properties',
+            undefined,
+            makeManifest('\n  <Properties></Properties>', ' xmlns:desktop6="https://example.com/not-desktop"')
+        );
+        assert.ok(!items.some(item => item.label.startsWith('desktop6:')));
+        assert.ok(!items.some(item => item.additionalEdits?.some(edit => edit.text.includes('xmlns:desktop6='))));
     });
 
     it('offers child element completions in text context', () => {
