@@ -135,6 +135,7 @@ internal static class XamlRename
         if (kind == XamlRenameKind.Name && typeSystem is not null)
         {
             XamlLanguageServer.EnsureCompleteBindRename(doc, offset, name, typeSystem);
+            XamlLanguageServer.EnsureNoHostDependentElementName(doc, name, typeSystem);
         }
         if (kind == XamlRenameKind.Key)
         {
@@ -215,6 +216,19 @@ internal static class XamlRename
     {
         foreach (var reference in XamlLanguageServer.EnumerateElementNameReferences(doc, typeSystem))
         {
+            // A shared template's host is unknown, so any element already named newName could capture or shadow it.
+            if (XamlSemanticFacts.FindHostDependentElementNameTemplate(doc, reference.Attribute, reference.Name, typeSystem) is not null)
+            {
+                if (reference.Name == newName ||
+                    (reference.Name == oldName &&
+                     XamlSemanticFacts.GetNameScopes(doc.Parsed.Root!, typeSystem).Any(scope => scope.Any(entry => entry.Name == newName))))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
             var current = XamlSemanticFacts.FindElementNameBindingTarget(doc, reference.Attribute, reference.Name, typeSystem);
 
             // A renamed reference must not be shadowed by newName, and a newName reference (even an unresolved one) must not be captured.

@@ -97,6 +97,14 @@ internal sealed partial class XamlLanguageServer
         XamlTypeSystem typeSystem,
         List<(Lsp.Range Range, bool IsDeclaration)> occurrences)
     {
+        // From an ambiguous shared-template binding, no declaration is provably the target.
+        if (context is XamlMarkupExtensionArgument { Name.LocalName: "ElementName" } &&
+            XamlSemanticFacts.FindHostDependentElementNameTemplate(doc, context, name, typeSystem) is { } callerTemplate &&
+            !IsSoleHostDependentTarget(doc, callerTemplate, name, typeSystem))
+        {
+            return;
+        }
+
         var declaration = ResolveNameTarget(doc, context, name, typeSystem);
         var scopeContext = (XamlNode?)declaration ?? context;
         var inScope = new HashSet<XamlElement>(XamlSemanticFacts.EnumerateElementsInNameScope(doc, scopeContext, typeSystem));
@@ -112,13 +120,42 @@ internal sealed partial class XamlLanguageServer
 
         foreach (var reference in EnumerateElementNameReferences(doc, typeSystem))
         {
-            if (reference.Name == name &&
-                !inScope.Contains(reference.Element) &&
-                ReferenceEquals(
+            if (reference.Name != name || inScope.Contains(reference.Element))
+            {
+                continue;
+            }
+
+            // A shared resource template binds through whatever hosts it; only a unique page-local name is a proven target.
+            var isTarget = XamlSemanticFacts.FindHostDependentElementNameTemplate(doc, reference.Attribute, name, typeSystem) is { } template
+                ? IsSoleHostDependentTarget(doc, template, name, typeSystem)
+                : ReferenceEquals(
                     XamlSemanticFacts.FindElementNameBindingTarget(doc, reference.Attribute, name, typeSystem),
-                    declaration))
+                    declaration);
+            if (isTarget)
             {
                 occurrences.Add((doc.RangeOf(reference.Span), false));
+            }
+        }
+    }
+
+    /// <summary>True when name is declared once in a document whose element tree is the only possible host of the resource template.</summary>
+    internal static bool IsSoleHostDependentTarget(
+        TextDocument doc, XamlElement resourceTemplate, string name, XamlTypeSystem typeSystem) =>
+        doc.Parsed.Root is { } root &&
+        XamlSemanticFacts.IsDocumentLocalResource(resourceTemplate, typeSystem) &&
+        XamlSemanticFacts.GetNameScopes(root, typeSystem).Sum(scope => scope.Count(entry => entry.Name == name)) == 1;
+
+    /// <summary>Refuses a rename when a shared template's ElementName binding could resolve to a different element per host.</summary>
+    internal static void EnsureNoHostDependentElementName(TextDocument doc, string name, XamlTypeSystem typeSystem)
+    {
+        foreach (var reference in EnumerateElementNameReferences(doc, typeSystem))
+        {
+            if (reference.Name == name &&
+                XamlSemanticFacts.FindHostDependentElementNameTemplate(doc, reference.Attribute, name, typeSystem) is { } template &&
+                !IsSoleHostDependentTarget(doc, template, name, typeSystem))
+            {
+                throw new RequestFailedException(
+                    $"Rename cannot safely update '{name}': the ElementName binding on line {doc.RangeOf(reference.Span).Start.Line + 1} is in a shared template and may resolve to a different element depending on where the template is used. Rename it manually.");
             }
         }
     }
