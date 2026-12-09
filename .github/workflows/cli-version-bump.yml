@@ -1,0 +1,123 @@
+name: WinApp CLI version bump
+
+# Weekly, open a PR that moves cli-version.json to the newest stable WinApp CLI release
+# and reports whether the unit and CLI contract tests pass against it.
+on:
+  schedule:
+    - cron: '0 15 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write  # dispatch Build and Test on the new branch
+
+concurrency:
+  group: cli-version-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: windows-latest
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Find a newer CLI release
+      id: check
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        $pinned = (Get-Content cli-version.json -Raw | ConvertFrom-Json).releaseTag
+        $latest = (gh release view --repo microsoft/winappcli --json tagName | ConvertFrom-Json).tagName
+        if ($latest -notmatch '^v\d+\.\d+\.\d+$') { throw "Unexpected latest release tag '$latest'." }
+        if ([version]$latest.TrimStart('v') -le [version]$pinned.TrimStart('v')) {
+          Write-Host "cli-version.json already pins $pinned; latest stable is $latest."
+          exit 0
+        }
+        # A remote branch means a PR was already opened for this release, even if it was closed.
+        $branch = "automation/winapp-cli-$latest"
+        git ls-remote --exit-code --heads origin $branch | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+          Write-Host "$branch already exists; skipping."
+          exit 0
+        }
+        "tag=$latest" >> $env:GITHUB_OUTPUT
+        "branch=$branch" >> $env:GITHUB_OUTPUT
+        "pinned=$pinned" >> $env:GITHUB_OUTPUT
+        exit 0  # ls-remote left a nonzero LASTEXITCODE, which Actions would treat as failure
+
+    - name: Setup Node.js
+      if: steps.check.outputs.tag
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '24'
+
+    - name: Setup .NET
+      if: steps.check.outputs.tag
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Pin the new release
+      if: steps.check.outputs.tag
+      shell: pwsh
+      env:
+        TAG: ${{ steps.check.outputs.tag }}
+      run: |
+        [IO.File]::WriteAllText("$PWD/cli-version.json", "{`n  `"releaseTag`": `"$env:TAG`"`n}`n")
+
+    - name: Run unit and CLI contract tests against the new CLI
+      id: tests
+      if: steps.check.outputs.tag
+      continue-on-error: true
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        npm ci
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        npm run compile
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        pwsh -NoProfile -File scripts/download-cli.ps1
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        npm run sync-schemas
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        npm run test:unit 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/unit.log"
+        exit $LASTEXITCODE
+
+    - name: Open the PR
+      if: steps.check.outputs.tag
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG: ${{ steps.check.outputs.tag }}
+        PINNED: ${{ steps.check.outputs.pinned }}
+        BRANCH: ${{ steps.check.outputs.branch }}
+        TESTS: ${{ steps.tests.outcome }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git switch -c $env:BRANCH
+        git add cli-version.json
+        git commit -m "Bump WinApp CLI to $env:TAG"
+        git push origin $env:BRANCH
+
+        $result = if ($env:TESTS -eq 'success') {
+          'Unit and CLI contract tests passed against the new CLI.'
+        } else {
+          "Unit or CLI contract tests **failed** against the new CLI. See the [bump run]($env:RUN_URL). Ask an agent to use the ``cli-bump`` skill to adapt the extension on this branch."
+        }
+        $body = @(
+          "Moves the bundled WinApp CLI from ``$env:PINNED`` to ``$env:TAG``."
+          ""
+          "Release notes: https://github.com/microsoft/winappcli/releases/tag/$env:TAG"
+          ""
+          $result
+          ""
+          "PRs opened by GitHub Actions don't start ``pull_request`` workflows, so this run dispatched **Build and Test** on the branch. Close and reopen the PR to run the other PR checks."
+        ) -join "`n"
+        gh pr create --base main --head $env:BRANCH --title "Bump WinApp CLI to $env:TAG" --body $body
+        gh workflow run build.yml --ref $env:BRANCH

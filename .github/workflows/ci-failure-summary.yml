@@ -1,0 +1,86 @@
+name: CI failure summary
+
+# When Build and Test fails on a PR, comment with the failed steps and their error lines so
+# authors and agents can start without opening the logs. Updates the comment once CI passes.
+on:
+  workflow_run:
+    workflows: ["Build and Test"]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  summarize:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post or update the failure summary
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // Logs come from a build of PR code, so treat them as untrusted: they are only
+            // posted inside a code fence, with fences stripped and lines truncated.
+            const marker = '<!-- ci-failure-summary -->';
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+
+            const { data: pulls } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha: run.head_sha });
+            const pr = pulls.find(p => p.state === 'open' && p.head.sha === run.head_sha);
+            if (!pr) {
+              core.info(`No open PR with head ${run.head_sha}; skipping.`);
+              return;
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: pr.number, per_page: 100 });
+            const existing = comments.find(c => c.body?.includes(marker));
+            const shortSha = run.head_sha.slice(0, 7);
+
+            if (run.conclusion === 'success') {
+              if (existing && !existing.body.includes('CI passes')) {
+                const body = `${marker}\n## CI failure summary\n\n:white_check_mark: CI passes as of \`${shortSha}\`.`;
+                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+              }
+              return;
+            }
+            if (run.conclusion !== 'failure') return;
+
+            const errorLine = /##\[error\]|\berror\b|\bfail(ed|ure)?\b|✖|not ok|AssertionError|Exception\b/i;
+            const noise = /\b0 (failed|errors?)\b|\bfail 0\b|continue-on-error|--grep-invert|if-no-files-found|\[new (branch|tag)\]/i;
+            const clean = line => line
+              .replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z /, '')
+              .replace(/\x1b\[[0-9;]*m/g, '')
+              .replace(/`{3,}/g, "'''")
+              .slice(0, 300);
+
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { owner, repo, run_id: run.id, per_page: 100 });
+            const sections = [];
+            for (const job of jobs.filter(j => j.conclusion === 'failure')) {
+              const steps = (job.steps ?? []).filter(s => s.conclusion === 'failure').map(s => s.name);
+              let lines = [];
+              try {
+                const { data } = await github.rest.actions.downloadJobLogsForWorkflowRun({ owner, repo, job_id: job.id });
+                lines = [...new Set(String(data).split(/\r?\n/).map(clean).filter(l => errorLine.test(l) && !noise.test(l)))].slice(-30);
+              } catch (err) {
+                core.warning(`Could not read logs for ${job.name}: ${err.message}`);
+              }
+              let section = `### [${job.name}](${job.html_url})\n\nFailed step: ${steps.length ? steps.map(s => `**${s}**`).join(', ') : 'unknown'}`;
+              if (lines.length) section += `\n\n\`\`\`text\n${lines.join('\n')}\n\`\`\``;
+              sections.push(section);
+            }
+            if (!sections.length) return;
+
+            const body = [
+              marker,
+              '## CI failure summary',
+              `Build and Test failed on \`${shortSha}\` ([run](${run.html_url})).`,
+              ...sections,
+              '_Error lines are filtered from the job logs and may miss context. Agents can use the `ci-triage` skill to diagnose and fix this._',
+            ].join('\n\n');
+
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
+            }
