@@ -1,0 +1,59 @@
+name: Label pull requests
+
+# Applies changelog category labels so contributors don't have to. Runs on pull_request_target
+# for write access on fork PRs; it never checks out PR code, only calls the GitHub API.
+on:
+  pull_request_target:
+    types: [ opened, edited, reopened, synchronize ]
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  from-linked-issues:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Copy category labels from closing issues
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const categories = new Set(['bug', 'enhancement', 'documentation', 'breaking-change']);
+            // Issue template title prefixes, for issues filed without their template label.
+            const prefixes = { '[Bug]': 'bug', '[Feature]': 'enhancement', '[Docs]': 'documentation' };
+            const { repository } = await github.graphql(`
+              query($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    closingIssuesReferences(first: 20) {
+                      nodes { title labels(first: 30) { nodes { name } } }
+                    }
+                  }
+                }
+              }`, { owner: context.repo.owner, repo: context.repo.repo, number: context.issue.number });
+            const labels = [...new Set(repository.pullRequest.closingIssuesReferences.nodes.flatMap(issue => {
+              const own = issue.labels.nodes.map(label => label.name).filter(name => categories.has(name));
+              const prefix = Object.keys(prefixes).find(key => issue.title.startsWith(key));
+              return own.length > 0 ? own : prefix ? [prefixes[prefix]] : [];
+            }))];
+            if (labels.length === 0) {
+              core.info('No linked issues with a category label.');
+              return;
+            }
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels,
+            });
+            core.info(`Added labels from linked issues: ${labels.join(', ')}`);
+
+  from-changed-files:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Label documentation and tooling-only changes
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          configuration-path: .github/labeler.yml

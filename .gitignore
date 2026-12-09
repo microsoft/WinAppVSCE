@@ -21,6 +21,7 @@ mono_crash.*
 [Dd]ebug/
 [Dd]ebugPublic/
 [Rr]elease/
+!.github/skills/release/
 [Rr]eleases/
 
 [Dd]ebug/x64/
