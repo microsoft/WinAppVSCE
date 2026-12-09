@@ -210,10 +210,8 @@ namespace WinUIXamlPreview
                         return;
                     }
 
-                    // Thin assembly is ~1.5 s and light on CPU, so warm shortly after solution open; legacy
-                    // dotnet builds wait longer so solution load and restore finish first.
-                    var delay = mode == HostResolutionMode.Thin ? TimeSpan.FromSeconds(3) : TimeSpan.FromSeconds(15);
-                    await System.Threading.Tasks.Task.Delay(delay, cts.Token);
+                    // Assembling a project-matched host is ~1.5 s and light on CPU, so warm shortly after solution open.
+                    await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(3), cts.Token);
                     await JoinableTaskFactory.SwitchToMainThreadAsync(cts.Token);
                     mode = PreviewOptions.HostMode;
                     if (mode == HostResolutionMode.BundledOnly)

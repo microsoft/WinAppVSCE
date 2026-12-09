@@ -4,8 +4,7 @@
     WinAppSDK version matrix: runs the renderer suites (Smoke, I2 parity, Q fixtures) against a surface
     and test apps built for each WinAppSDK version.
 .DESCRIPTION
-    For each version the surface is built self-contained with the same properties the SurfaceProvisioner
-    uses for a matched host (-p:WinUISurfaceWasdkVersion=<v> -p:WindowsAppSDKSelfContained=true), so no
+    For each version the surface is built self-contained (-p:WinUISurfaceWasdkVersion=<v> -p:WindowsAppSDKSelfContained=true), so no
     Windows App Runtime install is needed. TestUserApp / TestFixtureApp / TestFixtureLib are rebuilt with
     -p:TestWasdkVersion=<v> so the user code matches the host. Ready.wasdk must report the requested
     version. A failing version does not stop the run; the summary lists every version and the exit code is
@@ -16,7 +15,7 @@
 #>
 [CmdletBinding()]
 param(
-    # Matched hosts support 1.8+ (the <=1.7 framework-MSIX layout is not handled by the provisioner).
+    # Matched hosts support 1.8+ (the <=1.7 framework-MSIX layout falls back to the bundled host).
     [string[]]$Versions = @("1.8.260921001", "2.0.1", "2.1.3", "2.2.0", "2.3.1", "2.4.0", "2.5.1", "2.6.4")
 )
 $ErrorActionPreference = "Stop"

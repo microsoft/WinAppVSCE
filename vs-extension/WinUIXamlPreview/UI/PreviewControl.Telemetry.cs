@@ -134,14 +134,14 @@ namespace WinUIXamlPreview.UI
             });
         }
 
-        private static void TelemetryFullFidelityBuild(string kind, string outcome, string? targetVersion, System.Diagnostics.Stopwatch? sw, bool wasdkMismatch = false)
+        private static void TelemetryFullFidelityBuild(string kind, string outcome, string? targetVersion, System.Diagnostics.Stopwatch? sw, bool wasdkMismatch = false, long? durationMs = null)
         {
             PreviewTelemetry.Log("FullFidelityBuild", new FullFidelityBuildEvent
             {
                 Kind = kind,
                 Outcome = outcome,
                 TargetWasdk = TelemetryClassifier.Token(targetVersion),
-                DurationMs = sw?.ElapsedMilliseconds ?? 0,
+                DurationMs = durationMs ?? sw?.ElapsedMilliseconds ?? 0,
                 WasdkMismatch = wasdkMismatch,
             });
         }

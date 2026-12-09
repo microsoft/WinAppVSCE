@@ -184,36 +184,11 @@
              Text="WinUIXamlPreview: ARM64 Surface.exe not found at '$(SurfaceArm64OutDir)'. Run Build-Vsix.ps1 -NoDeploy to build and stage the complete payload." />
   </Target>
 
-  <!--
-    Bundle the build-on-demand HostSDK payload into the VSIX under `HostSDK\`. This carries OUR source
-    (the certified Surface engine + the PreviewHost merged-pri project) plus the pre-built framework-dependent
-    net8 SurfaceProvisioner and an engine.stamp, so an installed extension on a machine WITH the .NET SDK can
-    build a version-matched self-contained host on demand (progressive full-fidelity preview). The staging dir
-    is assembled by surface\Build-Payload.ps1 (source/assets sans bin/obj, compiled
-    framework-dependent provisioner, full engine/template fingerprint). Missing inputs fail packaging.
-  -->
-  <PropertyGroup>
-    <HostSdkStageDir Condition="'$(HostSdkStageDir)' == ''">$(MSBuildProjectDirectory)\..\..\surface\obj\HostSDK</HostSdkStageDir>
-  </PropertyGroup>
-  <Target Name="AddHostSdkToVsix" AfterTargets="GetVsixSourceItems" Condition="'$(DotnetVsixBuild)' != 'true'">
-    <ItemGroup Condition="Exists('$(HostSdkStageDir)')">
-      <_HostSdkPayload Include="$(HostSdkStageDir)\**\*" Exclude="$(HostSdkStageDir)\**\*.pdb" />
-      <VSIXSourceItem Include="@(_HostSdkPayload)">
-        <VSIXSubPath>HostSDK\%(RecursiveDir)</VSIXSubPath>
-      </VSIXSourceItem>
-    </ItemGroup>
-    <Message Importance="high" Condition="Exists('$(HostSdkStageDir)')"
-             Text="WinUIXamlPreview: bundled HostSDK build-on-demand payload into VSIX (HostSDK\) from $(HostSdkStageDir)." />
-    <Error Condition="!Exists('$(HostSdkStageDir)')"
-             Text="WinUIXamlPreview: HostSDK stage dir '$(HostSdkStageDir)' not found. Run Build-Vsix.ps1 -NoDeploy to stage it." />
-  </Target>
-
   <Target Name="ValidatePreviewerPayload" BeforeTargets="GetVsixSourceItems" Condition="'$(DotnetVsixBuild)' != 'true'">
     <ItemGroup>
-      <_RequiredPreviewerFile Include="$(SurfaceOutDir)\Surface.wasdk.version;$(HostSdkStageDir)\LICENSE.winui-vsc.txt;$(MSBuildProjectDirectory)\..\LICENSE.winui-vsc.txt" />
-      <_RequiredPreviewerFile Include="$(SurfaceOutDir)\Surface.exe;$(SurfaceOutDir)\Surface.dll;$(SurfaceOutDir)\Surface.pri;$(SurfaceOutDir)\Surface.deps.json;$(SurfaceOutDir)\Surface.runtimeconfig.json;$(SurfaceOutDir)\Microsoft.WinUI.dll;$(SurfaceOutDir)\AppxManifest.xml;$(SurfaceOutDir)\Assets\StoreLogo.png;$(SurfaceOutDir)\Assets\MedTile.png;$(SurfaceOutDir)\Assets\AppList.png" />
-      <_RequiredPreviewerFile Include="$(SurfaceArm64OutDir)\Surface.wasdk.version;$(SurfaceArm64OutDir)\Surface.exe;$(SurfaceArm64OutDir)\Surface.dll;$(SurfaceArm64OutDir)\Surface.pri;$(SurfaceArm64OutDir)\Surface.deps.json;$(SurfaceArm64OutDir)\Surface.runtimeconfig.json;$(SurfaceArm64OutDir)\Microsoft.WinUI.dll;$(SurfaceArm64OutDir)\AppxManifest.xml;$(SurfaceArm64OutDir)\Assets\StoreLogo.png;$(SurfaceArm64OutDir)\Assets\MedTile.png;$(SurfaceArm64OutDir)\Assets\AppList.png" />
-      <_RequiredPreviewerFile Include="$(HostSdkStageDir)\engine.stamp;$(HostSdkStageDir)\template-baseline.txt;$(HostSdkStageDir)\surface\Surface\Surface.csproj;$(HostSdkStageDir)\surface\Surface\App.cs;$(HostSdkStageDir)\PreviewHost\PreviewHost.csproj;$(HostSdkStageDir)\PreviewHost\Package.appxmanifest;$(HostSdkStageDir)\SurfaceProvisioner\SurfaceProvisioner.exe;$(HostSdkStageDir)\SurfaceProvisioner\SurfaceProvisioner.dll;$(HostSdkStageDir)\SurfaceProvisioner\SurfaceProvisioner.runtimeconfig.json;$(HostSdkStageDir)\SurfaceProvisioner\SurfaceProvisioner.deps.json" />
+      <_RequiredPreviewerFile Include="$(MSBuildProjectDirectory)\..\LICENSE.winui-vsc.txt" />
+      <_RequiredPreviewerFile Include="$(SurfaceOutDir)\Surface.wasdk.version;$(SurfaceOutDir)\Surface.engine.stamp;$(SurfaceOutDir)\Surface.template-baseline.txt;$(SurfaceOutDir)\Surface.exe;$(SurfaceOutDir)\Surface.dll;$(SurfaceOutDir)\Surface.pri;$(SurfaceOutDir)\Surface.deps.json;$(SurfaceOutDir)\Surface.runtimeconfig.json;$(SurfaceOutDir)\Microsoft.WinUI.dll;$(SurfaceOutDir)\AppxManifest.xml;$(SurfaceOutDir)\Assets\StoreLogo.png;$(SurfaceOutDir)\Assets\MedTile.png;$(SurfaceOutDir)\Assets\AppList.png" />
+      <_RequiredPreviewerFile Include="$(SurfaceArm64OutDir)\Surface.wasdk.version;$(SurfaceArm64OutDir)\Surface.engine.stamp;$(SurfaceArm64OutDir)\Surface.template-baseline.txt;$(SurfaceArm64OutDir)\Surface.exe;$(SurfaceArm64OutDir)\Surface.dll;$(SurfaceArm64OutDir)\Surface.pri;$(SurfaceArm64OutDir)\Surface.deps.json;$(SurfaceArm64OutDir)\Surface.runtimeconfig.json;$(SurfaceArm64OutDir)\Microsoft.WinUI.dll;$(SurfaceArm64OutDir)\AppxManifest.xml;$(SurfaceArm64OutDir)\Assets\StoreLogo.png;$(SurfaceArm64OutDir)\Assets\MedTile.png;$(SurfaceArm64OutDir)\Assets\AppList.png" />
     </ItemGroup>
     <Error Condition="!Exists('%(_RequiredPreviewerFile.Identity)')" Text="Required previewer payload missing: %(_RequiredPreviewerFile.Identity). Run Build-Vsix.ps1 -NoDeploy." />
   </Target>

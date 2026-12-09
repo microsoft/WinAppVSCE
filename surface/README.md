@@ -4,13 +4,12 @@ Source ownership:
 
 | Path | Responsibility |
 | --- | --- |
-| `Surface/` | Existing net10 renderer; frame-stream and optional native-HWND hosting. |
-| `PreviewHost/` | Resource template, never launched. Merges the target's PRI-bearing NuGet packages (`UserPackages.g.props`); falls back to a fixed CommunityToolkit closure. |
-| `SurfaceProvisioner/` | BCL-only net8 executable; resolved host build, cache identity, publication and CLI. |
-| `Shared/HostPayload.cs` | Small internal linked net8/net472 payload manifest validator/run-copy helper; no public runtime library. |
+| `Surface/` | Existing net10 renderer; frame-stream and optional native-HWND hosting. Runs both as the bundled host and as the engine inside project-matched assembled hosts. |
+| `PreviewHost/` | Resource template, never launched. Builds the baseline merged `Surface.pri` and `Surface.template-baseline.txt` for the bundled host. |
+| `Shared/HostPayload.cs` | Small internal linked net10/net472 payload helper (hardlink/copy, run-copy staging, manifest helpers); no public runtime library. |
 | `protocol/` | Complete descriptive v1 wire specification, TS shapes and linked-production compatibility fixtures. |
-| `Build-Payload.ps1` | Fresh x64 renderer/provisioner build and HostSDK distribution inputs. |
-| `SurfaceProvisioner.Tests/`, `TestUserApp/` | Non-shipping fixtures. |
+| `Build-Payload.ps1` | Fresh x64 + ARM64 renderer build and bundled payload metadata (`Surface.wasdk.version`, `Surface.engine.stamp`, `Surface.template-baseline.txt`). |
+| `TestUserApp/`, `TestFixtureApp/` | Non-shipping fixtures. |
 | `LICENSE.winui-vsc.txt` | Original MIT notice for the shared imported sources. |
 
 No LSP, WPF, VSSDK or VS Code API dependency belongs here. The net472 adapter,
@@ -36,26 +35,19 @@ retain their original TFM and package pins. The adapter reads the packaged
 reports the same build-time version (stamped into Surface.dll metadata) and is
 logged as a cross-check.
 
-Fresh staging/output is under `%TEMP%\wxp\<checkout hash>` (see `Get-PayloadWorkDir.ps1`; short so deep checkouts stay under MAX_PATH) and `surface/obj/HostSDK`.
+Fresh staging/output is under `%TEMP%\wxp\<checkout hash>` (see `Get-PayloadWorkDir.ps1`; short so deep checkouts stay under MAX_PATH).
 Shared building holds an exclusive `surface/obj/payload.lock`; a concurrent
 shared build fails instead of deleting active build staging. Package generation
 is a single-caller operation: do not start another shared payload build while a
-package adapter is consuming that staging. This packaging limitation is separate
-from the supported cross-process **runtime provisioning** below.
+package adapter is consuming that staging.
 
-The **installed** backward-compatible HostSDK layout is:
+Each bundled `Surface\` / `Surface-arm64\` directory carries:
 
-```text
-HostSDK/
-  surface/Surface/           # renderer sources, not binaries
-  PreviewHost/                # resource template sources/assets
-  SurfaceProvisioner/        # compiled net8 executable + runtime/deps files
-  engine.stamp               # SHA256 of shared source/template/assets/helper/provisioner inputs
-  LICENSE.winui-vsc.txt
-```
+- `Surface.wasdk.version` — WinAppSDK version baked into the bundled host (default `2.2.0`).
+- `Surface.engine.stamp` — SHA-256 of shared `Surface/`, `PreviewHost/`, and `Shared/` sources (invalidates assembled host cache entries when the engine changes).
+- `Surface.template-baseline.txt` — PRI-bearing template packages baked into the bundled `Surface.pri`.
 
-The provisioner does not build or clean these sources in place. Installed SDK
-directories can be read-only. `vs-extension/obj/IdentityPayload` is the VS-owned
+`vs-extension/WinUIXamlPreview/obj/IdentityPayload` is the VS-owned
 shipping copy; only that copy gets the PE sparse identity, AppxManifest and logos.
 No build script discovers prototype/cache output or deploys/registers anything.
 The opt-in experimental adapter has separate `bin/Debug/Migration24e47e37` and
@@ -104,158 +96,37 @@ bool designMode = Windows.ApplicationModel.DesignMode.DesignModeEnabled
 
 Built-in WinUI controls are unaffected.
 
-## Provisioner CLI contract (v1)
+## Project-matched host assembly and cache
 
-Stdout is **exactly one JSON object followed by a newline**; diagnostics, including
-full failed tool output, go to stderr. Callers must concurrently drain both.
-Argument errors also produce a structured failure. Existing option names remain;
-the previous human-readable stdout presentation is intentionally replaced.
+For projects targeting modular WinAppSDK 1.8+/2.x (or using third-party PRI-bearing
+control libraries beyond `Surface.template-baseline.txt`), `ThinHostAssembler` in the
+VS extension assembles a project-matched host directly from the project's restored
+NuGet packages in `%USERPROFILE%\.nuget\packages` — no `dotnet build` or source
+compilation is needed:
 
-```powershell
-$sdk = "$PWD\surface\obj\HostSDK"
-& "$sdk\SurfaceProvisioner\SurfaceProvisioner.exe" --build `
-  --project "$PWD\surface\TestUserApp\TestUserApp.csproj" `
-  --surface-project "$sdk\surface\Surface\Surface.csproj" `
-  --previewhostpri-project "$sdk\PreviewHost\PreviewHost.csproj" `
-  --cache "$PWD\surface\obj\my-disposable-cache" `
-  --engine-stamp (Get-Content "$sdk\engine.stamp" -Raw)
-```
-
-Relevant options: `--platform x64`, `--rid win-x64`, `--nuget-cache <path>`,
-`--staging-root <short-path>`, `--engine-stamp <stamp>`, `--force-rebuild`,
-`--bundled-host <explicit-directory>`, `--cancel-on-stdin`. Only x64/win-x64 is
-accepted in this milestone; other architectures fail explicitly.
-
-| `status` | Exit | `success` | Meaning |
-| --- | --- | --- | --- |
-| `built` | 0 | true | Matched managed/native host + merged PRI verified and atomically published. |
-| `cached` | 0 | true | Exact input identity found, all payload hashes and managed/native matches revalidated. |
-| `degraded` | 3 | false | Explicit bundled fallback available, or native-only overlay completed. **Not matched success.** |
-| `failed` | 1 | false | Invalid/missing inputs, tooling/build/verification failure; preserves originating `error`. |
-| `failed`, `cancelled: true` | 130 | false | Cooperative cancellation; never silently falls back. |
-
-Build result fields are camelCase: `contractVersion: 1`, `status`, `success`,
-`error: string|null`, `cancelled`, `discoveredVersion`, `versionSource` (0 assets,
-1 central props, 2 csproj, 3 not found), `versionSourcePath`, `winUiComponent`,
-`hostDir`, `hostExePath`, `mergedPriPath`, `cacheKey`, `engineStamp`, `cacheHit`,
-`usedFallback`, `managedHash`, `nativeHash`, `expectedManagedHash`,
-`expectedNativeHash`, `managedMatched`, `nativeMatched`, `matchedHost`,
-`surfaceBuildSeconds`, `priBuildSeconds`, `totalSeconds`. Nullable path/hash
-fields are not usable on failure. `error` is diagnostic text, not a stable code.
-Consumers tolerate unknown fields/status extensions but only promote v1
-`built`/`cached` with exit 0, success true and a validated returned manifest.
-They must not locate a host by version or scrape diagnostic text.
-
-`--prepare-run --host <completed-host-directory> --run-root <NEW-directory>`
-creates and validates a disposable copy with `.surface-run` ownership marker.
-The destination and its staging sibling must be outside the pristine host.
-Canonical Windows component comparisons are case-insensitive and tolerate trailing
-separators; `H2` is a valid sibling of `H`, but `H\run` and `H` itself are rejected
-before any directory creation. Ambiguous trailing-dot/space components and reparse
-ancestors are rejected instead of following aliases into the source.
-It returns the same envelope with `status: cached` and new launch paths; this
-is a run-copy operation, not another build/hash-match against NuGet.
-Both Ctrl+C and `--cancel-on-stdin` cancellation are observed during hashing,
-between copy chunks/files, during validation, and before reporting success.
-Cancellation returns `status: failed`, `cancelled: true`, `success: false`,
-no launch paths and exit **130**. Copying uses a unique sibling
-`<run-root>.preparing-<guid>` and publishes by a non-overwriting directory rename.
-Cancellation/failure removes only that invocation's partial directory, never an
-existing destination or shared generation. Cleanup errors are reported rather
-than hidden; a locked/inaccessible directory can require explicit later cleanup.
-Invocation-owned directory cleanup does not traverse reparse-point directories.
-
-Legacy native-only overlay arguments (`--project`, `--base-host`, `--out`,
-optional `--rid`, `--nuget-cache`, `--allow-download`) remain. Their envelope
-contains `contractVersion`, `status`, `success: false`, `cancelled`, `error`
-and a nested `overlay` diagnostic record (native source/files/hashes).
-Existing output directories are rejected rather than deleted. No overlay is
-served as a shared completed matched cache entry. The legacy optional download
-path is not validated here; cancellation during its synchronous discovery or
-HTTP download is observed at the next copy boundary, not immediate network abort.
-
-`Ctrl+C` cancels builds cooperatively. `--cancel-on-stdin` lets an IDE hold stdin
-open and close it to cancel. The provisioner kills/waits for its own active
-dotnet process tree on cancellation. VS prefers this path, with a 15-second
-PID-tree fallback if unresponsive. Hard termination cannot guarantee staging
-cleanup; no broad sweep or root-directory deletion is attempted.
-
-## Input identity, staging, immutability and run copies
-
-Builds use owned short staging at **`%TEMP%\wsp-v2\<16-hex-invocation>`**,
-with sibling exclusive `*.lease`. The deterministic root is shared by clients;
-random per-invocation names are collision-checked. Only that invocation's child
-and lease are removed in `finally`, never source/HostSDK/bin/user caches or the
-root. `--staging-root` overrides the root, which must be at most 80 characters.
-Long/deep source and cache paths are not passed to MakePRI as project paths.
-This avoids the historical deep-worktree MakePRI failure without global installs,
-drive mapping, symlinks, registry changes or touching another checkout.
-
-On a cold lookup both projects restore in staging at the resolved WASDK version.
-Identity includes:
-
-- Full renderer/template source and assets (not bin/obj or developer settings).
-- Shipped engine stamp, exact WASDK + WinUI component, x64/RID and SDK version.
-- Resolved engine/template TFM/RID target graphs (the template carries the
-  target's PRI-bearing packages).
-- Package identities and **actual hashes of every file listed by the resolved
-  package closure**, including PRI/resource assets.
-- Cache-format version. Inputs are rechecked before publication; changes fail
-  rather than publishing a host under a stale key.
-
-The target project itself is not part of the key: projects on the same WASDK
-with the same PRI-bearing packages share one host.
-
-This is deliberately conservative and can over-invalidate. A per-project memo
-(`v2/memo`) records the key plus witnesses (engine/template sources, the target
-csproj/assets, restored package files); while they're unchanged a hit skips
-staging and restore, so a built host is served offline. A cold cache with no
-NuGet access fails (or degrades to an explicit `--bundled-host`) with the
-restore error preserved and nothing published. If a target package can't be
-restored into the template, it retries with the template baseline.
-VS resolves the exact entry via structured provisioner output.
-The default VS cache root is `%LOCALAPPDATA%\WinUISurface\host-cache`;
-tests always use explicit new ignored output caches.
-
-Under `<cache>/v2`, `locks/<key>` is an OS-held, cross-process exclusive file
-lock with cancellable waits. Completed entries are immutable generations at
-`entries/<key>-<guid>/host`. Publication copies/verifies to a unique sibling
-pending directory, atomically renames it, then atomically replaces `keys/<key>`.
-Readers see old or new complete generations, never partial output.
-`.payload.json` covers **every** file; missing, changed or extra payload files
-fail closed. Corrupt entries are not silently overwritten; explicit force-rebuild
-publishes a new generation. Legacy caches are never read/migrated/deleted.
-Garbage collection of retained generations and hard-kill orphan staging is deferred.
-
-Cache validation, source/package/payload hashing, sealing, copying and publication
-observe the build cancellation token. Checks immediately precede cached success,
-generation commit, index replacement and success delivery. The atomic generation
-rename is the ownership boundary: after it succeeds, cancellation **never deletes
-that immutable generation**. A complete generation may remain unindexed, or its
-index may already have been replaced, but the cancelled request still returns
-exit 130, `failed`, `cancelled: true`, `success: false` and no runnable paths.
-Cleanup failures remain visible rather than being masked by a later cancellation.
+- Copies `Surface.exe` (to embed the merged WinRT SxS activation manifest via `mt.exe`),
+  hardlinks the engine DLLs and the project's exact WinAppSDK component native/managed
+  files, and merges component + third-party `.pri` files via `makepri.exe`.
+- Publishes atomically into `%LOCALAPPDATA%\WinUISurface\host-cache\thin-v1\entries\<key>`
+  with a `.thin.json` seal and LRU-prunes entries beyond the newest 8.
+- Falls back cleanly to the bundled `2.2.0` host when the project isn't restored yet,
+  targets WinAppSDK <= 1.7, or fails to start. Watching `project.assets.json` promotes
+  automatically once restore completes.
 
 `--user-pri` still mutates `Surface.pri` in the renderer, intentionally unchanged.
-The shared run-copy helper validates a pristine source. **Each SurfaceClient
-process**, including warmed spares, copies again to a distinct
+**Each SurfaceClient process**, including warmed spares, copies/links to a distinct
 `%TEMP%\wsr-v2\<guid>` before passing `--user-pri`; only this private path is
 launched and it is disposed after the owned process exits. Disposal retries for
 up to 30 s on a background thread (the image commonly stays locked 1.5–6 s after
 exit); anything left is reclaimed by the run-root sweep at VS package load or at
 test-runner start, and test runners wait for pending cleanup before exiting.
-A mutated run cannot
-validate as pristine input. Multiple clients cannot overwrite each other's PRI.
-These are ownership/integrity boundaries, not a sandbox or protection against
-a malicious process running as the same user.
 
 ## Validation and remaining gates
 
 ```powershell
 .\vs-extension\Test-BuildGuards.ps1
 .\vs-extension\Test-Migration.ps1 -IncludeRenderer
-.\surface\Test-Foundation.ps1                       # PS7, no native render/build
-.\surface\Test-Foundation.ps1 -IncludeBuild -IncludeRenderer
+.\surface\Test-Foundation.ps1                       # PS7, protocol typecheck + compatibility
 ```
 
 The last command runs concurrent real provisioning into a fresh ignored cache,

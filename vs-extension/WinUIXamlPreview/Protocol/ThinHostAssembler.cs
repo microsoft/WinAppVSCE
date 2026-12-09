@@ -361,16 +361,31 @@ namespace WinUIXamlPreview.Protocol
             }
         }
 
-        /// <summary>
-        /// Ensures the thin host described by <paramref name="plan"/> exists in the cache, assembling it
-        /// synchronously (with deduplication across concurrent callers) on a cache miss.
-        /// </summary>
+        internal const int DefaultMaxCacheEntries = 8;
+        private static readonly TimeSpan StaleStagingAge = TimeSpan.FromHours(1);
+
+        /// <summary>Best-effort timestamp update on a cache hit so LRU pruning keeps active entries.</summary>
+        internal static void TouchCacheEntry(string? entryDir)
+        {
+            if (string.IsNullOrEmpty(entryDir)) return;
+            try
+            {
+                var manifestPath = Path.Combine(entryDir!, HostPayload.ThinManifestName);
+                if (File.Exists(manifestPath))
+                {
+                    File.SetLastWriteTimeUtc(manifestPath, DateTime.UtcNow);
+                }
+            }
+            catch { }
+        }
+
         private static Task<ThinHostResult> GetOrStartAssembly(
             ThinHostPlan plan,
             Action<string> log,
             string? appManifestPath,
             string? mtExeOverride,
             string? makePriExeOverride,
+            int maxCacheEntries,
             CancellationToken cancellation)
         {
             lock (InFlightGate)
@@ -380,7 +395,7 @@ namespace WinUIXamlPreview.Protocol
                     return existing;
                 }
 
-                var task = Task.Run(() => AssembleCore(plan, log, appManifestPath, mtExeOverride, makePriExeOverride, cancellation), cancellation);
+                var task = Task.Run(() => AssembleCore(plan, log, appManifestPath, mtExeOverride, makePriExeOverride, maxCacheEntries, cancellation), cancellation);
                 InFlight[plan.CacheKey] = task;
                 _ = task.ContinueWith(
                     completed =>
@@ -406,17 +421,19 @@ namespace WinUIXamlPreview.Protocol
             string? appManifestPath = null,
             string? mtExeOverride = null,
             string? makePriExeOverride = null,
-            CancellationToken cancellation = default)
+            CancellationToken cancellation = default,
+            int maxCacheEntries = DefaultMaxCacheEntries)
         {
             log ??= _ => { };
             var sw = Stopwatch.StartNew();
             if (IsCached(plan))
             {
+                TouchCacheEntry(plan.CacheEntryDir);
                 log($"PERF thin.cache-hit ms={sw.ElapsedMilliseconds} ver={plan.TargetVersion} key={plan.CacheKey.Substring(0, 12)}");
                 return ThinHostResult.Ok(plan.CacheEntryDir, cacheHit: true, sw.ElapsedMilliseconds);
             }
 
-            return GetOrStartAssembly(plan, log, appManifestPath, mtExeOverride, makePriExeOverride, cancellation)
+            return GetOrStartAssembly(plan, log, appManifestPath, mtExeOverride, makePriExeOverride, maxCacheEntries, cancellation)
                 .GetAwaiter().GetResult();
         }
 
@@ -426,16 +443,18 @@ namespace WinUIXamlPreview.Protocol
             string? appManifestPath = null,
             string? mtExeOverride = null,
             string? makePriExeOverride = null,
-            CancellationToken cancellation = default)
+            CancellationToken cancellation = default,
+            int maxCacheEntries = DefaultMaxCacheEntries)
         {
             log ??= _ => { };
             if (IsCached(plan))
             {
+                TouchCacheEntry(plan.CacheEntryDir);
                 log($"PERF thin.cache-hit ms=0 ver={plan.TargetVersion} key={plan.CacheKey.Substring(0, 12)}");
                 return Task.FromResult(ThinHostResult.Ok(plan.CacheEntryDir, cacheHit: true, 0));
             }
 
-            return GetOrStartAssembly(plan, log, appManifestPath, mtExeOverride, makePriExeOverride, cancellation);
+            return GetOrStartAssembly(plan, log, appManifestPath, mtExeOverride, makePriExeOverride, maxCacheEntries, cancellation);
         }
 
         private static ThinHostResult AssembleCore(
@@ -444,11 +463,13 @@ namespace WinUIXamlPreview.Protocol
             string? appManifestPath,
             string? mtExeOverride,
             string? makePriExeOverride,
+            int maxCacheEntries,
             CancellationToken cancellation)
         {
             var totalSw = Stopwatch.StartNew();
             if (IsCached(plan))
             {
+                TouchCacheEntry(plan.CacheEntryDir);
                 return ThinHostResult.Ok(plan.CacheEntryDir, cacheHit: true, totalSw.ElapsedMilliseconds);
             }
 
@@ -664,6 +685,7 @@ namespace WinUIXamlPreview.Protocol
                     new UTF8Encoding(false));
 
                 PublishAtomically(stagingDir, plan.CacheEntryDir, log);
+                PruneCache(entriesDir, Path.Combine(cacheRoot, "staging"), plan.CacheKey, maxCacheEntries, log);
                 totalSw.Stop();
                 log($"PERF thin.assemble ms={totalSw.ElapsedMilliseconds} link={linkSw.ElapsedMilliseconds} mt={mtMs} pri={priMs} files={linkedCount + copiedCount} linked={linkedCount} copied={copiedCount} pris={priInputs.Count} ver={plan.TargetVersion}");
                 return ThinHostResult.Ok(plan.CacheEntryDir, cacheHit: false, totalSw.ElapsedMilliseconds);
@@ -1257,6 +1279,89 @@ namespace WinUIXamlPreview.Protocol
                     log($"ThinHost: cache publish retry {attempt + 1}: {ex.Message}");
                     Thread.Sleep(50 * (attempt + 1));
                 }
+            }
+        }
+
+        /// <summary>
+        /// Keeps the <paramref name="maxEntries"/> most recently used assembled host entries (always keeping
+        /// <paramref name="keepKey"/>) and best-effort deletes older entries and stale staging folders. Locked
+        /// directories held by another process are silently skipped.
+        /// </summary>
+        internal static void PruneCache(string entriesDir, string? stagingRoot, string keepKey, int maxEntries, Action<string> log)
+        {
+            if (maxEntries > 0 && Directory.Exists(entriesDir))
+            {
+                try
+                {
+                    var entries = new List<(string dir, string name, DateTime lastUsed)>();
+                    foreach (var dir in Directory.EnumerateDirectories(entriesDir))
+                    {
+                        var name = Path.GetFileName(dir);
+                        var manifest = Path.Combine(dir, HostPayload.ThinManifestName);
+                        DateTime stamp;
+                        try
+                        {
+                            stamp = File.Exists(manifest)
+                                ? File.GetLastWriteTimeUtc(manifest)
+                                : Directory.GetLastWriteTimeUtc(dir);
+                        }
+                        catch { stamp = DateTime.MinValue; }
+                        entries.Add((dir, name, stamp));
+                    }
+
+                    if (entries.Count > maxEntries)
+                    {
+                        entries.Sort((a, b) => b.lastUsed.CompareTo(a.lastUsed));
+                        var keepPresent = entries.Any(e => string.Equals(e.name, keepKey, StringComparison.OrdinalIgnoreCase));
+                        var otherBudget = keepPresent ? maxEntries - 1 : maxEntries;
+                        var otherKept = 0;
+                        var pruned = 0;
+                        foreach (var entry in entries)
+                        {
+                            if (string.Equals(entry.name, keepKey, StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+                            if (otherKept < otherBudget)
+                            {
+                                otherKept++;
+                                continue;
+                            }
+
+                            TryDeleteDir(entry.dir);
+                            if (!Directory.Exists(entry.dir))
+                            {
+                                pruned++;
+                            }
+                        }
+
+                        if (pruned > 0)
+                        {
+                            log($"ThinHost: pruned {pruned} older cache entr{(pruned == 1 ? "y" : "ies")} (limit {maxEntries}).");
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            if (!string.IsNullOrEmpty(stagingRoot) && Directory.Exists(stagingRoot))
+            {
+                try
+                {
+                    var cutoff = DateTime.UtcNow - StaleStagingAge;
+                    foreach (var dir in Directory.EnumerateDirectories(stagingRoot!))
+                    {
+                        try
+                        {
+                            if (Directory.GetLastWriteTimeUtc(dir) < cutoff)
+                            {
+                                TryDeleteDir(dir);
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
             }
         }
 

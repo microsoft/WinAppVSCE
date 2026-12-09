@@ -115,16 +115,8 @@ namespace WinUIXamlPreview.UI
         private int _startGen; // bumps per StartPreviewAsync so a superseded start bails after its yield
         private HwndMsg? _lastHosted; // build hints of the hosted render, carried with a parked surface
 
-        // ---- version-matched fidelity upgrade (nov-vsix-wire) --------------
-        // The instant launch is ALWAYS the bundled 2.2.0 host. When the target project references a different
-        // WASDK version, a version-matched self-contained host is produced in the BACKGROUND (a run-copy of a
-        // verified cached host, or a provisioner --build) and hot-swapped in, so version-new controls (e.g.
-        // GridSplitter) upgrade from placeholder to real. Kept deliberately separate from the crash-recycle
-        // spare so neither path regresses the other. Every doc-switch/dispose bumps the session's upgrade
-        // generation to cancel any in-flight upgrade before it can promote into a document that has moved on.
-        private MatchedHostBuild? _upgradeBuild; // shared per-version build we hold interest in (release on cancel/dispose/promote)
         // U2 top banners: the message bar carries the XAML-error-over-last-good-render note;
-        // the fidelity bar carries the background full-fidelity upgrade. Both live in BannerHost (row 0).
+        // the fidelity bar carries matched-host fallback / newer-types notes. Both live in BannerHost (row 0).
         private readonly PreviewInfoBar _messageBar = new PreviewInfoBar("PreviewMessageBar");
         private readonly PreviewInfoBar _fidelityBar = new PreviewInfoBar("PreviewFidelityBar");
         private readonly PreviewInfoBar _buildHintBar = new PreviewInfoBar("PreviewBuildHintBar");
@@ -219,10 +211,8 @@ namespace WinUIXamlPreview.UI
         private const string IdentityFallbackFidelityNote =
             "This packaged build needs app identity, which only the bundled preview host has.";
 
-        // What blocks the upgrade for this plan before trying it. A failed version only blocks while full fidelity is
-        // on: turning it on is the BB-025 retry, so the button has to stay clickable while it's off.
         private static string? FidelityBlocker(HostSelection plan) =>
-            plan.NeedsUpgrade && PreviewOptions.FullFidelityAutoBuild && FailedHostVersions.Contains(plan.TargetVersion, plan.TargetProject)
+            PreviewOptions.FullFidelityAutoBuild && FailedHostVersions.Contains(plan.TargetVersion, plan.TargetProject)
                 ? BuildFailedNote(plan.TargetVersion!)
                 : plan.Note;
 
@@ -691,9 +681,9 @@ namespace WinUIXamlPreview.UI
                 {
                     var dll = ProjectDllLocator.FindUserDll(path, Log.Write);
                     var appXaml = ProjectDllLocator.FindAppXaml(path, Log.Write);
-                    // Resolve the host PLAN: in Thin mode a cached matched host launches directly, a cold
-                    // thin host assembles directly (~1.5s) before first launch, and unrestored/unsupported
-                    // projects fall back to the bundled host (+ optional legacy build-on-demand).
+                    // Resolve the host plan: in Automatic mode a cached matched host launches directly, a cold
+                    // matched host assembles from restored packages before first launch, and unrestored or
+                    // unsupported projects fall back to the bundled host.
                     return (dll, appXaml, MatchedHostResolver.Resolve(path, Log.Write, effectiveMode));
                 });
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
@@ -713,6 +703,7 @@ namespace WinUIXamlPreview.UI
             }
 
             string? initialUserPri = null;
+            string? matchedFallbackVersion = null;
             var recover = _recoverMatchedHost;
             _recoverMatchedHost = null;
             if (recover.HasValue
@@ -721,7 +712,7 @@ namespace WinUIXamlPreview.UI
             {
                 surfaceExe = recover.Value.Exe;
                 initialUserPri = recover.Value.Pri;
-                Log.Write($"Recovery: relaunching on the active version-matched host ({surfaceExe}); skipping the bundled leg + upgrade.");
+                Log.Write($"Recovery: relaunching on the active version-matched host ({surfaceExe}).");
             }
             else if (TryAdoptParked(path, xaml, userDll, userAppXaml, plan))
             {
@@ -747,13 +738,15 @@ namespace WinUIXamlPreview.UI
             {
                 if (plan.Fidelity == HostFidelity.Matched && !string.IsNullOrEmpty(plan.ExePath) && !string.IsNullOrEmpty(plan.UserPri))
                 {
-                    // Cached thin host: launch directly with no bundled-first swap.
+                    // Cached matched host: touch LRU timestamp and launch directly.
+                    ThinHostAssembler.TouchCacheEntry(plan.ThinPlan?.CacheEntryDir);
                     surfaceExe = plan.ExePath;
                     initialUserPri = plan.UserPri;
+                    TelemetryFullFidelityBuild("matched", "cache-hit", plan.TargetVersion, null, durationMs: 0);
                 }
-                else if (plan.Upgrade == HostUpgradeKind.Thin && plan.ThinPlan != null)
+                else if (plan.Upgrade == HostUpgradeKind.Assemble && plan.ThinPlan != null)
                 {
-                    // Cold thin host: assemble from restored NuGet packages (~1.5s, zero compile) and
+                    // Cold matched host: assemble from restored NuGet packages (~1-2s, zero compile) and
                     // launch directly instead of double-launching bundled + swapping.
                     SetStatus($"Preparing WinAppSDK {plan.TargetVersion} preview…", spinner: true, detail: Path.GetFileName(path));
                     var thinResult = await ThinHostAssembler.EnsureAssembledAsync(plan.ThinPlan, Log.Write);
@@ -767,19 +760,25 @@ namespace WinUIXamlPreview.UI
                     {
                         surfaceExe = thinResult.ExePath;
                         initialUserPri = thinResult.DesigntimePriPath;
+                        TelemetryFullFidelityBuild("matched", thinResult.CacheHit ? "cache-hit" : "assembled", plan.TargetVersion, null, durationMs: thinResult.ElapsedMs);
                         Log.Write($"PERF open.thin ms={thinResult.ElapsedMs} cacheHit={thinResult.CacheHit} ver={plan.TargetVersion}");
                     }
                     else
                     {
-                        Log.Write($"ThinHost: assembly fell back ({thinResult.FallbackReason}); using bundled/legacy path.");
-                        plan = await System.Threading.Tasks.Task.Run(() => MatchedHostResolver.Resolve(path, Log.Write, HostResolutionMode.Legacy));
-                        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                        if (_disposed || _suspended || gen != _startGen || !IsCurrent(path))
+                        if (!string.IsNullOrEmpty(plan.TargetVersion))
                         {
-                            return;
+                            FailedHostVersions.Add(plan.TargetVersion!, plan.TargetProject);
                         }
+                        TelemetryFullFidelityBuild("matched", "assemble-failed", plan.TargetVersion, null, durationMs: thinResult.ElapsedMs);
+                        Log.Write($"Matched host: assembly fell back ({thinResult.FallbackReason}); launching bundled {MatchedHostResolver.BundledVersion}.");
                         surfaceExe = plan.ExePath;
+                        matchedFallbackVersion = plan.TargetVersion;
                     }
+                }
+                else if (!string.IsNullOrEmpty(plan.ThinFallbackReason)
+                    && !string.Equals(plan.ThinFallbackReason, "previous-failure", StringComparison.Ordinal))
+                {
+                    TelemetryFullFidelityBuild("matched", "fallback", plan.TargetVersion, null, durationMs: 0);
                 }
             }
 
@@ -799,7 +798,7 @@ namespace WinUIXamlPreview.UI
             _activeUserAppXaml = userAppXaml;
             _activeProject = plan?.TargetProject;
             _activeTheme = PreviewOptions.Theme;
-            // Set for direct matched launches (cached/assembled thin host or P7 recovery); null on the bundled leg.
+            // Set for direct matched launches (cached/assembled matched host or P7 recovery); null on the bundled leg.
             _activeUserPri = initialUserPri;
             _session.OnNewDocument();
             _heldError = null;
@@ -828,7 +827,13 @@ namespace WinUIXamlPreview.UI
 
             Log.Write($"Constructing surface client (surfaceExe='{surfaceExe}', userDll='{userDll ?? "(none)"}', appXaml='{userAppXaml ?? "(none)"}', xaml={xaml.Length} chars)…");
             var client = new SurfaceClient(surfaceExe, userDll, Log.Write, userAppXaml, PreviewOptions.Theme, userPri: initialUserPri) { SampleData = PreviewOptions.DesignTimeData, DocumentPathSource = () => _currentPath ?? _pinnedPath };
-            AttachClient(client);
+            // For matched-host launches, attach event handlers ONLY after StartAsync succeeds so a startup failure
+            // can fall back cleanly to the bundled host without racing OnClosed crash-recovery.
+            var launchingMatched = initialUserPri != null;
+            if (!launchingMatched)
+            {
+                AttachClient(client);
+            }
             _client = client;
             // A fresh process (it hasn't rendered yet); allow its unexpected death to trigger an auto-restart.
             _session.OnNewActiveClient();
@@ -836,10 +841,80 @@ namespace WinUIXamlPreview.UI
             try
             {
                 Log.Write($"Starting surface client (userDll='{userDll ?? "(none)"}')…");
-                var ready = await client.StartAsync(TimeSpan.FromSeconds(25));
-                if (_disposed || !ReferenceEquals(_client, client))
+                var startSw = System.Diagnostics.Stopwatch.StartNew();
+                ReadyMsg ready;
+                if (launchingMatched)
                 {
-                    return;
+                    try
+                    {
+                        ready = await client.StartAsync(TimeSpan.FromSeconds(25));
+                        if (_disposed || !ReferenceEquals(_client, client))
+                        {
+                            try { client.Dispose(); } catch { }
+                            return;
+                        }
+
+                        if (!string.IsNullOrEmpty(plan?.TargetVersion)
+                            && !string.Equals(ready.Wasdk, plan!.TargetVersion, StringComparison.OrdinalIgnoreCase))
+                        {
+                            Log.Write($"Matched host: WARNING host reports WASDK '{ready.Wasdk ?? "(none)"}' but project targets '{plan.TargetVersion}'.");
+                        }
+
+                        AttachClient(client);
+                        if (client.IsFaulted)
+                        {
+                            OnClosed(client, "exited immediately after ready");
+                            return;
+                        }
+                    }
+                    catch (Exception matchedEx) when (!(matchedEx is SurfaceProtocolException))
+                    {
+                        if (_disposed || !ReferenceEquals(_client, client))
+                        {
+                            try { client.Dispose(); } catch { }
+                            return;
+                        }
+
+                        var failedVer = plan?.TargetVersion;
+                        var failedProj = plan?.TargetProject ?? _activeProject;
+                        Log.Write($"Matched host failed to start ({matchedEx.Message}); falling back to bundled {MatchedHostResolver.BundledVersion}.");
+                        TelemetryFullFidelityBuild("matched", "start-failed", failedVer, startSw);
+                        if (!string.IsNullOrEmpty(failedVer))
+                        {
+                            FailedHostVersions.Add(failedVer!, failedProj);
+                        }
+                        try { client.Dispose(); } catch { }
+
+                        var bundledExe = SurfaceResolver.Resolve(preferred: null, nearPath: path, log: Log.Write);
+                        if (bundledExe == null)
+                        {
+                            throw;
+                        }
+
+                        surfaceExe = bundledExe;
+                        initialUserPri = null;
+                        matchedFallbackVersion = failedVer;
+                        _activeSurfaceExe = bundledExe;
+                        _activeUserPri = null;
+
+                        client = new SurfaceClient(bundledExe, userDll, Log.Write, userAppXaml, PreviewOptions.Theme, userPri: null) { SampleData = PreviewOptions.DesignTimeData, DocumentPathSource = () => _currentPath ?? _pinnedPath };
+                        AttachClient(client);
+                        _client = client;
+                        _session.OnNewActiveClient();
+                        ready = await client.StartAsync(TimeSpan.FromSeconds(25));
+                        if (_disposed || !ReferenceEquals(_client, client))
+                        {
+                            return;
+                        }
+                    }
+                }
+                else
+                {
+                    ready = await client.StartAsync(TimeSpan.FromSeconds(25));
+                    if (_disposed || !ReferenceEquals(_client, client))
+                    {
+                        return;
+                    }
                 }
 
                 _nativeSupported = ready.Caps != null && ready.Caps.Contains("native-hwnd");
@@ -869,18 +944,8 @@ namespace WinUIXamlPreview.UI
                 }
                 ArmLoadWatchdog(client);
 
-                // Direct matched launch (thin host or P7 recovery) is already matched — skip background upgrade.
-                // Otherwise (bundled leg in Legacy mode or after thin fallback), kick background upgrade if needed.
                 _fidelityPlan = initialUserPri == null && !identityFallback ? plan : null;
-                SetFidelityUnavailable(identityFallback ? IdentityFallbackFidelityNote : initialUserPri == null ? plan?.Note : null);
-                if (initialUserPri == null && !identityFallback)
-                {
-                    KickFidelityUpgrade(plan);
-                }
-                else if (identityFallback)
-                {
-                    Log.Write("Packaged preview: identity fallback active; staying on the bundled host (matched hosts run without identity).");
-                }
+                UpdateFidelityStatusBanner(plan, initialUserPri, identityFallback, matchedFallbackVersion);
             }
             catch (Exception ex)
             {
@@ -936,20 +1001,14 @@ namespace WinUIXamlPreview.UI
             Log.Write(assetsChanged
                 ? "Project restore changed; restarting the preview and re-checking the WinAppSDK version."
                 : "Project output rebuilt; restarting the preview to load it.");
-            if (!assetsChanged)
+            if (assetsChanged)
+            {
+                // A fresh NuGet restore may have resolved packages or fixed a prior assembly failure.
+                FailedHostVersions.ClearForProject(_activeProject ?? WasdkVersionDiscovery.FindOwningCsproj(path));
+            }
+            else
             {
                 RememberMatchedHostForRecovery(path);
-            }
-
-            // Keep an in-flight matched-host build alive across the relaunch (the restarted preview re-acquires
-            // and joins it) instead of cancelling it and paying for the build again.
-            var inflight = assetsChanged ? null : _upgradeBuild;
-            if (inflight != null)
-            {
-                _upgradeBuild = null;
-                _ = System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(60)).ContinueWith(
-                    _ => { try { inflight.Release(cancelIfLast: true); } catch { } },
-                    System.Threading.Tasks.TaskScheduler.Default);
             }
 
             _currentPath = null;
@@ -1819,367 +1878,60 @@ namespace WinUIXamlPreview.UI
             WarmSpare();
         }
 
-        // ---- version-matched fidelity upgrade (nov-vsix-wire) --------------
-        //
-        // The instant preview always launches the bundled 2.2.0 host. When the target project references a
-        // different WASDK version, this produces a version-matched self-contained host in the background —
-        // either by run-copying a verified cached host (fast) or by kicking the provisioner --build (slow,
-        // once per version) — then hot-swaps it in for full fidelity (version-new controls upgrade from
-        // placeholder to real). Cancellation is generation-guarded at BOTH the build-wait and the promote, so
-        // a document that moves on (switch/close/dispose) never gets a stale host swapped into it. Build
-        // failures degrade gracefully: stay on the already-rendered bundled preview, no crash, no retry loop.
-
-        private void KickFidelityUpgrade(HostSelection? plan)
-        {
-            if (_disposed || plan == null)
-            {
-                return;
-            }
-
-            // BB-025: a failed version only blocks while full fidelity is on; turning it on clears the failure and retries.
-            SetFidelityUnavailable(FidelityBlocker(plan));
-
-            // No upgrade needed (bundled version, or undiscoverable): surface only the gentle no-toolchain note.
-            if (!plan.NeedsUpgrade)
-            {
-                if (!string.IsNullOrEmpty(plan.Note))
-                {
-                    ShowFidelityNote(plan.Note!, sticky: true); // BB-041: actionable text, so don't vanish mid-read
-                }
-                else if (_fidelityBar.IsShown && _fidelityBar.Severity == BannerSeverity.Info)
-                {
-                    HideFidelityBanner(); // a rebuild resolved the version: the sticky note no longer applies
-                }
-                return;
-            }
-
-            if (!PreviewOptions.FullFidelityAutoBuild)
-            {
-                Log.Write("Fidelity upgrade: auto-build disabled by setting; staying on bundled 2.2.0.");
-                return;
-            }
-
-            if (!_session.CanStartUpgrade)
-            {
-                return;
-            }
-
-            var version = plan.TargetVersion;
-            if (string.IsNullOrEmpty(version))
-            {
-                return;
-            }
-
-            var kind = plan.Upgrade;
-            var project = plan.TargetProject;
-            if (FailedHostVersions.Contains(version, project))
-            {
-                Log.Write($"Fidelity upgrade for {version}: a build already failed this session — not retrying.");
-                TelemetryFullFidelityBuild("build", "previously-failed", version, null);
-                ShowBuildFailedNote(version!, project);
-                return;
-            }
-
-            if (kind == HostUpgradeKind.Build && string.IsNullOrEmpty(project))
-            {
-                Log.Write("Fidelity upgrade: no owning project to build from; staying on bundled 2.2.0.");
-                return;
-            }
-
-            var gen = _session.BeginUpgrade();
-            var userDll = _activeUserDll;
-            var userAppXaml = _activeUserAppXaml;
-            var theme = _activeTheme;
-
-            // Acquire (start or join) the shared per-version build on the UI thread so _upgradeBuild is owned
-            // here (de-dupe: two docs of the same version share ONE build).
-            MatchedHostBuild? build = null;
-            if (kind == HostUpgradeKind.Build)
-            {
-                build = HostProvisionerRunner.Acquire(version!, project!, Log.Write, out var installHint,
-                    forceRebuild: FailedHostVersions.TakeRetry(version, project));
-                if (build == null)
-                {
-                    _session.AbortUpgradeStart();
-                    TelemetryFullFidelityBuild("build", "no-sdk", version, null);
-                    var noSdk = $"{installHint ?? "Install the .NET SDK"} for a full-fidelity WinAppSDK {version} preview.";
-                    SetFidelityUnavailable(noSdk);
-                    ShowFidelityNote(noSdk);
-                    return;
-                }
-
-                _upgradeBuild = build;
-                ShowFidelityBuilding(version!, building: true);
-                void OnCompiling() => Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    if (ReferenceEquals(_upgradeBuild, build))
-                    {
-                        ShowFidelityBuilding(version!, building: true, compiling: true);
-                    }
-                }));
-                build.Compiling += OnCompiling;
-                if (build.IsCompiling)
-                {
-                    OnCompiling();
-                }
-            }
-            else
-            {
-                ShowFidelityBuilding(version!, building: false); // verified cache present — quick validate + launch
-            }
-
-            var telemetryKind = kind == HostUpgradeKind.Build ? "build" : "cached";
-            _ = System.Threading.Tasks.Task.Run(async () =>
-            {
-                var upSw = System.Diagnostics.Stopwatch.StartNew();
-                string? completedHost = null;
-                // 1. Wait for the shared build (if any).
-                if (build != null)
-                {
-                    HostBuildOutcome outcome;
-                    try { outcome = await build.Completion; }
-                    catch (Exception ex) { outcome = new HostBuildOutcome { Success = false, Error = ex.Message }; }
-                    if (!outcome.Success)
-                    {
-                        await MarshalAsync(() =>
-                        {
-                            if (!_session.IsUpgradeCurrent(gen))
-                            {
-                                return;
-                            }
-
-                            FailedHostVersions.Add(version!, project);
-                            TelemetryFullFidelityBuild(telemetryKind, "build-failed", version, upSw);
-                            Log.Write($"Fidelity upgrade for {version}: build did not yield a matched host ({outcome.Error}); staying on bundled 2.2.0.");
-                            EndUpgrade(gen, note: null);
-                            SetFidelityUnavailable(BuildFailedNote(version!));
-                            ShowBuildFailedNote(version!, project);
-                            UpdateNewerTypesNote(_lastNewerTypes);
-                        });
-                        return;
-                    }
-                    completedHost = outcome.HostDir;
-                }
-                Log.Write($"PERF upgrade.build ms={upSw.ElapsedMilliseconds} kind={kind}");
-
-                // 2. Launch straight from the verified, read-only cache entry. SurfaceClient makes the one
-                //    validated per-process run-copy that gets the mutable merged PRI (the cache is never mutated).
-                if (completedHost == null)
-                {
-                    await MarshalAsync(() => EndUpgrade(gen, note: null));
-                    return;
-                }
-
-                var matchedExe = Path.Combine(completedHost, "Surface.exe");
-                var matchedPri = Path.Combine(completedHost, "Surface.designtime.pri");
-
-                // Cancellation/supersession guard BEFORE we spawn the matched host (the WarmSpare-on-matched
-                // checkpoint): if the user cancelled or switched documents during the build, don't spend
-                // a Surface.exe on it. The promote guard below is the second, authoritative checkpoint.
-                bool superseded = false;
-                await MarshalAsync(() => superseded = _session.UpgradeSuperseded(gen, _disposed));
-                if (superseded)
-                {
-                    return;
-                }
-
-                // 3. Start the matched client and await Ready — off the UI thread.
-                SurfaceClient? matched = null;
-                ReadyMsg matchedReady;
-                try
-                {
-                    matched = new SurfaceClient(matchedExe, userDll, Log.Write, userAppXaml, theme, userPri: matchedPri) { SampleData = PreviewOptions.DesignTimeData, DocumentPathSource = () => _currentPath ?? _pinnedPath };
-                    matchedReady = await matched.StartAsync(TimeSpan.FromSeconds(25));
-                }
-                catch (Exception ex)
-                {
-                    Log.Write("Fidelity upgrade: matched host failed to start: " + ex.Message);
-                    TelemetryFullFidelityBuild(telemetryKind, "start-failed", version, upSw);
-                    try { matched?.Dispose(); } catch { }
-                    await MarshalAsync(() =>
-                    {
-                        if (_session.IsUpgradeCurrent(gen))
-                        {
-                            SetFidelityUnavailable($"The WinAppSDK {version} preview host failed to start. Reopen the file to try again; details are in preview.log.");
-                        }
-                        EndUpgrade(gen, note: null);
-                    });
-                    return;
-                }
-
-                // R3: the host reports the WASDK it was really built against; flag a cache/build mix-up.
-                var wasdkMismatch = !string.Equals(matchedReady.Wasdk, version, StringComparison.OrdinalIgnoreCase);
-                if (wasdkMismatch)
-                {
-                    Log.Write($"Fidelity upgrade: WARNING matched host reports WASDK '{matchedReady.Wasdk ?? "(none)"}' but the project needs '{version}'.");
-                }
-
-                // 4. Promote on the UI thread (generation-checked: never swap into a document that moved on).
-                var readyMatched = matched;
-                Log.Write($"PERF upgrade.ready ms={upSw.ElapsedMilliseconds}");
-                await MarshalAsync(() =>
-                {
-                    if (_disposed || !_session.IsUpgradeCurrent(gen))
-                    {
-                        try { readyMatched!.Dispose(); } catch { }
-                        TelemetryFullFidelityBuild(telemetryKind, "superseded", version, upSw, wasdkMismatch);
-                        return;
-                    }
-
-                    TelemetryFullFidelityBuild(telemetryKind, "swapped", version, upSw, wasdkMismatch);
-                    PromoteMatched(readyMatched!, matchedExe, matchedPri, version!, gen);
-                });
-            });
-        }
-
-        /// <summary>
-        /// Swap the ready version-matched client in as the active surface (mirrors <see cref="TryPromoteSpare"/>
-        /// but for the matched host + its merged pri). The old bundled client is silenced and retired once the
-        /// matched render lands; future crash-recycle spares now match the matched host. UI thread only.
-        /// </summary>
-        private void PromoteMatched(SurfaceClient matched, string matchedExe, string matchedPri, string version, int gen)
-        {
-            string xaml;
-            try
-            {
-                ThreadHelper.ThrowIfNotOnUIThread();
-                xaml = ReadDocumentText(_currentPath ?? _pinnedPath ?? string.Empty);
-            }
-            catch (Exception ex)
-            {
-                Log.Write("PromoteMatched: could not read current document (" + ex.Message + "); staying on bundled.");
-                try { matched.Dispose(); } catch { }
-                EndUpgrade(gen, note: null);
-                return;
-            }
-
-            // Silence the old (bundled) active so its imminent retirement can't drive the UI or auto-restart.
-            var old = _client;
-            if (old != null)
-            {
-                DetachClient(old);
-            }
-
-            _nativeHost?.MarkSurfaceDead();
-            _retiringClient = old;
-
-            // Any in-flight/ready BUNDLED crash-spare is now stale — invalidate + drop it; a matched spare is
-            // warmed after the matched render succeeds (OnRenderSucceeded).
-            _session.InvalidateSpare();
-            if (_spareClient != null)
-            {
-                _spareClient.Closed -= _spareClosedSub;
-                try { _spareClient.Dispose(); } catch { }
-                _spareClient = null;
-                _spareReady = false;
-            }
-
-            // Wire the matched client as the new active + retarget the active launch config so crash recycling
-            // reproduces the matched host (exe + merged pri).
-            AttachClient(matched);
-            _client = matched;
-            _session.OnNewActiveClient();
-            _activeSurfaceExe = matchedExe;
-            _activeUserPri = matchedPri;
-
-            try
-            {
-                matched.SetMode(PreviewOptions.DesignMode);
-                PerfBegin("upgrade.swap");
-                if (PreferNative && _nativeSupported)
-                {
-                    SendStickyCanvasSize(matched);
-                    var (paneW, paneH) = GetPanePixelSize(0, 0);
-                    matched.EnterNative(xaml, 0, 0, 1.0, paneW, paneH, _lastView);
-                }
-                else
-                {
-                    var (w, h, sc) = GetViewportSync();
-                    matched.LoadXaml(xaml, w, h, sc);
-                }
-                ArmLoadWatchdog(matched);
-            }
-            catch (Exception ex)
-            {
-                Log.Write("PromoteMatched render send failed: " + ex.Message);
-            }
-
-            Log.Write($"Fidelity upgrade: hot-swapped to the version-matched WinAppSDK {version} host.");
-            _heldError = null; // the matched host's own render (or error) decides now
-            EndUpgrade(gen, note: null);
-        }
-
-        /// <summary>Finish an upgrade attempt for generation <paramref name="gen"/>: release build interest, clear the in-progress flag, and show the note (or hide the banner). UI thread.</summary>
-        private void EndUpgrade(int gen, string? note)
-        {
-            if (!_session.EndUpgrade(gen))
-            {
-                return;
-            }
-
-            if (_upgradeBuild != null)
-            {
-                try { _upgradeBuild.Release(cancelIfLast: false); } catch { }
-                _upgradeBuild = null;
-            }
-
-            if (!string.IsNullOrEmpty(note))
-            {
-                ShowFidelityNote(note!);
-            }
-            else
-            {
-                HideFidelityBanner();
-            }
-
-            ReleaseHeldError();
-        }
-
-        private System.Threading.Tasks.Task MarshalAsync(Action action) => Dispatcher.InvokeAsync(action).Task;
-
         // ---- fidelity banner (top info bar, non-blocking) -------------------
 
-        private void ShowFidelityBuilding(string version, bool building, bool compiling = false)
+        private void UpdateFidelityStatusBanner(HostSelection? plan, string? initialUserPri, bool identityFallback, string? matchedFallbackVersion)
         {
-            _newerTypesNoteShown = false;
-            _buildFailedNoteShown = false;
-            _fidelityBar.Show(
-                BannerSeverity.Progress,
-                compiling ? "Building full-fidelity preview" : "Preparing full-fidelity preview",
-                compiling
-                    ? $"Matching WinAppSDK {version}. This takes longer on first run."
-                    : building
-                        ? $"Matching WinAppSDK {version} — checking shared inputs and cache…"
-                        : $"Matching WinAppSDK {version}…",
-                actionText: "Cancel",
-                onAction: OnFidelityCancel,
-                dismissible: false);
-        }
+            if (identityFallback)
+            {
+                SetFidelityUnavailable(IdentityFallbackFidelityNote);
+                Log.Write("Packaged preview: identity fallback active; staying on the bundled host (matched hosts run without identity).");
+                return;
+            }
 
-        private void ShowFidelityReady(string version)
-        {
-            _newerTypesNoteShown = false;
-            _buildFailedNoteShown = false;
-            _fidelityBar.Show(
-                BannerSeverity.Success,
-                "Full-fidelity preview ready",
-                $"Now rendering with WinAppSDK {version}.",
-                autoHide: TimeSpan.FromSeconds(4));
+            if (initialUserPri != null)
+            {
+                SetFidelityUnavailable(null);
+                if (_fidelityBar.IsShown && _fidelityBar.Severity == BannerSeverity.Info)
+                {
+                    HideFidelityBanner();
+                }
+                return;
+            }
+
+            var failedVersion = matchedFallbackVersion
+                ?? (string.Equals(plan?.ThinFallbackReason, "previous-failure", StringComparison.Ordinal) ? plan?.TargetVersion : null);
+            if (!string.IsNullOrEmpty(failedVersion))
+            {
+                SetFidelityUnavailable(BuildFailedNote(failedVersion!));
+                ShowBuildFailedNote(failedVersion!, plan?.TargetProject);
+                return;
+            }
+
+            SetFidelityUnavailable(plan?.Note);
+            if (!string.IsNullOrEmpty(plan?.Note))
+            {
+                ShowFidelityNote(plan!.Note!, sticky: true); // BB-041: actionable text, so don't vanish mid-read
+            }
+            else if (_fidelityBar.IsShown && _fidelityBar.Severity == BannerSeverity.Info)
+            {
+                HideFidelityBanner(); // a rebuild/restore resolved the version: the sticky note no longer applies
+            }
         }
 
         private void ShowFidelityNote(string note, bool sticky = false, Action? retry = null)
         {
             _newerTypesNoteShown = false;
             _buildFailedNoteShown = false;
-            _fidelityBar.Show(BannerSeverity.Info, "Full-fidelity preview unavailable", note,
+            _fidelityBar.Show(BannerSeverity.Info, "Project-matched preview unavailable", note,
                 autoHide: sticky ? (TimeSpan?)null : TimeSpan.FromSeconds(10),
                 actionText: retry != null ? "Retry" : null, onAction: retry);
         }
 
-        // BB PC7: the build-failed bar carries the only Retry, so the newer-types note must not replace it.
+        // BB PC7: the fallback bar carries the only Retry, so the newer-types note must not replace it.
         private bool _buildFailedNoteShown;
 
-        /// <summary>BB-025: the failed-build bar, with a Retry that forgets the failure and builds again.</summary>
+        /// <summary>BB-025: the fallback bar, with a Retry that forgets the failure and relaunches.</summary>
         private void ShowBuildFailedNote(string version, string? project)
         {
             ShowFidelityNote(BuildFailedNote(version), sticky: true, retry: () =>
@@ -2189,10 +1941,18 @@ namespace WinUIXamlPreview.UI
                     return;
                 }
 
-                Log.Write($"Fidelity upgrade for {version}: retry requested.");
+                Log.Write($"Matched host for {version}: retry requested.");
                 FailedHostVersions.Remove(version, project);
                 HideFidelityBanner();
-                KickFidelityUpgrade(_fidelityPlan);
+                var docPath = _pinnedPath ?? _currentPath;
+                if (!string.IsNullOrEmpty(docPath))
+                {
+                    _recoverMatchedHost = null;
+                    _currentPath = null;
+                    _carryViewOnPromote = true;
+                    _perfNextOpenLabel = "fidelity";
+                    ShowDocument(docPath);
+                }
             });
             _buildFailedNoteShown = true;
         }
@@ -2203,9 +1963,8 @@ namespace WinUIXamlPreview.UI
         private bool _newerTypesNoteShown;
 
         /// <summary>
-        /// Explain controls left out because they're newer than the bundled host's WinAppSDK, and offer Full
-        /// fidelity when it would bring them back. Skipped while an upgrade is running (its own banner covers
-        /// it) and on a matched host (which has every type). UI thread.
+        /// Explain controls left out because they're newer than the bundled host's WinAppSDK, and offer turning
+        /// project-matched hosting back on when the user forced BundledOnly. UI thread.
         /// </summary>
         private void UpdateNewerTypesNote(System.Collections.Generic.List<string>? newerTypes)
         {
@@ -2220,13 +1979,15 @@ namespace WinUIXamlPreview.UI
                 return;
             }
 
-            if (_session.UpgradeInProgress || !string.IsNullOrEmpty(_activeUserPri) || (_buildFailedNoteShown && _fidelityBar.IsShown))
+            if (!string.IsNullOrEmpty(_activeUserPri) || (_buildFailedNoteShown && _fidelityBar.IsShown))
             {
                 return;
             }
 
             var target = _fidelityPlan?.TargetVersion;
-            var upgradable = _fidelityPlan?.NeedsUpgrade == true;
+            var upgradable = PreviewOptions.HostMode == HostResolutionMode.BundledOnly
+                && !string.IsNullOrEmpty(target)
+                && !MatchedHostResolver.IsBundledCompatible(target!);
             var failed = FailedHostVersions.Contains(target, _fidelityPlan?.TargetProject);
             var noSuggestion = PreviewOptions.FullFidelityAutoBuild || !upgradable;
             var text = NewerTypesHint.Describe(newerTypes, MatchedHostResolver.BundledVersion, target, noSuggestion, failed);
@@ -2262,11 +2023,11 @@ namespace WinUIXamlPreview.UI
             _newerTypesNoteShown = false;
             HideFidelityBanner();
             SetFullFidelity(true);
-            SettingsSynced?.Invoke(); // the toolbar re-reads its Full fidelity label
+            SettingsSynced?.Invoke();
         }
 
         private static string BuildFailedNote(string version) =>
-            $"Couldn't build a WinAppSDK {version} preview host, so the bundled {MatchedHostResolver.BundledVersion ?? "host"} is used and some controls may not render. Details are in preview.log.";
+            $"Couldn't prepare a WinAppSDK {version} preview host, so the bundled {MatchedHostResolver.BundledVersion ?? "host"} is used and some controls may not render. Details are in preview.log.";
 
         private void HideFidelityBanner()
         {
@@ -2379,12 +2140,6 @@ namespace WinUIXamlPreview.UI
             {
                 SetFidelityUnavailable(FidelityBlocker(_fidelityPlan));
             }
-            if (_upgradeBuild != null)
-            {
-                _session.CancelUpgrade(byUser: true);
-                try { _upgradeBuild.Release(cancelIfLast: true); } catch { }
-                _upgradeBuild = null;
-            }
             HideFidelityBanner();
             if (mode == HostResolutionMode.BundledOnly)
             {
@@ -2401,22 +2156,6 @@ namespace WinUIXamlPreview.UI
                 _perfNextOpenLabel = "fidelity";
                 ShowDocument(docPath);
             }
-        }
-
-        private void OnFidelityCancel()
-        {
-            // Supersede any in-flight upgrade (the background task's generation check will make it abandon the
-            // promote) and release our build interest — cancelling the shared build if no other preview wants it.
-            _session.CancelUpgrade(byUser: true);
-            if (_upgradeBuild != null)
-            {
-                try { _upgradeBuild.Release(cancelIfLast: true); } catch { }
-                _upgradeBuild = null;
-            }
-
-            Log.Write("Fidelity upgrade cancelled by user.");
-            HideFidelityBanner();
-            ReleaseHeldError();
         }
 
         // A bundled-host render error held back while a full-fidelity upgrade was in flight (see OnError).
@@ -3245,6 +2984,7 @@ namespace WinUIXamlPreview.UI
             var design = PreviewOptions.DesignMode;
             double cw = PreviewOptions.CanvasWidth, ch = PreviewOptions.CanvasHeight;
 
+            var wantsMatched = plan != null && (plan.Fidelity == HostFidelity.Matched || plan.Upgrade == HostUpgradeKind.Assemble);
             var p = SurfaceParking.TryTake(path, c =>
                 !c.Client.IsFaulted && NativeMethods.IsWindow(c.Hwnd)
                 && string.Equals(c.UserDll, userDll, StringComparison.OrdinalIgnoreCase)
@@ -3253,7 +2993,10 @@ namespace WinUIXamlPreview.UI
                 && string.Equals(c.Theme, theme, StringComparison.Ordinal)
                 && c.SampleData == sample && c.DesignMode == design
                 && c.CanvasWidth == cw && c.CanvasHeight == ch
-                && Math.Abs(c.DpiScale - dpi) < 0.01);
+                && Math.Abs(c.DpiScale - dpi) < 0.01
+                && (wantsMatched
+                    ? (plan!.Fidelity == HostFidelity.Matched && string.Equals(c.UserPri, plan.UserPri, StringComparison.OrdinalIgnoreCase))
+                    : c.UserPri == null));
             if (p == null)
             {
                 return false;
@@ -3302,13 +3045,8 @@ namespace WinUIXamlPreview.UI
                     ReloadCurrent();
                 }
 
-                // Same as a cold start on the bundled host: kick (or rejoin) the version-matched upgrade.
                 _fidelityPlan = p.UserPri == null ? plan : null;
-                SetFidelityUnavailable(p.UserPri == null ? plan?.Note : null);
-                if (p.UserPri == null)
-                {
-                    KickFidelityUpgrade(plan);
-                }
+                UpdateFidelityStatusBanner(plan, p.UserPri, identityFallback: false, matchedFallbackVersion: null);
 
                 return true;
             }
@@ -3332,23 +3070,13 @@ namespace WinUIXamlPreview.UI
         private void DisposeClient()
         {
             // We're intentionally tearing this client down; a Closed event it raises during teardown
-            // must not trigger an auto-restart. Cancel any in-flight version-matched upgrade so it can't
-            // promote into a document that has moved on (generation bump), release our interest in the shared
-            // build (it keeps running to fill the cache; only an explicit Cancel stops it), and hide the banner. Invalidate any
-            // in-flight spare warm (its launch config is about to be stale).
+            // must not trigger an auto-restart. Invalidate any in-flight spare warm (its launch config
+            // is about to be stale).
             _session.OnTeardown();
             _hangWatchdog?.Dispose();
             _hangWatchdog = null;
             _outputWatcher?.Dispose();
             _outputWatcher = null;
-            if (_upgradeBuild != null)
-            {
-                // Don't cancel: switching documents (or closing the preview) shouldn't throw away a minutes-long
-                // matched-host build — it finishes in the background and the next open of that project is a
-                // cache hit. Only the banner's Cancel stops it; VS exit kills it via the child-process job.
-                try { _upgradeBuild.Release(cancelIfLast: false); } catch { }
-                _upgradeBuild = null;
-            }
             HideFidelityBanner();
             _buildHintBar.Hide();
 

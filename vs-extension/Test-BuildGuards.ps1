@@ -10,14 +10,15 @@ New-Item -ItemType Directory -Path $check | Out-Null
 try {
     [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path $vsix).Path, $check)
     foreach ($missing in @("Surface\Surface.exe", "Surface\AppxManifest.xml",
-        "HostSDK\SurfaceProvisioner\SurfaceProvisioner.dll", "HostSDK\LICENSE.winui-vsc.txt",
-        "Surface\Surface.wasdk.version", "Surface-arm64\Surface.exe", "Surface-arm64\AppxManifest.xml")) {
+        "Surface\Surface.wasdk.version", "Surface\Surface.engine.stamp", "Surface\Surface.template-baseline.txt",
+        "Surface-arm64\Surface.exe", "Surface-arm64\AppxManifest.xml",
+        "Surface-arm64\Surface.engine.stamp", "Surface-arm64\Surface.template-baseline.txt")) {
         $path = Join-Path $check $missing
         Move-Item $path "$path.hidden"
         try {
             $output = & $msbuild "$projectDir\WinUIXamlPreview.csproj" /t:ValidatePreviewerPayload `
                 /p:DotnetVsixBuild=false /p:DeployExtension=false `
-                /p:SurfaceOutDir="$check\Surface" /p:HostSdkStageDir="$check\HostSDK" /nologo /v:minimal 2>&1
+                /p:SurfaceOutDir="$check\Surface" /p:SurfaceArm64OutDir="$check\Surface-arm64" /nologo /v:minimal 2>&1
             if ($LASTEXITCODE -eq 0 -or ($output -join "`n") -notmatch "Required previewer payload missing") {
                 throw "Expected missing-input failure not observed: $missing`n$($output -join '`n')"
             }

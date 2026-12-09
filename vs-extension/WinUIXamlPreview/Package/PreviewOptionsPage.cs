@@ -8,22 +8,21 @@ using WinUIXamlPreview.Editor;
 namespace WinUIXamlPreview
 {
     /// <summary>
-    /// Tools → Options → WinUI XAML Preview → General. Provides the A/B switch and escape hatch for
-    /// preview host resolution (Thin / Legacy / BundledOnly) without cluttering the editor toolbar.
+    /// Tools → Options → WinUI XAML Preview → General. Provides the escape hatch between Automatic
+    /// project-matched host resolution and BundledOnly without cluttering the editor toolbar.
     /// </summary>
     [Guid(PackageGuids.OptionsPageGuidString)]
     internal sealed class PreviewOptionsPage : DialogPage
     {
-        private HostResolutionMode _hostMode = HostResolutionMode.Thin;
+        private HostResolutionMode _hostMode = HostResolutionMode.Automatic;
 
         [Category("Preview Host")]
-        [DisplayName("Host resolution mode")]
+        [DisplayName("Host mode")]
         [Description(
-            "Thin (default): automatically assemble a project-matched WinUI preview host from restored NuGet packages (no build). " +
-            "Legacy: launch the bundled host first, then build a matched host in the background via SurfaceProvisioner. " +
+            "Automatic (default): automatically match the project's WinAppSDK version and control templates from restored NuGet packages, falling back to the bundled host when unrestored or unsupported. " +
             "BundledOnly: always stay on the bundled preview host (escape hatch). " +
-            "Can also be overridden with the WINUI_PREVIEW_HOST_MODE environment variable (thin | legacy | bundled).")]
-        [DefaultValue(HostResolutionMode.Thin)]
+            "Can also be overridden with the WINUI_PREVIEW_HOST_MODE environment variable (auto | bundled).")]
+        [DefaultValue(HostResolutionMode.Automatic)]
         public HostResolutionMode HostMode
         {
             get => _hostMode;

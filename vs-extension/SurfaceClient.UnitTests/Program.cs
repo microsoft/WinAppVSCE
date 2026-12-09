@@ -44,7 +44,6 @@ internal static partial class Program
             Run("LineDecoder", LineDecoderTests);
             Run("XamlSourceMap", XamlSourceMapTests);
             Run("PreviewerSelection", PreviewerSelectionTests);
-            Run("MatchedHostBuild", MatchedHostBuildTests);
             Run("MatchedHostPrebuild", MatchedHostPrebuildTests);
             Run("SurfaceIdentity", SurfaceIdentityTests);
             Run("PreviewSettings", PreviewSettingsTests);
@@ -931,7 +930,7 @@ internal static partial class Program
     // ---------------------------------------------------------------- SurfaceResolver
 
     private static string BinDir => Path.GetDirectoryName(typeof(Program).Assembly.Location)!;
-    private static readonly string[] s_binStaging = { "Surface", "Surface-arm64", "HostSDK" };
+    private static readonly string[] s_binStaging = { "Surface", "Surface-arm64" };
 
     private static void CleanBinStaging()
     {
@@ -995,22 +994,12 @@ internal static partial class Program
         Write(Path.Combine(dir, "Surface.wasdk.version"), version + "\r\n");
     }
 
-    private static void StageHostSdk(bool complete)
-    {
-        var sdk = Path.Combine(BinDir, "HostSDK");
-        Write(Path.Combine(sdk, "SurfaceProvisioner", "SurfaceProvisioner.dll"), "x");
-        Write(Path.Combine(sdk, "surface", "Surface", "Surface.csproj"), "<Project/>");
-        if (complete)
-        {
-            Write(Path.Combine(sdk, "PreviewHost", "PreviewHost.csproj"), "<Project/>");
-        }
-    }
-
     private static void MatchedHostResolverTests()
     {
         var saved = Environment.GetEnvironmentVariable("WINUI_SURFACE_EXE");
         Environment.SetEnvironmentVariable("WINUI_SURFACE_EXE", null);
         CleanBinStaging();
+        FailedHostVersions.ResetForTests();
         try
         {
             StageBundled("2.2.0");
@@ -1018,7 +1007,8 @@ internal static partial class Program
             Check("IsBundledCompatible: case-insensitive", MatchedHostResolver.IsBundledCompatible("2.2.0") && !MatchedHostResolver.IsBundledCompatible("2.2.5"));
             Check("IsBundledCompatible: prerelease tag case-insensitive", Stage("2.3.0-Preview1", () => MatchedHostResolver.IsBundledCompatible("2.3.0-preview1")));
             StageBundled("2.2.0");
-            var bundledExe = Path.Combine(BinDir, HostArch.SurfaceDirName, "Surface.exe");
+            var bundledDir = Path.Combine(BinDir, HostArch.SurfaceDirName);
+            var bundledExe = Path.Combine(bundledDir, "Surface.exe");
 
             // Same version: baseline, nothing to do.
             var same = NewDir("mh-same");
@@ -1037,103 +1027,54 @@ internal static partial class Program
             Check("unknown version: label = bundled, no upgrade, no note",
                 s.VersionLabel == "2.2.0" && s.TargetVersion is null && !s.NeedsUpgrade && s.Note is null, Describe(s));
 
-            // Different version, build inputs missing: note, no upgrade.
+            // Different version, unrestored: falls back cleanly to bundled with ThinFallbackReason set.
             var diff = NewDir("mh-diff");
             Csproj(diff, "App", PkgRef("2.2.5"));
             s = MatchedHostResolver.Resolve(Page(diff));
-            Check("mismatch + no HostSDK: note set, no upgrade",
-                !s.NeedsUpgrade && s.Upgrade == HostUpgradeKind.None && s.Note is not null && s.Note.Contains("2.2.5") && s.VersionLabel == "2.2.5",
+            Check("mismatch + unrestored: falls back to bundled with reason",
+                s.ExePath == bundledExe && !s.NeedsUpgrade && s.Upgrade == HostUpgradeKind.None && s.VersionLabel == "2.2.5" && !string.IsNullOrEmpty(s.ThinFallbackReason),
                 Describe(s));
 
-            StageHostSdk(complete: false);
+            // Previously failed version for this project skips planning and records previous-failure.
+            FailedHostVersions.Add("2.2.5", Path.Combine(diff, "App.csproj"));
             s = MatchedHostResolver.Resolve(Page(diff));
-            Check("mismatch + incomplete HostSDK: still no upgrade", !s.NeedsUpgrade && s.Note is not null, Describe(s));
+            Eq("mismatch + previously failed: reason is previous-failure", "previous-failure", s.ThinFallbackReason);
+            FailedHostVersions.ClearForProject(Path.Combine(diff, "App.csproj"));
+            Check("ClearForProject removes failure", !FailedHostVersions.Contains("2.2.5", Path.Combine(diff, "App.csproj")));
 
-            StageHostSdk(complete: true);
-            var probe = HostBuildEnvironment.Probe();
-            if (probe.DotnetPath is null)
-            {
-                Check("mismatch + HostSDK + no dotnet: no upgrade", !MatchedHostResolver.Resolve(Page(diff)).NeedsUpgrade);
-            }
-            else
-            {
-                Check("Probe: complete HostSDK + dotnet -> CanBuild", probe.CanBuild, probe.Reason);
-                s = MatchedHostResolver.Resolve(Page(diff));
-                Check("mismatch + buildable: NeedsUpgrade=Build, no note",
-                    s.NeedsUpgrade && s.Upgrade == HostUpgradeKind.Build && s.Note is null && s.TargetVersion == "2.2.5" &&
-                    s.TargetProject == Path.Combine(diff, "App.csproj") && s.ExePath == bundledExe,
-                    Describe(s));
-
-                // Same version never builds even when it could.
-                Check("same version + buildable: no upgrade", !MatchedHostResolver.Resolve(Page(same)).NeedsUpgrade);
-
-                // Same version, PRI-bearing packages: build only for packages beyond the baked template baseline.
-                Write(Path.Combine(BinDir, "HostSDK", "template-baseline.txt"), "CommunityToolkit.WinUI.Controls.Segmented/8.2.250402\nCommunityToolkit.WinUI.Triggers/8.2.250402");
-                var tpl = NewDir("mh-templates");
-                Csproj(tpl, "App", PkgRef("2.2.0"));
-                Assets(tpl, ("Microsoft.WindowsAppSDK/2.2.0", true), ("CommunityToolkit.WinUI.Controls.Segmented/8.2.250402", true),
-                    ("CommunityToolkit.WinUI.Triggers/8.2.250402", true), ("CommunityToolkit.Mvvm/8.4.0", false));
-                Check("same version + baseline-only PRI packages: no upgrade", !MatchedHostResolver.Resolve(Page(tpl)).NeedsUpgrade);
-                Assets(tpl, ("Microsoft.WindowsAppSDK/2.2.0", true), ("CommunityToolkit.WinUI.Controls.Segmented/8.2.251219", true));
-                s = MatchedHostResolver.Resolve(Page(tpl));
-                Check("same version + newer toolkit: NeedsUpgrade=Build at the bundled version, no note",
-                    s.NeedsUpgrade && s.Upgrade == HostUpgradeKind.Build && s.TargetVersion == "2.2.0" && s.Note is null, Describe(s));
-                Assets(tpl, ("Microsoft.WindowsAppSDK/2.2.0", true), ("Contoso.Controls/1.0.0", true));
-                Check("same version + third-party PRI package: upgrade", MatchedHostResolver.Resolve(Page(tpl)).NeedsUpgrade);
-                File.Delete(Path.Combine(BinDir, "HostSDK", "template-baseline.txt"));
-                Assets(tpl, ("Microsoft.WindowsAppSDK/2.2.0", true), ("CommunityToolkit.WinUI.Controls.Segmented/8.2.250402", true));
-                Check("missing baseline file: any PRI package upgrades", MatchedHostResolver.Resolve(Page(tpl)).NeedsUpgrade);
-                Assets(tpl, ("Microsoft.WindowsAppSDK/2.2.0", true), ("CommunityToolkit.Mvvm/8.4.0", false));
-                Check("no PRI packages: no upgrade", !MatchedHostResolver.Resolve(Page(tpl)).NeedsUpgrade);
-            }
+            // Template baseline check reads Surface.template-baseline.txt beside bundled Surface.exe.
+            Write(Path.Combine(bundledDir, "Surface.template-baseline.txt"), "CommunityToolkit.WinUI.Controls.Segmented/8.2.250402\nCommunityToolkit.WinUI.Triggers/8.2.250402");
+            var tpl = NewDir("mh-templates");
+            Csproj(tpl, "App", PkgRef("2.2.0"));
+            Assets(tpl, ("Microsoft.WindowsAppSDK/2.2.0", true), ("CommunityToolkit.WinUI.Controls.Segmented/8.2.250402", true),
+                ("CommunityToolkit.WinUI.Triggers/8.2.250402", true), ("CommunityToolkit.Mvvm/8.4.0", false));
+            Check("NeedsTemplatePackages: baseline-only -> false", !MatchedHostResolver.NeedsTemplatePackages(Path.Combine(tpl, "obj", "project.assets.json"), _ => { }));
+            Assets(tpl, ("Microsoft.WindowsAppSDK/2.2.0", true), ("CommunityToolkit.WinUI.Controls.Segmented/8.2.251219", true));
+            Check("NeedsTemplatePackages: newer toolkit -> true", MatchedHostResolver.NeedsTemplatePackages(Path.Combine(tpl, "obj", "project.assets.json"), _ => { }));
+            Assets(tpl, ("Microsoft.WindowsAppSDK/2.2.0", true), ("Contoso.Controls/1.0.0", true));
+            Check("NeedsTemplatePackages: third-party PRI package -> true", MatchedHostResolver.NeedsTemplatePackages(Path.Combine(tpl, "obj", "project.assets.json"), _ => { }));
+            File.Delete(Path.Combine(bundledDir, "Surface.template-baseline.txt"));
+            Assets(tpl, ("Microsoft.WindowsAppSDK/2.2.0", true), ("CommunityToolkit.WinUI.Controls.Segmented/8.2.250402", true));
+            Check("NeedsTemplatePackages: missing baseline file -> true", MatchedHostResolver.NeedsTemplatePackages(Path.Combine(tpl, "obj", "project.assets.json"), _ => { }));
+            Assets(tpl, ("Microsoft.WindowsAppSDK/2.2.0", true), ("CommunityToolkit.Mvvm/8.4.0", false));
+            Check("NeedsTemplatePackages: no PRI packages -> false", !MatchedHostResolver.NeedsTemplatePackages(Path.Combine(tpl, "obj", "project.assets.json"), _ => { }));
 
             // No project: a version can't be discovered, so nothing to match.
             var orphan = NewDir("mh-orphan");
             s = MatchedHostResolver.Resolve(Page(orphan));
             Check("no project: no upgrade, no note, null target", !s.NeedsUpgrade && s.Note is null && s.TargetProject is null, Describe(s));
 
-            // Probe reasons.
-            CleanBinStaging();
-            var p = HostBuildEnvironment.Probe();
-            Check("Probe: empty HostSDK -> cannot build", !p.CanBuild && !string.IsNullOrEmpty(p.Reason), p.Reason);
-
-            // BB PJ1: the provisioner needs an x64 .NET 8 runtime; a .NET-10-only root doesn't count.
-            var rt = NewDir("pj1-dotnet");
-            Directory.CreateDirectory(Path.Combine(rt, "shared", "Microsoft.NETCore.App", "10.0.14"));
-            Check("HasRuntime: 10.x only -> no .NET 8", !HostBuildEnvironment.HasRuntime(rt, 8));
-            Directory.CreateDirectory(Path.Combine(rt, "shared", "Microsoft.NETCore.App", "8.0.34"));
-            Check("HasRuntime: 8.0.34 -> .NET 8", HostBuildEnvironment.HasRuntime(rt, 8));
-            Check("HasRuntime: missing root -> false", !HostBuildEnvironment.HasRuntime(Path.Combine(rt, "nope"), 8));
-
-            // PJ1: the apphost uses exactly one root; DOTNET_ROOT(_X64) pointing at a .NET-10-only folder must not pass
-            // because some other root has .NET 8. On ARM64, DOTNET_ROOT serves x64 only when it's an x64 install.
-            Func<string, string?> Env(string? rootX64, string? root) => n => n == "DOTNET_ROOT_X64" ? rootX64 : n == "DOTNET_ROOT" ? root : null;
-            bool? X64(string r) => r == "x64root" ? true : r == "armroot" ? false : (bool?)null;
-            Eq("X64 root: DOTNET_ROOT_X64 wins", "net10only", HostBuildEnvironment.ResolveX64DotnetRoot(Env("net10only\\", "x64root"), false, "reg", "def", X64));
-            Eq("X64 root: DOTNET_ROOT on x64 OS", "net10only", HostBuildEnvironment.ResolveX64DotnetRoot(Env(null, "net10only"), false, "reg", "def", X64));
-            Eq("X64 root: ARM64 OS honors an x64 DOTNET_ROOT", "x64root", HostBuildEnvironment.ResolveX64DotnetRoot(Env(null, "x64root"), true, "reg", "def", X64));
-            Eq("X64 root: ARM64 OS skips an arm64 DOTNET_ROOT -> registered", "reg", HostBuildEnvironment.ResolveX64DotnetRoot(Env(null, "armroot"), true, "reg", "def", X64));
-            Eq("X64 root: ARM64 OS skips unknown-arch DOTNET_ROOT", "def", HostBuildEnvironment.ResolveX64DotnetRoot(Env(null, "unknown"), true, null, "def", X64));
-            Eq("X64 root: nothing set -> registered", "reg", HostBuildEnvironment.ResolveX64DotnetRoot(Env(null, null), false, "reg", "def", X64));
-            Eq("Override: pins the registered root past an arm64 DOTNET_ROOT", "reg", HostBuildEnvironment.ProvisionerDotnetRootOverride("reg", Env(null, "armroot")));
-            Eq("Override: none when DOTNET_ROOT is the chosen root", (string?)null, HostBuildEnvironment.ProvisionerDotnetRootOverride("x64root", Env(null, "x64root\\")));
-            Eq("Override: none when DOTNET_ROOT_X64 is set", (string?)null, HostBuildEnvironment.ProvisionerDotnetRootOverride("a", Env("a", "b")));
-            var x64Install = NewDir("pj1-x64");
-            WriteBytes(Path.Combine(x64Install, "dotnet.exe"), Pe(HostArch.MachineAmd64));
-            var armInstall = NewDir("pj1-arm");
-            WriteBytes(Path.Combine(armInstall, "host", "fxr", "8.0.0", "hostfxr.dll"), Pe(HostArch.MachineArm64));
-            Check("IsX64Install: x64 dotnet.exe", HostBuildEnvironment.IsX64Install(x64Install) == true);
-            Check("IsX64Install: arm64 hostfxr", HostBuildEnvironment.IsX64Install(armInstall) == false);
-            Check("IsX64Install: empty folder unknown", HostBuildEnvironment.IsX64Install(rt) == null);
-
-            // BB PJ11: the where.exe lookup runs once per session, not on every preview open.
-            var firstDotnet = HostBuildEnvironment.FindDotnet();
-            var dotnetSw = System.Diagnostics.Stopwatch.StartNew();
-            var secondDotnet = HostBuildEnvironment.FindDotnet();
-            Check("FindDotnet: cached (same answer, no where.exe)", firstDotnet == secondDotnet && dotnetSw.ElapsedMilliseconds < 30,
-                $"{firstDotnet} / {secondDotnet} in {dotnetSw.ElapsedMilliseconds} ms");
+            // Surface.engine.stamp: 64 chars accepted (trimmed), anything else rejected.
+            var stamp = new string('a', 64);
+            Write(Path.Combine(bundledDir, "Surface.engine.stamp"), "  " + stamp + "\r\n");
+            Eq("ShippedEngineStamp: 64-char stamp (trimmed)", stamp, MatchedHostResolver.ShippedEngineStamp);
+            Write(Path.Combine(bundledDir, "Surface.engine.stamp"), "abc");
+            Check("ShippedEngineStamp: short stamp throws InvalidDataException", Throws<InvalidDataException>(() => _ = MatchedHostResolver.ShippedEngineStamp));
+            File.Delete(Path.Combine(bundledDir, "Surface.engine.stamp"));
+            Check("ShippedEngineStamp: missing stamp throws", Throws<Exception>(() => _ = MatchedHostResolver.ShippedEngineStamp));
 
             // No bundled host at all: degrade (null exe/version), never throw.
+            CleanBinStaging();
             Check("no bundled host: BundledVersion is null", MatchedHostResolver.BundledVersion is null);
             Check("no bundled host: IsBundledCompatible false", !MatchedHostResolver.IsBundledCompatible("2.2.0"));
             HostSelection? missing = null;
@@ -1144,18 +1085,10 @@ internal static partial class Program
                 missing is null ? "null" : Describe(missing));
             threw = Throws<Exception>(() => missing = MatchedHostResolver.Resolve(Page(unknown)));
             Check("no bundled host + unknown version: no throw, null label", !threw && missing!.VersionLabel is null);
-
-            // engine.stamp: 64 chars accepted (trimmed), anything else rejected.
-            var stamp = new string('a', 64);
-            Write(Path.Combine(BinDir, "HostSDK", "engine.stamp"), "  " + stamp + "\r\n");
-            Eq("ShippedEngineStamp: 64-char stamp (trimmed)", stamp, MatchedHostResolver.ShippedEngineStamp);
-            Write(Path.Combine(BinDir, "HostSDK", "engine.stamp"), "abc");
-            Check("ShippedEngineStamp: short stamp throws InvalidDataException", Throws<InvalidDataException>(() => _ = MatchedHostResolver.ShippedEngineStamp));
-            File.Delete(Path.Combine(BinDir, "HostSDK", "engine.stamp"));
-            Check("ShippedEngineStamp: missing stamp throws", Throws<Exception>(() => _ = MatchedHostResolver.ShippedEngineStamp));
         }
         finally
         {
+            FailedHostVersions.ResetForTests();
             Environment.SetEnvironmentVariable("WINUI_SURFACE_EXE", saved);
             CleanBinStaging();
         }

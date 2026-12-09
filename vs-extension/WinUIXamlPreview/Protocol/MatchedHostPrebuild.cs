@@ -81,7 +81,7 @@ namespace WinUIXamlPreview.Protocol
             }
         }
 
-        /// <summary>True once after <see cref="Remove"/> forgot a failure: the build being started is a retry.</summary>
+        /// <summary>True once after <see cref="Remove"/> forgot a failure: the attempt being started is a retry.</summary>
         public static bool TakeRetry(string? version, string? project)
         {
             var key = Key(version, project);
@@ -96,6 +96,26 @@ namespace WinUIXamlPreview.Protocol
             }
         }
 
+        /// <summary>Clears any remembered failures for <paramref name="project"/> (e.g. after NuGet restore changed <c>project.assets.json</c>).</summary>
+        public static void ClearForProject(string? project)
+        {
+            if (string.IsNullOrEmpty(project))
+            {
+                return;
+            }
+
+            string normalized;
+            try { normalized = Path.GetFullPath(project); }
+            catch { normalized = project!; }
+            var suffix = "|" + normalized;
+
+            lock (Failed)
+            {
+                Failed.RemoveWhere(k => k.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+                Retrying.RemoveWhere(k => k.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
         internal static void ResetForTests()
         {
             lock (Failed)
@@ -107,48 +127,45 @@ namespace WinUIXamlPreview.Protocol
     }
 
     /// <summary>
-    /// Builds the version-matched preview host for a solution's WinUI projects in the background when the
-    /// solution opens, so the first preview of a page that needs Full fidelity finds it cached instead of
-    /// waiting on a first-run build. Uses the same shared build as the previews: a preview opened meanwhile
-    /// joins it. The prebuild holds no interest in that build, so a preview's Cancel still cancels it.
+    /// Pre-assembles the project-matched preview host for a solution's WinUI projects in the background when the
+    /// solution opens, so the first preview of a page finds it cached and launches immediately.
     /// </summary>
     internal static class MatchedHostPrebuild
     {
-        // A solution with dozens of WinUI projects shouldn't queue dozens of builds; previews build the rest.
+        // A solution with dozens of WinUI projects shouldn't queue dozens of assemblies; previews assemble the rest on demand.
         internal const int MaxProjects = 8;
 
-        /// <summary>Whether <paramref name="plan"/> calls for building or assembling a matched host ahead of time.</summary>
-        public static bool ShouldPrebuild(HostSelection? plan, bool fullFidelityOn, Func<string, string, bool> failed) =>
-            fullFidelityOn &&
-            plan is { NeedsUpgrade: true } &&
-            (plan.Upgrade == HostUpgradeKind.Build || plan.Upgrade == HostUpgradeKind.Thin) &&
+        /// <summary>Whether <paramref name="plan"/> calls for assembling a project-matched host ahead of time.</summary>
+        public static bool ShouldPrebuild(HostSelection? plan, bool matchedEnabled, Func<string, string, bool> failed) =>
+            matchedEnabled &&
+            plan is { NeedsUpgrade: true, Upgrade: HostUpgradeKind.Assemble, ThinPlan: not null } &&
             !string.IsNullOrEmpty(plan.TargetVersion) &&
             !string.IsNullOrEmpty(plan.TargetProject) &&
             !failed(plan.TargetVersion!, plan.TargetProject!);
 
         /// <summary>
-        /// Prebuild (or assemble in Thin mode) the matched host for each of <paramref name="projects"/> in turn.
-        /// Stops early when <paramref name="fullFidelityOn"/> turns false, the toolchain is missing, or
-        /// <paramref name="ct"/> is cancelled. Background thread; never throws except <see cref="OperationCanceledException"/>.
+        /// Pre-assembles the project-matched host for each of <paramref name="projects"/> in turn.
+        /// Stops early when <paramref name="matchedEnabled"/> turns false or <paramref name="ct"/> is cancelled.
+        /// Background thread; never throws except <see cref="OperationCanceledException"/>.
         /// </summary>
         public static async Task RunAsync(
             IEnumerable<string> projects,
-            Func<bool> fullFidelityOn,
+            Func<bool> matchedEnabled,
             Action<string> log,
             CancellationToken ct,
             Func<string, HostSelection>? resolve = null,
-            Func<string, string, MatchedHostBuild?>? acquire = null,
-            Editor.HostResolutionMode hostMode = Editor.HostResolutionMode.Thin)
+            Func<ThinHostPlan, CancellationToken, Task<ThinHostResult>>? assemble = null,
+            Editor.HostResolutionMode hostMode = Editor.HostResolutionMode.Automatic)
         {
             resolve ??= csproj => MatchedHostResolver.Resolve(csproj, _ => { }, hostMode);
-            acquire ??= (version, project) => HostProvisionerRunner.Acquire(version, project, log);
+            assemble ??= (thinPlan, token) => ThinHostAssembler.EnsureAssembledAsync(thinPlan, log, cancellation: token);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var started = 0;
 
             foreach (var csproj in projects)
             {
                 ct.ThrowIfCancellationRequested();
-                if (started >= MaxProjects || !fullFidelityOn())
+                if (started >= MaxProjects || !matchedEnabled())
                 {
                     return;
                 }
@@ -164,63 +181,37 @@ namespace WinUIXamlPreview.Protocol
                     continue;
                 }
 
-                if (!ShouldPrebuild(plan, fullFidelityOn(), FailedHostVersions.Contains) ||
+                if (!ShouldPrebuild(plan, matchedEnabled(), FailedHostVersions.Contains) ||
                     !seen.Add(plan.TargetVersion + "|" + plan.TargetProject))
                 {
                     continue;
                 }
 
                 var version = plan.TargetVersion!;
-                if (plan.Upgrade == HostUpgradeKind.Thin && plan.ThinPlan != null)
-                {
-                    started++;
-                    log($"Prebuild: assembling thin WinAppSDK {version} preview host for {Path.GetFileName(plan.TargetProject)}.");
-                    var thin = await ThinHostAssembler.EnsureAssembledAsync(plan.ThinPlan, log, cancellation: ct).ConfigureAwait(false);
-                    if (thin.Success)
-                    {
-                        log($"Prebuild: thin WinAppSDK {version} preview host ready ({(thin.CacheHit ? "cached" : "assembled")}, {thin.ElapsedMs} ms).");
-                    }
-                    else
-                    {
-                        log($"Prebuild: thin WinAppSDK {version} host fell back ({thin.FallbackReason}); preview will handle fallback on open.");
-                    }
-                    continue;
-                }
-
-                var build = acquire(version, plan.TargetProject!);
-                if (build == null)
-                {
-                    log("Prebuild: no .NET SDK, so matched preview hosts are built on demand (or not at all).");
-                    return;
-                }
-
                 started++;
-                // Observe only: a preview that joins owns the interest, so its Cancel can stop the build.
-                build.Release(cancelIfLast: false);
-                log($"Prebuild: preparing the WinAppSDK {version} preview host for {Path.GetFileName(plan.TargetProject)}.");
-
-                HostBuildOutcome outcome;
+                log($"Prebuild: assembling WinAppSDK {version} preview host for {Path.GetFileName(plan.TargetProject)}.");
+                ThinHostResult result;
                 try
                 {
-                    outcome = await build.Completion.ConfigureAwait(false);
+                    result = await assemble(plan.ThinPlan!, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
-                    outcome = new HostBuildOutcome { Success = false, Error = ex.Message };
+                    result = ThinHostResult.Fallback(ex.Message, 0);
                 }
 
-                if (outcome.Success)
+                if (result.Success)
                 {
-                    log($"Prebuild: WinAppSDK {version} preview host ready ({outcome.Status}, {outcome.DurationSeconds:n1}s).");
-                }
-                else if (outcome.Error == "cancelled")
-                {
-                    log($"Prebuild: WinAppSDK {version} preview host build was cancelled.");
+                    log($"Prebuild: WinAppSDK {version} preview host ready ({(result.CacheHit ? "cached" : "assembled")}, {result.ElapsedMs} ms).");
                 }
                 else
                 {
                     FailedHostVersions.Add(version, plan.TargetProject);
-                    log($"Prebuild: WinAppSDK {version} preview host build failed ({outcome.Error}); previews stay on the bundled host.");
+                    log($"Prebuild: WinAppSDK {version} host fell back ({result.FallbackReason}); preview will use the bundled host.");
                 }
             }
         }

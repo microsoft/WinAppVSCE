@@ -53,13 +53,10 @@ if ($IncludePackaging) {
     & "$PSScriptRoot\Test-ExperimentalPackaging.ps1"
 }
 
-# Provisioner unit tests, protocol typecheck and compatibility tests. The real-provisioning and
-# actual-user-PRI lanes need the HostSDK stage and the renderer, so they ride -IncludeRenderer.
+# Protocol typecheck and compatibility tests.
 $foundationArgs = @("-NoProfile", "-File", "$root\surface\Test-Foundation.ps1")
 if ($IncludeRenderer) {
-    $foundationArgs += @("-IncludeBuild", "-IncludeRenderer")
-    # Q-suite fixture app: custom/other-project/Toolkit controls and resources at every scope. Built before
-    # Foundation, whose matched-host PRI behaviours run the UITest lane against it.
+    # Q-suite fixture app: custom/other-project/Toolkit controls and resources at every scope.
     & dotnet build "$root\surface\TestFixtureApp\TestFixtureApp.csproj" -c Debug -p:Platform=x64 `
         -p:RuntimeIdentifier=win-x64 --nologo -v minimal
     if ($LASTEXITCODE -ne 0) { throw "TestFixtureApp build failed (exit $LASTEXITCODE)." }

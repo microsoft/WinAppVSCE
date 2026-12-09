@@ -10,72 +10,33 @@ namespace WinUIXamlPreview.UnitTests;
 
 internal static partial class Program
 {
-    private static void MatchedHostBuildTests()
-    {
-        MatchedHostBuild Started(out Func<CancellationToken> token)
-        {
-            var b = new MatchedHostBuild("2.1.0");
-            CancellationToken seen = default;
-            b.Start(ct => { seen = ct; return new TaskCompletionSource<HostBuildOutcome>().Task; });
-            token = () => seen;
-            return b;
-        }
-
-        var shared = Started(out var tok);
-        shared.AddInterest();
-        shared.Release(cancelIfLast: true);
-        Check("one of two previews cancelling keeps the shared build running", !tok().IsCancellationRequested);
-        shared.Release(cancelIfLast: true);
-        Check("last preview cancelling cancels the build", tok().IsCancellationRequested);
-
-        var promoted = Started(out tok);
-        promoted.Release(cancelIfLast: false);
-        Check("last release without cancelIfLast (promote) leaves the build alone", !tok().IsCancellationRequested);
-
-        var extra = Started(out tok);
-        extra.Release(cancelIfLast: false);
-        extra.Release(cancelIfLast: false);
-        extra.AddInterest();
-        extra.Release(cancelIfLast: true);
-        Check("over-release never goes negative: one new interest then its release cancels", tok().IsCancellationRequested);
-
-        var twice = Started(out tok);
-        twice.Release(cancelIfLast: true);
-        bool threw = false;
-        try { twice.Release(cancelIfLast: true); } catch { threw = true; }
-        Check("releasing after cancel is safe", !threw && tok().IsCancellationRequested);
-
-        var fresh = new MatchedHostBuild("2.2.0");
-        Check("Completion before Start is a finished non-success outcome",
-            fresh.Completion.IsCompleted && !fresh.Completion.Result.Success && fresh.Version == "2.2.0");
-    }
-
     private static void MatchedHostPrebuildTests()
     {
+        ThinHostPlan FakeThinPlan(string version, string project) => new ThinHostPlan
+        {
+            TargetVersion = version,
+            EngineDir = "engine",
+            EngineStamp = "stamp",
+            Rid = "win-arm64",
+            CacheKey = version + "|" + project,
+            CacheEntryDir = Path.Combine("cache", version),
+        };
         HostSelection Plan(string? version, string? project, bool upgrade = true) => new HostSelection
         {
             NeedsUpgrade = upgrade,
-            Upgrade = upgrade ? HostUpgradeKind.Build : HostUpgradeKind.None,
+            Upgrade = upgrade ? HostUpgradeKind.Assemble : HostUpgradeKind.None,
             TargetVersion = version,
             TargetProject = project,
+            ThinPlan = upgrade && version != null && project != null ? FakeThinPlan(version, project) : null,
         };
         Func<string, string, bool> none = (_, _) => false;
 
-        Check("prebuild: matched plan → yes", MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", "A.csproj"), true, none));
-        Check("prebuild: Full fidelity off → no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", "A.csproj"), false, none));
-        Check("prebuild: bundled version → no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.2.0", "A.csproj", upgrade: false), true, none));
-        Check("prebuild: no project → no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", null), true, none));
-        Check("prebuild: no plan → no", !MatchedHostPrebuild.ShouldPrebuild(null, true, none));
-        Check("prebuild: version already failed → no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", "A.csproj"), true, (v, _) => v == "2.3.0"));
-
-        MatchedHostBuild Build(string version, Task<HostBuildOutcome> completion, out Func<CancellationToken> token)
-        {
-            var b = new MatchedHostBuild(version);
-            CancellationToken seen = default;
-            b.Start(ct => { seen = ct; return completion; });
-            token = () => seen;
-            return b;
-        }
+        Check("prebuild: matched plan -> yes", MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", "A.csproj"), true, none));
+        Check("prebuild: Automatic off -> no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", "A.csproj"), false, none));
+        Check("prebuild: bundled version -> no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.2.0", "A.csproj", upgrade: false), true, none));
+        Check("prebuild: no project -> no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", null), true, none));
+        Check("prebuild: no plan -> no", !MatchedHostPrebuild.ShouldPrebuild(null, true, none));
+        Check("prebuild: version already failed -> no", !MatchedHostPrebuild.ShouldPrebuild(Plan("2.3.0", "A.csproj"), true, (v, _) => v == "2.3.0"));
 
         var plans = new System.Collections.Generic.Dictionary<string, HostSelection>
         {
@@ -86,77 +47,69 @@ internal static partial class Program
         };
         var log = new ConcurrentQueue<string>();
 
-        // Builds run one at a time, duplicates are skipped, and a failure is remembered for previews.
+        // Assemblies run one at a time, duplicates are skipped, and a failure is remembered for previews.
         FailedHostVersions.ResetForTests();
-        var acquired = new ConcurrentQueue<string>();
-        var first = new TaskCompletionSource<HostBuildOutcome>();
-        Func<CancellationToken>? firstToken = null;
+        var assembled = new ConcurrentQueue<string>();
+        var first = new TaskCompletionSource<ThinHostResult>();
         var run = MatchedHostPrebuild.RunAsync(new[] { "a", "b", "c", "a2" }, () => true, log.Enqueue, CancellationToken.None,
             p => plans[p],
-            (v, p) =>
+            (tp, _) =>
             {
-                acquired.Enqueue(v + "|" + p);
-                return v == "2.3.0"
-                    ? Build(v, first.Task, out firstToken)
-                    : Build(v, Task.FromResult(new HostBuildOutcome { Success = false, Error = "restore failed" }), out _);
+                assembled.Enqueue(tp.CacheKey);
+                return tp.TargetVersion == "2.3.0"
+                    ? first.Task
+                    : Task.FromResult(ThinHostResult.Fallback("makepri failed", 5));
             });
-        Check("prebuild: waits for one build before the next", acquired.Count == 1 && !run.IsCompleted);
-        first.SetResult(new HostBuildOutcome { Success = true, Status = "built" });
+        Check("prebuild: waits for one assembly before the next", assembled.Count == 1 && !run.IsCompleted);
+        first.SetResult(ThinHostResult.Ok("cache/2.3.0", cacheHit: false, elapsedMs: 120));
         run.Wait(TimeSpan.FromSeconds(5));
-        Eq("prebuild: matched projects only, once each", "2.3.0|A.csproj,2.4.0|C.csproj", string.Join(",", acquired));
-        Check("prebuild: a failed build is remembered", FailedHostVersions.Contains("2.4.0", "C.csproj") && !FailedHostVersions.Contains("2.3.0", "A.csproj"));
+        Eq("prebuild: matched projects only, once each", "2.3.0|A.csproj,2.4.0|C.csproj", string.Join(",", assembled));
+        Check("prebuild: a failed assembly is remembered", FailedHostVersions.Contains("2.4.0", "C.csproj") && !FailedHostVersions.Contains("2.3.0", "A.csproj"));
         Check("BB PJ12: a failure blocks only its own project", !FailedHostVersions.Contains("2.4.0", "Other.csproj"));
 
         // A failed version isn't retried on the next solution open.
-        acquired = new ConcurrentQueue<string>();
+        assembled = new ConcurrentQueue<string>();
         MatchedHostPrebuild.RunAsync(new[] { "c", "a" }, () => true, log.Enqueue, CancellationToken.None, p => plans[p],
-            (v, p) => { acquired.Enqueue(v); return Build(v, Task.FromResult(new HostBuildOutcome { Success = true }), out _); }).Wait(5000);
-        Eq("prebuild: failed version skipped", "2.3.0", string.Join(",", acquired));
+            (tp, _) => { assembled.Enqueue(tp.TargetVersion); return Task.FromResult(ThinHostResult.Ok("cache", true, 0)); }).Wait(5000);
+        Eq("prebuild: failed version skipped", "2.3.0", string.Join(",", assembled));
+
+        // ClearForProject resets all failures for that project (post-restore) without touching other projects.
+        FailedHostVersions.Add("2.5.0", "C.csproj");
+        FailedHostVersions.Add("2.5.0", "Other.csproj");
+        FailedHostVersions.ClearForProject("C.csproj");
+        Check("ClearForProject: clears all versions for C.csproj", !FailedHostVersions.Contains("2.4.0", "C.csproj") && !FailedHostVersions.Contains("2.5.0", "C.csproj"));
+        Check("ClearForProject: preserves failures for other projects", FailedHostVersions.Contains("2.5.0", "Other.csproj"));
+
+        // Retry tracking via Remove / TakeRetry.
+        FailedHostVersions.Add("2.4.0", "C.csproj");
         Check("BB PJ4: no retry flag before the failure is forgotten", !FailedHostVersions.TakeRetry("2.4.0", "C.csproj"));
         FailedHostVersions.Remove("2.4.0", "C.csproj");
         FailedHostVersions.Remove(null, null);
-        Check("BB-025: a forgotten failure can build again", !FailedHostVersions.Contains("2.4.0", "C.csproj"));
-        Check("BB PJ4: the build after a forgotten failure bypasses the cache", FailedHostVersions.TakeRetry("2.4.0", "C.csproj"));
-        Check("BB PJ4: only that one build", !FailedHostVersions.TakeRetry("2.4.0", "C.csproj"));
+        Check("BB-025: a forgotten failure can assemble again", !FailedHostVersions.Contains("2.4.0", "C.csproj"));
+        Check("BB PJ4: retry flag set once after forgotten failure", FailedHostVersions.TakeRetry("2.4.0", "C.csproj"));
+        Check("BB PJ4: only once", !FailedHostVersions.TakeRetry("2.4.0", "C.csproj"));
         FailedHostVersions.Remove("2.5.0", "C.csproj");
         Check("BB PJ4: forgetting a non-failure isn't a retry", !FailedHostVersions.TakeRetry("2.5.0", "C.csproj"));
 
-        // The prebuild holds no interest: a preview that joins and then cancels stops the build.
-        FailedHostVersions.ResetForTests();
-        MatchedHostBuild? held = null;
-        Func<CancellationToken>? heldToken = null;
-        var pending = new TaskCompletionSource<HostBuildOutcome>();
-        var observe = MatchedHostPrebuild.RunAsync(new[] { "a" }, () => true, log.Enqueue, CancellationToken.None, p => plans[p],
-            (v, p) => held = Build(v, pending.Task, out heldToken));
-        held!.AddInterest();
-        held.Release(cancelIfLast: true);
-        Check("prebuild: a joined preview's Cancel cancels the build", heldToken!().IsCancellationRequested);
-        pending.SetResult(new HostBuildOutcome { Success = false, Error = "cancelled" });
-        observe.Wait(5000);
-        Check("prebuild: a cancelled build isn't a failure", !FailedHostVersions.Contains("2.3.0", "A.csproj"));
-
-        // No toolchain stops the run; Full fidelity off does nothing.
+        // Disabled mode does nothing.
         int calls = 0;
-        MatchedHostPrebuild.RunAsync(new[] { "a", "c" }, () => true, log.Enqueue, CancellationToken.None, p => plans[p],
-            (v, p) => { calls++; return null; }).Wait(5000);
-        Check("prebuild: no .NET SDK → stop after the first try", calls == 1);
-        calls = 0;
         MatchedHostPrebuild.RunAsync(new[] { "a", "c" }, () => false, log.Enqueue, CancellationToken.None, p => plans[p],
-            (v, p) => { calls++; return null; }).Wait(5000);
-        Check("prebuild: Full fidelity off → nothing", calls == 0);
+            (tp, _) => { calls++; return Task.FromResult(ThinHostResult.Ok("cache", true, 0)); }).Wait(5000);
+        Check("prebuild: disabled mode -> nothing", calls == 0);
 
         // Large solutions are capped.
+        FailedHostVersions.ResetForTests();
         calls = 0;
         var many = Enumerable.Range(0, 20).Select(i => "p" + i).ToArray();
         MatchedHostPrebuild.RunAsync(many, () => true, log.Enqueue, CancellationToken.None, p => Plan("2.3." + p, p + ".csproj"),
-            (v, p) => { calls++; return Build(v, Task.FromResult(new HostBuildOutcome { Success = true }), out _); }).Wait(5000);
+            (tp, _) => { calls++; return Task.FromResult(ThinHostResult.Ok("cache", true, 0)); }).Wait(5000);
         Eq("prebuild: capped", MatchedHostPrebuild.MaxProjects.ToString(), calls.ToString());
 
         // A resolver that throws on one project doesn't stop the others.
         calls = 0;
         MatchedHostPrebuild.RunAsync(new[] { "boom", "a" }, () => true, log.Enqueue, CancellationToken.None,
             p => p == "boom" ? throw new IOException("locked") : plans[p],
-            (v, p) => { calls++; return Build(v, Task.FromResult(new HostBuildOutcome { Success = true }), out _); }).Wait(5000);
+            (tp, _) => { calls++; return Task.FromResult(ThinHostResult.Ok("cache", true, 0)); }).Wait(5000);
         Check("prebuild: one unreadable project is skipped", calls == 1);
         FailedHostVersions.ResetForTests();
     }

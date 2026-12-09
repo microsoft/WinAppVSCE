@@ -15,14 +15,14 @@ internal static partial class Program
     private static void ThinHostTests()
     {
         // 1. HostResolutionMode parsing, formatting, and env override.
-        Eq("HostMode: default on null/empty", HostResolutionMode.Thin, PreviewSettingsParser.ParseHostMode(null));
-        Eq("HostMode: parse thin", HostResolutionMode.Thin, PreviewSettingsParser.ParseHostMode("thin"));
-        Eq("HostMode: parse legacy", HostResolutionMode.Legacy, PreviewSettingsParser.ParseHostMode("Legacy"));
+        Eq("HostMode: default on null/empty", HostResolutionMode.Automatic, PreviewSettingsParser.ParseHostMode(null));
+        Eq("HostMode: parse automatic", HostResolutionMode.Automatic, PreviewSettingsParser.ParseHostMode("automatic"));
+        Eq("HostMode: parse legacy thin alias", HostResolutionMode.Automatic, PreviewSettingsParser.ParseHostMode("thin"));
         Eq("HostMode: parse bundled", HostResolutionMode.BundledOnly, PreviewSettingsParser.ParseHostMode("bundled"));
         Eq("HostMode: parse bundledonly", HostResolutionMode.BundledOnly, PreviewSettingsParser.ParseHostMode("BundledOnly"));
-        Eq("HostMode: env overrides stored", HostResolutionMode.Legacy, PreviewSettingsParser.EffectiveHostMode(HostResolutionMode.Thin, "legacy"));
+        Eq("HostMode: env overrides stored", HostResolutionMode.BundledOnly, PreviewSettingsParser.EffectiveHostMode(HostResolutionMode.Automatic, "bundled"));
         Eq("HostMode: empty env preserves stored", HostResolutionMode.BundledOnly, PreviewSettingsParser.EffectiveHostMode(HostResolutionMode.BundledOnly, ""));
-        Eq("HostMode: invalid env preserves stored", HostResolutionMode.Legacy, PreviewSettingsParser.EffectiveHostMode(HostResolutionMode.Legacy, "nonsense"));
+        Eq("HostMode: invalid env preserves stored", HostResolutionMode.BundledOnly, PreviewSettingsParser.EffectiveHostMode(HostResolutionMode.BundledOnly, "nonsense"));
         Eq("HostMode: format roundtrip", HostResolutionMode.BundledOnly,
             PreviewSettingsParser.ParseHostMode(PreviewSettingsParser.FormatHostMode(HostResolutionMode.BundledOnly)));
 
@@ -180,21 +180,52 @@ internal static partial class Program
         Check("TryPlan: unrestored project falls back with reason",
             !unrestoredOk && !string.IsNullOrEmpty(unrestoredReason), unrestoredReason);
 
-        // Prebuild recognizes HostUpgradeKind.Thin.
+        // Prebuild recognizes HostUpgradeKind.Assemble.
         var thinSelection = new HostSelection
         {
             NeedsUpgrade = true,
-            Upgrade = HostUpgradeKind.Thin,
+            Upgrade = HostUpgradeKind.Assemble,
             TargetVersion = "2.7.0",
             TargetProject = csproj,
             ThinPlan = plan,
         };
-        Check("MatchedHostPrebuild: ShouldPrebuild true for Thin",
-            MatchedHostPrebuild.ShouldPrebuild(thinSelection, fullFidelityOn: true, (_, _) => false));
+        Check("MatchedHostPrebuild: ShouldPrebuild true for Assemble",
+            MatchedHostPrebuild.ShouldPrebuild(thinSelection, matchedEnabled: true, (_, _) => false));
         Check("MatchedHostPrebuild: ShouldPrebuild false when disabled",
-            !MatchedHostPrebuild.ShouldPrebuild(thinSelection, fullFidelityOn: false, (_, _) => false));
+            !MatchedHostPrebuild.ShouldPrebuild(thinSelection, matchedEnabled: false, (_, _) => false));
 
-        // MatchedHostResolver mode routing: BundledOnly suppresses upgrade; Thin falls back on unrestored project.
+        // LRU cache pruning keeps newest maxEntries + keepKey and removes stale staging dirs.
+        var pruneRoot = Path.Combine(dir, "prune-test");
+        var pruneEntries = Path.Combine(pruneRoot, "entries");
+        var pruneStaging = Path.Combine(pruneRoot, "staging");
+        Directory.CreateDirectory(pruneEntries);
+        Directory.CreateDirectory(pruneStaging);
+        string MakeEntry(string key, DateTime utc)
+        {
+            var ed = Path.Combine(pruneEntries, key);
+            Directory.CreateDirectory(ed);
+            var mf = Path.Combine(ed, HostPayload.ThinManifestName);
+            File.WriteAllText(mf, "{}");
+            File.SetLastWriteTimeUtc(mf, utc);
+            return ed;
+        }
+        var now = DateTime.UtcNow;
+        var e1 = MakeEntry("k1-oldest", now.AddHours(-5));
+        var e2 = MakeEntry("k2-old", now.AddHours(-4));
+        var e3 = MakeEntry("k3-mid", now.AddHours(-3));
+        var e4 = MakeEntry("k4-new", now.AddHours(-1));
+        // Touch k1 so it becomes the most recently used and survives pruning while k2 & k3 are evicted.
+        ThinHostAssembler.TouchCacheEntry(e1);
+        var staleStage = Directory.CreateDirectory(Path.Combine(pruneStaging, "old-stage")).FullName;
+        Directory.SetLastWriteTimeUtc(staleStage, now.AddHours(-3));
+        var freshStage = Directory.CreateDirectory(Path.Combine(pruneStaging, "fresh-stage")).FullName;
+
+        ThinHostAssembler.PruneCache(pruneEntries, pruneStaging, keepKey: "k4-new", maxEntries: 2, _ => { });
+        Check("PruneCache: keeps touched k1 and keepKey k4", Directory.Exists(e1) && Directory.Exists(e4));
+        Check("PruneCache: evicts older k2 and k3", !Directory.Exists(e2) && !Directory.Exists(e3));
+        Check("PruneCache: removes stale staging dir and keeps fresh staging dir", !Directory.Exists(staleStage) && Directory.Exists(freshStage));
+
+        // MatchedHostResolver mode routing: BundledOnly suppresses upgrade; Automatic falls back on unrestored project.
         var bundledExe = Path.Combine(engineDir, "Surface.exe");
         var unrestoredXaml = Path.Combine(unrestoredDir, "MainPage.xaml");
         File.WriteAllText(unrestoredXaml, "<Page />");
@@ -216,13 +247,13 @@ internal static partial class Program
             Eq("Resolver BundledOnly: Upgrade is None", HostUpgradeKind.None, bundledSel.Upgrade);
             Check("Resolver BundledOnly: NeedsUpgrade is false", !bundledSel.NeedsUpgrade);
 
-            var thinFallbackSel = MatchedHostResolver.Resolve(
+            var autoFallbackSel = MatchedHostResolver.Resolve(
                 unrestoredXaml,
                 _ => { },
-                hostMode: HostResolutionMode.Thin);
-            Check("Resolver Thin unrestored: records ThinFallbackReason",
-                !string.IsNullOrEmpty(thinFallbackSel.ThinFallbackReason), thinFallbackSel.ThinFallbackReason);
-            Check("Resolver Thin unrestored: IsThinHost is false after fallback", !thinFallbackSel.IsThinHost);
+                hostMode: HostResolutionMode.Automatic);
+            Check("Resolver Automatic unrestored: records ThinFallbackReason",
+                !string.IsNullOrEmpty(autoFallbackSel.ThinFallbackReason), autoFallbackSel.ThinFallbackReason);
+            Check("Resolver Automatic unrestored: IsThinHost is false after fallback", !autoFallbackSel.IsThinHost);
         }
         finally
         {

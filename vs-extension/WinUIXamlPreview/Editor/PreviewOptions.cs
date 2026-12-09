@@ -51,7 +51,7 @@ namespace WinUIXamlPreview.Editor
         private static string _theme = "Light"; // preview theme: Light (default, historical) | Dark | Default
         private static double _canvasWidth;  // 0 = auto (page's own size / default canvas)
         private static double _canvasHeight; // 0 = auto
-        private static HostResolutionMode _hostMode = HostResolutionMode.Thin; // default Thin — zero-compile host from restored NuGet packages
+        private static HostResolutionMode _hostMode = HostResolutionMode.Automatic; // default Automatic — project-matched host from restored NuGet packages with bundled fallback
         private static bool _loaded;
 
         public static PreviewLocation Location
@@ -242,17 +242,14 @@ namespace WinUIXamlPreview.Editor
         public static bool FullFidelityAutoBuild
         {
             get => HostMode != HostResolutionMode.BundledOnly;
-            set => HostMode = value
-                ? (StoredHostMode == HostResolutionMode.BundledOnly ? HostResolutionMode.Thin : StoredHostMode)
-                : HostResolutionMode.BundledOnly;
+            set => HostMode = value ? HostResolutionMode.Automatic : HostResolutionMode.BundledOnly;
         }
 
         /// <summary>
-        /// How a project-matched WinUI preview host is obtained: <see cref="HostResolutionMode.Thin"/> (default,
-        /// zero-compile assembly from the project's restored NuGet packages), <see cref="HostResolutionMode.Legacy"/>
-        /// (bundled host first + background <c>SurfaceProvisioner</c> build and hot-swap), or
+        /// How a project-matched WinUI preview host is resolved: <see cref="HostResolutionMode.Automatic"/>
+        /// (default: assemble directly from the project's restored NuGet packages with bundled fallback) or
         /// <see cref="HostResolutionMode.BundledOnly"/> (escape hatch: always stay on the bundled host).
-        /// Overridable via <c>WINUI_PREVIEW_HOST_MODE</c> (<c>thin</c> / <c>legacy</c> / <c>bundled</c>).
+        /// Overridable via <c>WINUI_PREVIEW_HOST_MODE</c> (<c>auto</c> / <c>bundled</c>).
         /// </summary>
         public static HostResolutionMode HostMode
         {

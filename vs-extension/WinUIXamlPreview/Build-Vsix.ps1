@@ -32,7 +32,6 @@ if (Test-Path $vsix) { Remove-Item -LiteralPath $vsix -Force }
 # Shared sources/build definition contain no VS identity, WPF or VSSDK concerns.
 $payload = & "$repoRoot\surface\Build-Payload.ps1" -Configuration $Configuration `
     -WinUISurfaceWasdkVersion $WinUISurfaceWasdkVersion
-$hostSdkStage = $payload.HostSdkStageDir
 # Only generated staging is changed. Never rewrite shipping or renderer manifests.
 $identityStage = "$projectDir\obj\IdentityManifests\$SurfaceIdentity"
 New-Item -ItemType Directory -Force $identityStage | Out-Null
@@ -83,7 +82,7 @@ if ($LASTEXITCODE -ne 0) { throw "Adapter restore failed (exit $LASTEXITCODE)." 
 & $msbuild $project /t:Rebuild /p:Configuration=$Configuration /p:Platform=$Platform `
     /p:WinUISurfaceIdentity=$SurfaceIdentity `
     /p:DotnetVsixBuild=false /p:DeployExtension=false /p:SurfaceOutDir=$surfaceOutDir `
-    /p:SurfaceArm64OutDir=$surfaceArm64OutDir /p:HostSdkStageDir=$hostSdkStage /v:minimal /nologo
+    /p:SurfaceArm64OutDir=$surfaceArm64OutDir /v:minimal /nologo
 if ($LASTEXITCODE -ne 0) { throw "Adapter/VSIX build failed (exit $LASTEXITCODE)." }
 Assert-File $vsix
 & "$projectDir\Test-VsixPayload.ps1" -VsixPath $vsix -SurfaceIdentity $SurfaceIdentity

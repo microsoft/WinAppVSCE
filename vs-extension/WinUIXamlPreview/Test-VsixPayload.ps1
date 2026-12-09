@@ -15,21 +15,16 @@ try {
         "LICENSE.winui-vsc.txt", "System.Text.Json.dll", "System.IO.Pipelines.dll",
         "Microsoft.Bcl.AsyncInterfaces.dll", "System.Text.Encodings.Web.dll",
         "Surface/Surface.exe", "Surface/Surface.dll", "Surface/Surface.pri", "Surface/Surface.wasdk.version",
+        "Surface/Surface.engine.stamp", "Surface/Surface.template-baseline.txt",
         "Surface/Surface.deps.json", "Surface/Surface.runtimeconfig.json", "Surface/Microsoft.WinUI.dll",
         "Surface/AppxManifest.xml", "Surface/Assets/StoreLogo.png",
         "Surface/Assets/MedTile.png", "Surface/Assets/AppList.png",
         "Surface-arm64/Surface.exe", "Surface-arm64/Surface.dll", "Surface-arm64/Surface.pri",
-        "Surface-arm64/Surface.wasdk.version", "Surface-arm64/Surface.deps.json",
+        "Surface-arm64/Surface.wasdk.version", "Surface-arm64/Surface.engine.stamp",
+        "Surface-arm64/Surface.template-baseline.txt", "Surface-arm64/Surface.deps.json",
         "Surface-arm64/Surface.runtimeconfig.json", "Surface-arm64/Microsoft.WinUI.dll",
         "Surface-arm64/AppxManifest.xml", "Surface-arm64/Assets/StoreLogo.png",
-        "Surface-arm64/Assets/MedTile.png", "Surface-arm64/Assets/AppList.png",
-        "HostSDK/engine.stamp", "HostSDK/LICENSE.winui-vsc.txt", "HostSDK/template-baseline.txt",
-        "HostSDK/surface/Surface/Surface.csproj", "HostSDK/surface/Surface/App.cs",
-        "HostSDK/PreviewHost/PreviewHost.csproj", "HostSDK/PreviewHost/Package.appxmanifest",
-        "HostSDK/SurfaceProvisioner/SurfaceProvisioner.exe",
-        "HostSDK/SurfaceProvisioner/SurfaceProvisioner.dll",
-        "HostSDK/SurfaceProvisioner/SurfaceProvisioner.deps.json",
-        "HostSDK/SurfaceProvisioner/SurfaceProvisioner.runtimeconfig.json"
+        "Surface-arm64/Assets/MedTile.png", "Surface-arm64/Assets/AppList.png"
     )
     foreach ($name in $required) {
         $index = [Array]::IndexOf($names, $name)
@@ -49,19 +44,21 @@ try {
     if (-not $propertiesRegistration.Contains('$RootKey$\ToolWindows\{6b1e9d4a-7c83-4f2e-a1d6-2b9c8e5f0a37}')) {
         throw "VSIX lacks the Properties tool-window registration."
     }
-    foreach ($notice in @(
-        @("LICENSE.winui-vsc.txt", "$PSScriptRoot\..\LICENSE.winui-vsc.txt"),
-        @("HostSDK/LICENSE.winui-vsc.txt", "$PSScriptRoot\..\..\surface\LICENSE.winui-vsc.txt"))) {
-        $reader = New-Object IO.StreamReader ($zip.Entries[[Array]::IndexOf($names, $notice[0])].Open())
-        try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        if ($text.Replace("`r`n", "`n") -ne [IO.File]::ReadAllText($notice[1]).Replace("`r`n", "`n")) {
-            throw "Packaged source notice differs from its owner's notice: $($notice[0])"
-        }
+    $reader = New-Object IO.StreamReader ($zip.Entries[[Array]::IndexOf($names, "LICENSE.winui-vsc.txt")].Open())
+    try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    if ($text.Replace("`r`n", "`n") -ne [IO.File]::ReadAllText("$PSScriptRoot\..\LICENSE.winui-vsc.txt").Replace("`r`n", "`n")) {
+        throw "Packaged source notice differs from its owner's notice: LICENSE.winui-vsc.txt"
     }
-    $reader = New-Object IO.StreamReader ($zip.Entries[[Array]::IndexOf($names, "HostSDK/engine.stamp")].Open())
-    try { $stamp = $reader.ReadToEnd() } finally { $reader.Dispose() }
-    if ($stamp -notmatch '^[a-f0-9]{64}$') { throw "Missing full shared engine/template fingerprint." }
+    $stamps = @()
+    foreach ($stampPath in @("Surface/Surface.engine.stamp", "Surface-arm64/Surface.engine.stamp")) {
+        $reader = New-Object IO.StreamReader ($zip.Entries[[Array]::IndexOf($names, $stampPath)].Open())
+        try { $stamp = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        if ($stamp -notmatch '^[a-f0-9]{64}$') { throw "Missing full shared engine/template fingerprint at $stampPath." }
+        $stamps += $stamp
+    }
+    if ($stamps[0] -cne $stamps[1]) { throw "x64 and arm64 Surface.engine.stamp differ." }
     $bad = @($names | Where-Object {
+        $_ -match '(?i)^HostSDK/' -or
         $_ -match '(?i)(^|/)(bin|obj|TestResults|qa-results|TestUserApp|WinUIGallery|AIDevGallery|Spike[^/]*)(/|\.|$)' -or
         $_ -match '(?i)(\.bak|\.log|\.user|launchSettings\.json)$' -or
         $_ -match '(?i)^Surface(-arm64)?/.*\.(xaml|xbf)$'
