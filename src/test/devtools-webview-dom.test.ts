@@ -1363,7 +1363,7 @@ test('a headless app shows why Pick is off, with a way to show the toolbar', () 
     h.send({ type: 'capabilities', canEdit: true, canPick: false, canHighlight: true } as ExtensionToWebviewMessage);
     h.send({ type: 'headless', on: true } as ExtensionToWebviewMessage);
     assert.ok(!notice.classList.contains('hidden'));
-    assert.match(notice.textContent ?? '', /headless.*Pick element.*Ctrl\+Shift\+F12.*"devTools": "on"/s);
+    assert.match(notice.textContent ?? '', /headless.*Pick.*Show the toolbar.*"devTools": "on"/s);
     assert.ok((h.doc.getElementById('btn-pick') as HTMLButtonElement).disabled);
     h.posted.length = 0;
     (h.doc.getElementById('btn-show-toolbar') as HTMLButtonElement).click();
