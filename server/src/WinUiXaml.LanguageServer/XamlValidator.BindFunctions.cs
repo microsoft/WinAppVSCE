@@ -225,6 +225,18 @@ internal static partial class XamlValidator
             return false;
         }
 
+        // An attached step (X.(Owner.Prop)) has no method name before '(' and is not a call.
+        int nameEnd = open;
+        while (nameEnd > start && char.IsWhiteSpace(path[nameEnd - 1]))
+        {
+            nameEnd--;
+        }
+
+        if (nameEnd == start || path[nameEnd - 1] == '.')
+        {
+            return false;
+        }
+
         var argumentRanges = new List<(int Start, int End)>();
         int argumentStart = open + 1;
         int parenthesisDepth = 1;
@@ -367,7 +379,7 @@ internal static partial class XamlValidator
                 receiverType,
                 includeReceiverNonPublic,
                 accessWithin)
-            : typeSystem.GetBindableStaticMembers(receiverType, accessWithin, includeObject: true)
+            : typeSystem.GetBindableStaticMembers(receiverType, accessWithin, forOverloadLookup: true)
                 .OfType<IMethodSymbol>())
         .Where(method => string.Equals(method.Name, functionName, StringComparison.Ordinal));
 
@@ -550,11 +562,13 @@ internal static partial class XamlValidator
         int segStart = 0;
         var segments = arg.SplitBindPath();
         int firstSegment = 0;
-        // A member of the bind root (a template's x:DataType) takes precedence over a same-named element.
+        // Inside a template, an x:DataType member beats a same-named element; on the page the element wins.
         int firstBracket = segments[0].IndexOf('[');
         var firstName = (firstBracket < 0 ? segments[0] : segments[0].Substring(0, firstBracket)).Trim();
-        bool isRootMember = typeSystem.GetBindableMembers(bindRoot, includeRootNonPublic, accessWithin)
-            .Any(m => string.Equals(m.Name, firstName, System.StringComparison.Ordinal));
+        bool inTemplate = !SymbolEqualityComparer.Default.Equals(bindRoot, accessWithin);
+        bool isRootMember = inTemplate &&
+            typeSystem.GetBindableMembers(bindRoot, includeRootNonPublic, accessWithin)
+                .Any(m => string.Equals(m.Name, firstName, System.StringComparison.Ordinal));
         if (!isRootMember &&
             XamlSemanticFacts.ResolveNamedElementTypeInScope(
                 doc,

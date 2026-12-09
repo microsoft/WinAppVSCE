@@ -1162,7 +1162,7 @@ namespace WinUiXaml.Workspace
             left.Parameters.Zip(right.Parameters).All(pair =>
                 SymbolEqualityComparer.Default.Equals(pair.First.Type, pair.Second.Type));
 
-        public IEnumerable<ISymbol> GetBindableStaticMembers(ITypeSymbol? type, ISymbol? accessWithin = null, bool includeObject = false)
+        public IEnumerable<ISymbol> GetBindableStaticMembers(ITypeSymbol? type, ISymbol? accessWithin = null, bool forOverloadLookup = false)
         {
             if (type is null)
             {
@@ -1170,8 +1170,9 @@ namespace WinUiXaml.Workspace
             }
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            // SelfAndBases stops before object; qualified calls such as local:Page.ReferenceEquals still reach it.
-            var types = includeObject && type.TypeKind != TypeKind.Interface
+            var seenMethodSignatures = new HashSet<(string Name, int Arity)>();
+            // Overload lookup also reaches object's statics and inherited overloads of another arity.
+            var types = forOverloadLookup && type.TypeKind != TypeKind.Interface
                 ? SelfAndBases(type).Append(_compilation.GetSpecialType(SpecialType.System_Object))
                 : SelfAndBases(type);
             foreach (var current in types)
@@ -1184,19 +1185,33 @@ namespace WinUiXaml.Workspace
                     .ToArray();
                 foreach (var group in members.GroupBy(member => member.Name, StringComparer.Ordinal))
                 {
-                    if (!seen.Add(group.Key))
+                    bool firstSeen = seen.Add(group.Key);
+                    if (!firstSeen && !forOverloadLookup)
                     {
                         continue;
                     }
 
+                    var yielded = new List<IMethodSymbol>();
                     foreach (var member in group)
                     {
-                        if (member is IPropertySymbol { IsIndexer: false, GetMethod: not null } or
-                            IFieldSymbol or
-                            IMethodSymbol { MethodKind: MethodKind.Ordinary })
+                        if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary } method)
+                        {
+                            if (firstSeen || !seenMethodSignatures.Contains((method.Name, method.Parameters.Length)))
+                            {
+                                yielded.Add(method);
+                                yield return method;
+                            }
+                        }
+                        else if (firstSeen &&
+                                 member is IPropertySymbol { IsIndexer: false, GetMethod: not null } or IFieldSymbol)
                         {
                             yield return member;
                         }
+                    }
+
+                    foreach (var method in yielded)
+                    {
+                        seenMethodSignatures.Add((method.Name, method.Parameters.Length));
                     }
                 }
             }

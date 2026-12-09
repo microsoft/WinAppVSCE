@@ -428,6 +428,44 @@ public class XamlValidatorTests
                 XamlValidator.InvalidBindAssignmentCode);
     }
 
+    // An attached step after a dot is a property path, not a call (WinUI ParsePath_TestPathDotAttached).
+    [Fact]
+    public void AttachedPathStep_IsNotTreatedAsAFunctionCall()
+    {
+        Assert.DoesNotContain(
+            Validate(Page("""Text="{x:Bind Child.(local:Grid.Row)}" """)),
+            d => d.Code == XamlValidator.InvalidBindFunctionCode);
+    }
+
+    // A derived static Join(a) hides only same-arity base overloads on a qualified call.
+    [Fact]
+    public void QualifiedStaticCall_KeepsInheritedOverloadsWithADifferentParameterCount()
+    {
+        const string statics = """
+            namespace TestApp
+            {
+                public class StaticBase { public static string Join(string a, string b) => a; }
+                public class StaticDerived : StaticBase { public static string Join(string a) => a; }
+            }
+            """;
+
+        Assert.DoesNotContain(
+            ValidateWithSource(Page("""Text="{x:Bind local:StaticDerived.Join(Text, Text)}" """), Types + statics),
+            d => d.Code == XamlValidator.InvalidBindFunctionCode);
+        AssertErrorSurvivesErrorsOnly(
+            ValidateWithSource(Page("""Text="{x:Bind local:StaticDerived.Join(Text, Text, Text)}" """), Types + statics),
+            XamlValidator.InvalidBindFunctionCode);
+    }
+
+    // Outside a template, a named element beats a same-named page member in function arguments.
+    [Fact]
+    public void BindFunctionArgument_OnThePagePrefersTheNamedElement()
+    {
+        Assert.DoesNotContain(
+            Validate(PageWithContent("""<Child x:Name="Text" /><Child Text="{x:Bind Format(Text.Name)}" />""")),
+            d => d.Code == XamlValidator.UnknownBindMemberCode);
+    }
+
     // Inside a template, an x:DataType member wins over a same-named element in function arguments.
     [Fact]
     public void BindFunctionArgument_PrefersTheTemplateDataTypeOverANamedElement()
