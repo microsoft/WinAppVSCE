@@ -373,7 +373,7 @@ internal static partial class XamlValidator
             return;
         }
 
-        bool twoWay = string.Equals(EffectiveBindMode(attribute, extension), "TwoWay", System.StringComparison.Ordinal);
+        bool twoWay = string.Equals(EffectiveBindMode(attribute, extension), "TwoWay", System.StringComparison.OrdinalIgnoreCase);
         bool hasBindBack = extension.Arguments.Any(argument =>
             argument.IsNamed && argument.Name?.LocalName == "BindBack");
         bool writable = symbol switch
