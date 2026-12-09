@@ -728,11 +728,11 @@ test('the toolbar layout adorners draw on the element selected in the panel @win
     const frame = await devToolsFrame();
     await selectRow(frame, 'FixtureButton');
     // The engine draws them only around its own selection, so the panel's selection must be the app's.
-    invokeInApp('DevToolsProtoLayout', 'toggle-on');
+    invokeInApp('DevToolsToolbarLayout', 'toggle-on');
     try {
         await expect.poll(() => readLayout().placed, { timeout: 30_000 }).toBe(true);
     } finally {
-        invokeInApp('DevToolsProtoLayout', 'toggle-off');
+        invokeInApp('DevToolsToolbarLayout', 'toggle-off');
     }
 });
 
@@ -747,7 +747,7 @@ test('after the panel is closed, the app toolbar opens it in VS Code, not the na
     };
 
     await closePanel('first close');
-    invokeInApp('DevToolsProtoInspect');
+    invokeInApp('DevToolsToolbarOpenWindow');
     await expect(tab).toHaveCount(1, { timeout: 60_000 });
     expect(readNativeWindowOpen()).toBe(false);
 
@@ -756,8 +756,8 @@ test('after the panel is closed, the app toolbar opens it in VS Code, not the na
     await runCommand(ctx!.page, 'WinApp: Show DevTools Panel');
     const frame = await devToolsFrame();
     await expect(frame.locator('.tree-row').first()).toBeVisible({ timeout: 60_000 });
-    invokeInApp('DevToolsProtoComments', 'expand');
-    invokeInApp('DevToolsShowAllComments');
+    invokeInApp('DevToolsToolbarComments', 'expand');
+    invokeInApp('DevToolsCommentsMenuOpenList');
     await expect(frame.locator('#comments-viewport')).toBeVisible({ timeout: 30_000 });
     expect(readNativeWindowOpen()).toBe(false);
     await frame.locator('#tab-tree').click();

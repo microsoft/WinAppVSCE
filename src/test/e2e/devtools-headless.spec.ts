@@ -83,7 +83,7 @@ test('after a headless launch, the toolbar\'s Open DevTools opens the panel in V
     await tab.hover();
     await tab.locator('.tab-actions .action-label').first().click();
     await expect(tab).toHaveCount(0, { timeout: 30_000 });
-    cli('ui', 'invoke', 'DevToolsProtoInspect');
+    cli('ui', 'invoke', 'DevToolsToolbarOpenWindow');
     await expect(tab).toHaveCount(1, { timeout: 60_000 });
     const result = spawnSync(path.resolve(__dirname, '..', '..', '..', 'bin', process.arch === 'arm64' ? 'win-arm64' : 'win-x64', 'winapp.exe'),
         ['devtools', 'call', 'Window.getState', '-a', 'SmokeFixture', '--json'], { encoding: 'utf-8', timeout: 60_000 });
