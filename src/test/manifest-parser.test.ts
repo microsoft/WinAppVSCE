@@ -347,6 +347,11 @@ describe('applyFieldChange — nested Properties round-trip (#131)', () => {
         const schemaIssues = validateManifestText(schema, migrated)
             .filter(d => d.severity !== 'hint' && /AutoUpdate|AppInstaller/.test(d.message));
         assert.deepEqual(schemaIssues.map(d => d.message), []);
+
+        const readded = applyFieldChange(applyFieldChange(legacy, 'properties', 'autoUpdateUri', ''), 'properties', 'autoUpdateUri', 'Again.appinstaller');
+        assert.equal(read(readded, 'autoUpdateUri'), 'Again.appinstaller', 'remove then re-add still parses');
+        assert.equal((readded.match(/xmlns:uap13=/g) || []).length, 1, 'declares uap13 once');
+        assert.ok(!readded.includes('windows/10/13'));
     });
 });
 

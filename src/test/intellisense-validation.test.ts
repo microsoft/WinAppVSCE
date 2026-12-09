@@ -1057,6 +1057,21 @@ describe('bug #144: maxOccurs and xs:choice exclusivity', () => {
         assert.deepEqual(errors, []);
     });
 
+    it('counts different substitutes that fill the same slot together', () => {
+        const visual = (prefix: string) => `<${prefix}:VisualElements DisplayName="T" Description="T" BackgroundColor="transparent" Square150x150Logo="a.png" Square44x44Logo="b.png" />`;
+        const errors = occurrenceErrors(makeManifest(`${HEADER}
+  <Dependencies>${DEVICE}</Dependencies>
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="Windows.FullTrustApplication">
+      ${visual('uap')}
+      ${visual('uap3')}
+    </Application>
+  </Applications>`, UAP3));
+        assert.deepEqual(errors.map(d => d.message), [
+            'Element <VisualElements> can appear at most once in <Application> (it fills the same slot as <uap:VisualElements>)',
+        ]);
+    });
+
     it('flags a second branch of a non-repeating xs:choice', () => {
         const errors = occurrenceErrors(makeManifest(`${HEADER}
   <Dependencies>${DEVICE}</Dependencies>

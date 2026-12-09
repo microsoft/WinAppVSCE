@@ -334,6 +334,22 @@ describe('manifest completion logic', () => {
         assert.ok(updated.indexOf('xmlns:desktop6=') < updated.indexOf('<Properties>'));
     });
 
+    for (const [layout, root] of [
+        ['a comment mentions <Package> before the root', `<!-- Example <Package> -->\n<Package xmlns="${FOUNDATION_NS}" xmlns:uap="${UAP_NS}">`],
+        ['IgnorableNamespaces is on the opening line', `<Package xmlns="${FOUNDATION_NS}" IgnorableNamespaces="uap"\n  xmlns:uap="${UAP_NS}">`],
+    ]) {
+        it(`keeps the xmlns edit inside the root tag when ${layout} (#133)`, () => {
+            const text = `<?xml version="1.0" encoding="utf-8"?>\n${root}\n  <Properties>\n  </Properties>\n</Package>`;
+            const item = getChildCompletions(model, 'Properties', undefined, text).find(i => i.label === 'desktop6:RegistryWriteVirtualization');
+            const edit = item?.additionalEdits?.[0];
+            assert.ok(edit);
+            const updated = text.slice(0, edit.offset) + edit.text + text.slice(edit.offset);
+            const realRoot = updated.lastIndexOf('<Package');
+            assert.ok(edit.offset > realRoot && edit.offset < updated.indexOf('<Properties>'));
+            assert.deepEqual(validateManifestText(model, updated).filter(d => d.message.startsWith('XML Error')), []);
+        });
+    }
+
     it('does not rebind a canonical prefix the document already uses for another namespace (#133)', () => {
         const items = getChildCompletions(
             model,

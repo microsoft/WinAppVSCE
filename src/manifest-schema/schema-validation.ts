@@ -267,24 +267,29 @@ function validateChildOccurrences(
         }
     }
 
-    const byName = new Map<string, { refs: Set<SchemaChildRef>; elements: Element[] }>();
+    // Bucket by the schema slot when a child fills exactly one, else by element name.
+    const buckets = new Map<SchemaChildRef | string, { refs: Set<SchemaChildRef>; elements: Element[] }>();
     for (const match of matches) {
-        const key = `${match.element.namespaceURI || ''}|${match.element.localName || match.element.nodeName}`;
-        const entry = byName.get(key) || { refs: new Set<SchemaChildRef>(), elements: [] };
+        const key = match.refs.length === 1
+            ? match.refs[0]
+            : `${match.element.namespaceURI || ''}|${match.element.localName || match.element.nodeName}`;
+        const entry = buckets.get(key) || { refs: new Set<SchemaChildRef>(), elements: [] };
         match.refs.forEach(childRef => entry.refs.add(childRef));
         entry.elements.push(match.element);
-        byName.set(key, entry);
+        buckets.set(key, entry);
     }
 
-    for (const entry of byName.values()) {
+    for (const entry of buckets.values()) {
         const refs = Array.from(entry.refs);
         if (refs.some(childRef => childRef.groupRepeats || childRef.maxOccurs < 0)) { continue; }
         const limit = refs.reduce((sum, childRef) => sum + childRef.maxOccurs, 0);
+        const firstName = entry.elements[0]?.nodeName;
         for (const extra of entry.elements.slice(limit)) {
             const childName = extra.localName || extra.nodeName.split(':').pop() || '';
             const times = limit === 1 ? 'once' : `${limit} times`;
+            const shared = extra.nodeName !== firstName ? ` (it fills the same slot as <${firstName}>)` : '';
             diagnostics.push({
-                message: `Element <${childName}> can appear at most ${times} in <${parentName}>`,
+                message: `Element <${childName}> can appear at most ${times} in <${parentName}>${shared}`,
                 severity: 'error',
                 schemaUri: extra.namespaceURI || undefined,
                 ...getElementRange(extra, lines),

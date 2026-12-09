@@ -693,8 +693,8 @@ function applyAutoUpdateUri(xml: string, value: string): string {
     }
 
     // No AutoUpdate element — insert one into Properties (guard against duplicate)
-    if (/AutoUpdate/i.test(xml)) { return xml; }
-    let workXml = ensureNamespace(xml, 'uap13', NS.uap13);
+    if (/AutoUpdate/i.test(workingXml)) { return xml; }
+    const workXml = ensureNamespace(workingXml, 'uap13', NS.uap13);
     const propsBounds = findParentBounds(workXml, 'Properties');
     if (!propsBounds) { return xml; }
     const propIndent = detectIndent(workXml, propsBounds.openStart);
