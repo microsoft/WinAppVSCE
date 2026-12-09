@@ -428,6 +428,41 @@ public class XamlValidatorTests
                 XamlValidator.InvalidBindAssignmentCode);
     }
 
+    // Inside a template, an x:DataType member wins over a same-named element in function arguments.
+    [Fact]
+    public void BindFunctionArgument_PrefersTheTemplateDataTypeOverANamedElement()
+    {
+        const string rows = """
+            namespace TestApp
+            {
+                public class Target { public string Label { get; } = ""; }
+                public class Row
+                {
+                    public Target Target { get; } = new();
+                    public string Show(string value) => value;
+                }
+            }
+            """;
+        const string template = """
+            <Page xmlns="using:TestApp"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:local="using:TestApp"
+                  xmlns:ui="using:Microsoft.UI.Xaml"
+                  x:Class="TestApp.Page">
+              <ui:DataTemplate x:DataType="local:Row">
+                <Child x:Name="Target" Text="{x:Bind Show(Target.PATH)}" />
+              </ui:DataTemplate>
+            </Page>
+            """;
+
+        Assert.DoesNotContain(
+            ValidateWithSource(template.Replace("PATH", "Label"), Types + rows),
+            d => d.Code == XamlValidator.UnknownBindMemberCode);
+        AssertErrorSurvivesErrorsOnly(
+            ValidateWithSource(template.Replace("PATH", "Nope"), Types + rows),
+            XamlValidator.UnknownBindMemberCode);
+    }
+
     [Fact]
     public void CastPath_RejectsPrivateMembersOnTheCastType()
     {
@@ -436,14 +471,16 @@ public class XamlValidatorTests
             d => d.Code == XamlValidator.InaccessibleBindMemberCode);
     }
 
+    // A derived Hidden(string) hides only same-arity base overloads; Hidden(string, string) stays callable.
     [Fact]
-    public void BindFunction_DoesNotTreatHiddenBaseMethodsAsOverloads()
+    public void BindFunction_KeepsInheritedOverloadsWithADifferentParameterCount()
     {
-        var diagnostics = Validate(Page("""Text="{x:Bind Hidden(Child, Child)}" """));
-
-        Assert.Contains(diagnostics, d =>
-            d.Code == XamlValidator.InvalidBindFunctionCode &&
-            d.Message.Contains("2 argument(s)"));
+        Assert.DoesNotContain(
+            Validate(Page("""Text="{x:Bind Hidden(Text, Text)}" """)),
+            d => d.Code == XamlValidator.InvalidBindFunctionCode);
+        AssertErrorSurvivesErrorsOnly(
+            Validate(Page("""Text="{x:Bind Hidden(Text, Text, Text)}" """)),
+            XamlValidator.InvalidBindFunctionCode);
     }
 
     [Fact]
@@ -2892,6 +2929,8 @@ public class XamlValidatorTests
     [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Card.Refresh()}" />""")]
     [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Card.Format()}" />""")]
     [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Format(Model)}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenCard" Text="{x:Bind (x:String)Tag}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenCard" Text="{x:Bind (local:Formatter)DataContext.Foo}" />""")]
     [InlineData("""<missing:SettingsCard xmlns:missing="using:Missing.Toolkit" x:Name="Card" /><Child Text="{x:Bind Card.Header}" />""")]
     [InlineData("""<missing:SettingsCard xmlns:missing="using:Missing.Toolkit" x:Name="Card" /><Child Text="{x:Bind Format(Card)}" />""")]
     [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels['profile.header.title']}" />""")]

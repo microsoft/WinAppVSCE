@@ -550,7 +550,13 @@ internal static partial class XamlValidator
         int segStart = 0;
         var segments = arg.SplitBindPath();
         int firstSegment = 0;
-        if (XamlSemanticFacts.ResolveNamedElementTypeInScope(
+        // A member of the bind root (a template's x:DataType) takes precedence over a same-named element.
+        int firstBracket = segments[0].IndexOf('[');
+        var firstName = (firstBracket < 0 ? segments[0] : segments[0].Substring(0, firstBracket)).Trim();
+        bool isRootMember = typeSystem.GetBindableMembers(bindRoot, includeRootNonPublic, accessWithin)
+            .Any(m => string.Equals(m.Name, firstName, System.StringComparison.Ordinal));
+        if (!isRootMember &&
+            XamlSemanticFacts.ResolveNamedElementTypeInScope(
                 doc,
                 attribute.Parent,
                 segments[0],
@@ -561,7 +567,7 @@ internal static partial class XamlValidator
             firstSegment = 1;
             segStart = segments[0].Length + 1;
         }
-        else if (IsUnresolvedNamedElement(doc, attribute.Parent, segments[0], typeSystem))
+        else if (!isRootMember && IsUnresolvedNamedElement(doc, attribute.Parent, segments[0], typeSystem))
         {
             return;
         }

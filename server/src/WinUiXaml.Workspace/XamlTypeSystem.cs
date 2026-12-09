@@ -1107,7 +1107,8 @@ namespace WinUiXaml.Workspace
                 yield break;
             }
 
-            var seenNames = new HashSet<string>(StringComparer.Ordinal);
+            // A derived method hides inherited ones only with the same parameter count, as in C# overload resolution.
+            var seenSignatures = new HashSet<(string Name, int Arity)>();
             var yielded = new List<IMethodSymbol>();
             foreach (var t in SelfAndBases(type))
             {
@@ -1123,19 +1124,17 @@ namespace WinUiXaml.Workspace
                           (accessWithin is null ||
                            SymbolEqualityComparer.Default.Equals(type, accessWithin)) &&
                           IsSymbolAccessibleWithin(method, accessWithin ?? type, type))))
+                    .Where(method => !seenSignatures.Contains((method.Name, method.Parameters.Length)))
                     .ToArray();
                 foreach (var method in methods)
                 {
-                    if (!seenNames.Contains(method.Name))
-                    {
-                        yielded.Add(method);
-                        yield return method;
-                    }
+                    yielded.Add(method);
+                    yield return method;
                 }
 
-                foreach (var name in methods.Select(method => method.Name))
+                foreach (var method in methods)
                 {
-                    seenNames.Add(name);
+                    seenSignatures.Add((method.Name, method.Parameters.Length));
                 }
             }
 

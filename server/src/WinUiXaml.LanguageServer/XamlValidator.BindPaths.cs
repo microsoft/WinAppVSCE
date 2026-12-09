@@ -75,12 +75,13 @@ internal static partial class XamlValidator
                     skipFirst: false, allowRootNonPublic, pageClass,
                     typeSystem, doc, diagnostics);
             }
-            else if (castFirst.Length > 0 &&
-                     (XamlSemanticFacts.FindNamedElementInScope(doc, attribute.Parent, castFirst, typeSystem) is not null ||
-                      typeSystem.GetBindableStaticMembers(bindRoot, pageClass)
-                          .Any(m => string.Equals(m.Name, castFirst, System.StringComparison.Ordinal))))
+            else if (IsLookupIncomplete(bindRoot) ||
+                     (castFirst.Length > 0 &&
+                      (XamlSemanticFacts.FindNamedElementInScope(doc, attribute.Parent, castFirst, typeSystem) is not null ||
+                       typeSystem.GetBindableStaticMembers(bindRoot, pageClass)
+                           .Any(m => string.Equals(m.Name, castFirst, System.StringComparison.Ordinal)))))
             {
-                // A named element or static root member: valid operand, tail not checked here.
+                // The operand may be an inherited root member we cannot see, a named element, or a root static.
             }
             else if (ResolveTypeName(castTypeName, scope, typeSystem) is { } castType)
             {
