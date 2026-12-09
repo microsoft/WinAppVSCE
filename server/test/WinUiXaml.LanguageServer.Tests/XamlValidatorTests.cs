@@ -457,6 +457,39 @@ public class XamlValidatorTests
             XamlValidator.InvalidBindFunctionCode);
     }
 
+    // On the page, an x:Name resolves before an inherited member of the same name (WinUI ResolveNameOnRoot).
+    [Fact]
+    public void BindPath_OnThePagePrefersTheNamedElementOverAMember()
+    {
+        Assert.DoesNotContain(
+            Validate(PageWithContent("""<Child x:Name="Text" /><Child Text="{x:Bind Text.Name}" />""")),
+            d => d.Code == XamlValidator.UnknownBindMemberCode);
+        AssertErrorSurvivesErrorsOnly(
+            Validate(PageWithContent("""<Child x:Name="Text" /><Child Text="{x:Bind Text.Nope}" />""")),
+            XamlValidator.UnknownBindMemberCode);
+    }
+
+    // A '[' inside a quoted key is part of the key, not a second indexer.
+    [Theory]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels['section[0]'].Length}" />""")]
+    [InlineData("""<Child Text="{x:Bind local:StaticLabels.Labels['section[0]'].Length}" />""")]
+    public void QuotedIndexerKeys_MayContainBrackets(string content)
+    {
+        const string statics = """
+            namespace TestApp
+            {
+                public static class StaticLabels
+                {
+                    public static System.Collections.Generic.Dictionary<string, string> Labels { get; } = new();
+                }
+            }
+            """;
+
+        Assert.DoesNotContain(
+            ValidateWithSource(PageWithContent(content), Types + UnresolvedBaseTypes + statics),
+            d => d.Code == XamlValidator.UnknownBindMemberCode);
+    }
+
     // Outside a template, a named element beats a same-named page member in function arguments.
     [Fact]
     public void BindFunctionArgument_OnThePagePrefersTheNamedElement()

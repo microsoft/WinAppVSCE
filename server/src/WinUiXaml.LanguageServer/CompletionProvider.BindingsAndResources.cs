@@ -1041,6 +1041,38 @@ internal static partial class CompletionProvider
         }
     }
 
+    /// <summary>Counts the top-level indexers in a path segment, ignoring brackets inside quoted keys (Labels['a[0]']).</summary>
+    internal static int CountIndexers(string segment)
+    {
+        int count = 0;
+        char quote = '\0';
+        for (int i = 0; i < segment.Length; i++)
+        {
+            char c = segment[i];
+            if (quote != '\0')
+            {
+                if (c is '\\' or '^')
+                {
+                    i++;
+                }
+                else if (c == quote)
+                {
+                    quote = '\0';
+                }
+            }
+            else if (c is '\'' or '"')
+            {
+                quote = c;
+            }
+            else if (c == '[')
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
     /// <summary>Resolves one {x:Bind} path segment to the type it evaluates to, handling indexer suffixes: a segment like Items[0] resolves the Items member</summary>
     internal static ITypeSymbol? ResolveBindSegmentType(
         XamlTypeSystem typeSystem,
@@ -1062,23 +1094,9 @@ internal static partial class CompletionProvider
                 accessWithin)
             .FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.Ordinal));
         var type = member is null ? null : XamlTypeSystem.GetMemberType(member);
-        if (type is null)
+        for (int i = CountIndexers(segment); type is not null && i > 0; i--)
         {
-            return null;
-        }
-
-        for (int i = bracket; bracket >= 0 && i < segment.Length; i++)
-        {
-            if (segment[i] != '[')
-            {
-                continue;
-            }
-
             type = XamlTypeSystem.GetCollectionElementType(type);
-            if (type is null)
-            {
-                return null;
-            }
         }
 
         return type;
@@ -1095,12 +1113,9 @@ internal static partial class CompletionProvider
         var member = typeSystem.GetBindableStaticMembers(current, accessWithin)
             .FirstOrDefault(candidate => candidate.Name == name);
         var result = member is null ? null : XamlTypeSystem.GetMemberType(member);
-        for (int i = bracket; result is not null && bracket >= 0 && i < segment.Length; i++)
+        for (int i = CountIndexers(segment); result is not null && i > 0; i--)
         {
-            if (segment[i] == '[')
-            {
-                result = XamlTypeSystem.GetCollectionElementType(result);
-            }
+            result = XamlTypeSystem.GetCollectionElementType(result);
         }
 
         return result;

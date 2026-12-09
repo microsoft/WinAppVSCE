@@ -152,12 +152,19 @@ internal static partial class XamlValidator
             return;
         }
 
-        if (typeSystem.GetBindableMembers(
+        // On the page, WinUI resolves an x:Name before an inherited member of the same name.
+        bool namedElementFirst =
+            !(TryParseBindFunctionCall(path, out var rootCall) &&
+              string.Equals(rootCall.FunctionPath, segment, System.StringComparison.Ordinal)) &&
+            SymbolEqualityComparer.Default.Equals(bindRoot, pageClass) &&
+            XamlSemanticFacts.FindNamedElementInScope(doc, attribute.Parent, segment, typeSystem) is not null;
+        if (!namedElementFirst &&
+            (typeSystem.GetBindableMembers(
                 bindRoot,
                 includeRootNonPublic: allowRootNonPublic,
                 accessWithin: pageClass)
             .Any(m => string.Equals(m.Name, segment, System.StringComparison.Ordinal)) ||
-            IsRootObjectMethodCall(path, segment, bindRoot, allowRootNonPublic, pageClass, typeSystem))
+            IsRootObjectMethodCall(path, segment, bindRoot, allowRootNonPublic, pageClass, typeSystem)))
         {
             // The first segment is valid — validate any remaining dotted segments too, so a bad non-first member (GreetingText.Nope, Items[0].Nope) is caught rather than silently accepted.
             ValidateBindPathTail(
@@ -310,12 +317,9 @@ internal static partial class XamlValidator
                         member.Name == name &&
                         member is IPropertySymbol or IFieldSymbol);
                 next = symbol is null ? null : GetSymbolType(symbol);
-                for (int i = bracket; next is not null && bracket >= 0 && i < trimmed.Length; i++)
+                for (int i = CompletionProvider.CountIndexers(trimmed); next is not null && i > 0; i--)
                 {
-                    if (trimmed[i] == '[')
-                    {
-                        next = XamlTypeSystem.GetCollectionElementType(next);
-                    }
+                    next = XamlTypeSystem.GetCollectionElementType(next);
                 }
             }
             else

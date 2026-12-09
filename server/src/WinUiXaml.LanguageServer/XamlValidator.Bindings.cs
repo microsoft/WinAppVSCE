@@ -548,12 +548,9 @@ internal static partial class XamlValidator
                         candidate.Name == name &&
                         candidate is IPropertySymbol or IFieldSymbol);
                 next = symbol is null ? null : GetSymbolType(symbol);
-                for (int i = bracket; next is not null && bracket >= 0 && i < rawSegment.Length; i++)
+                for (int i = CompletionProvider.CountIndexers(rawSegment); next is not null && i > 0; i--)
                 {
-                    if (rawSegment[i] == '[')
-                    {
-                        next = XamlTypeSystem.GetCollectionElementType(next);
-                    }
+                    next = XamlTypeSystem.GetCollectionElementType(next);
                 }
             }
             else

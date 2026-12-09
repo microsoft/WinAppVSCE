@@ -818,16 +818,7 @@ internal sealed partial class XamlLanguageServer
         }
 
         string name = segment.Substring(0, bracket);
-        int count = 0;
-        for (int i = bracket; i < segment.Length; i++)
-        {
-            if (segment[i] == '[')
-            {
-                count++;
-            }
-        }
-
-        return (name, count);
+        return (name, CompletionProvider.CountIndexers(segment));
     }
 
     /// <summary>Returns the type an {x:Bind} path binds against at offset: the nearest enclosing DataTemplate's x:DataType</summary>
