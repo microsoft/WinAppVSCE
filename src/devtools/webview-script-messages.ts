@@ -362,10 +362,13 @@ export const MESSAGES_FRAGMENT = `
                 break;
 
             case 'focusChanged':
-                if (state.focusTracking && message.handle) {
-                    showFocusNotice('Focus moved to ' + (message.label || 'an element with no name'));
+                if (!state.focusTracking) { break; }
+                if (message.handle) {
+                    showFocusNotice(message.notice || 'Focus moved to ' + (message.label || 'an element with no name'));
                     selectHandle(message.handle, { silent: false });
                     revealHandle(message.handle);
+                } else if (message.notice) {
+                    showFocusNotice(message.notice);
                 }
                 break;
         }

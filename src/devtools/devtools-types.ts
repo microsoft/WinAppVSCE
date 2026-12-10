@@ -177,7 +177,8 @@ export type ExtensionToWebviewMessage =
     | { type: 'resource'; handle: string; name: string; resource: { key: string; resolved?: string } }
     | { type: 'surfaces'; surfaces: SurfacePayload[] }
     | { type: 'layout'; layout: LayoutPayload }
-    | { type: 'focusChanged'; handle?: string; label?: string }
+    /** `notice` replaces the usual "Focus moved to" text; without a handle the selection stays where it is. */
+    | { type: 'focusChanged'; handle?: string; label?: string; notice?: string }
     | { type: 'commentAdded'; requestId: number }
     | { type: 'capabilities'; canEdit: boolean; canPick: boolean; canHighlight: boolean }
     /** Headless: nothing is drawn in the app until its toolbar is shown. */

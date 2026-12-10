@@ -132,6 +132,16 @@ interface OverlayStateEvent {
 const RAW_TREE_NOTICE = 'This app has no XAML source information (DevTools was not on when it started), '
     + 'so Just my XAML has nothing to match. Showing the full visual tree.';
 
+/** The nodes from a root down to the element, or undefined when it isn't in the tree. */
+function pathTo(nodes: VisualNode[] | undefined, handle: string): VisualNode[] | undefined {
+    for (const node of nodes ?? []) {
+        if (node.handle === handle) { return [node]; }
+        const below = pathTo(node.children, handle);
+        if (below) { return [node, ...below]; }
+    }
+    return undefined;
+}
+
 /** Whether any element in the tree carries a XAML source, which shows the app's build and launch report one. */
 function treeReportsSource(nodes: VisualNode[] | undefined): boolean {
     return (nodes ?? []).some(node => !!node.file || treeReportsSource(node.children));
@@ -186,6 +196,9 @@ export class DevToolsPanel {
     private readonly editUndo = new Map<string, EditUndoStep[]>();
     /** True while the authored tree is empty and the raw tree is shown in its place. */
     private rawFallback = false;
+    /** The full tree, read to find the element from the app's XAML above a focused template part. */
+    private fullTreeForFocus: { revision: number; nodes: VisualNode[] } | undefined;
+    private focusGeneration = 0;
     /** Whether the app uses Microsoft.UI.Reactor; unknown until the first tree read. */
     private reactorPresent: boolean | undefined;
     private reactorRefreshTimer: NodeJS.Timeout | undefined;
@@ -659,6 +672,13 @@ export class DevToolsPanel {
             if (!this.focusTracking) { return; }
             const focus = payload as { handle?: string; type?: string; name?: string };
             if (!focus?.handle) { return; }
+            const generation = ++this.focusGeneration;
+            // As the native window does, Just my XAML moves focus on a template part to the element the app wrote.
+            if (this.authoredOnly && !this.rawFallback && !findTreeNode(this.lastTree, focus.handle)) {
+                void this.followFocusToAuthored(client, focus as { handle: string; type?: string }, generation)
+                    .catch(error => this.reportError(error));
+                return;
+            }
             this.selectedHandle = focus.handle;
             // The engine names the element; a tree row is the fallback for builds that don't.
             const node = findTreeNode(this.lastTree, focus.handle);
@@ -921,6 +941,32 @@ export class DevToolsPanel {
             if (this.disposed) { return; }
             this.reportError(err);
         }
+    }
+
+    /** Selects the nearest element in the shown tree above a focused element it hides, or says there is none. */
+    private async followFocusToAuthored(client: DevToolsClient, focus: { handle: string; type?: string }, generation: number): Promise<void> {
+        if (this.fullTreeForFocus?.revision !== this.treeRevision) {
+            const revision = this.treeRevision;
+            const result = await client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
+                authored: false, depth: -1, annotate: false, ...(this.activeWindow ? { window: this.activeWindow } : {}),
+            });
+            this.fullTreeForFocus = { revision, nodes: normalizeEnumerateResult(result) };
+        }
+        if (generation !== this.focusGeneration || !this.focusTracking || this.disposed) { return; }
+        const ancestors = pathTo(this.fullTreeForFocus.nodes, focus.handle)?.slice(0, -1).reverse() ?? [];
+        const target = ancestors.find(node => findTreeNode(this.lastTree, node.handle));
+        const scope = this.reactorPresent ? 'your code' : 'your XAML';
+        const focused = elementLabel(focus.type, undefined) ?? 'an element';
+        if (!target) {
+            this.post({ type: 'focusChanged', notice: `Focus is on ${focused}, which isn't from ${scope}, and neither is anything above it. `
+                + `The tree didn't move. Turn off ${this.reactorPresent ? 'Just my code' : 'Just my XAML'} to see it.` });
+            return;
+        }
+        this.selectedHandle = target.handle;
+        const label = elementLabel(target.type, target.name);
+        this.post({ type: 'focusChanged', handle: target.handle, label,
+            notice: `Focus is on ${focused}, which isn't from ${scope}. Selected the nearest element you did write: ${label}.` });
+        await this.loadProperties(target.handle);
     }
 
     /** An edit saved to an element the user has since left must not pull the panel back to it. */

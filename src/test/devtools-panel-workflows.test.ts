@@ -202,6 +202,35 @@ test('a picked element stays selected in the app, as in the native DevTools wind
     assert.ok(!engine.received.some(m => m.method === 'Selection.select'));
 });
 
+test('with Just my XAML on, focus on a generated item selects the nearest element from the app\'s XAML', async t => {
+    const pid = 851500 + process.pid;
+    const node = (handle: string, type: string, children: unknown[] = [], name = '') => ({ handle, type, name, childCount: children.length, children });
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'VisualTree.enumerate': params => ({ nodes: params.authored === false
+            ? [node('root', 'Grid', [node('list', 'Microsoft.UI.Xaml.Controls.ListView', [node('item', 'Microsoft.UI.Xaml.Controls.ListViewItem')], 'Items')]),
+                node('popup', 'Microsoft.UI.Xaml.Controls.Primitives.PopupRoot', [node('menu', 'Microsoft.UI.Xaml.Controls.MenuFlyoutPresenter')])]
+            : [node('root', 'Grid', [node('list', 'Microsoft.UI.Xaml.Controls.ListView', [], 'Items')])] }),
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'toggleFocusTracking', armed: true });
+    await until(() => engine.received.some(m => m.method === 'Focus.enable'));
+
+    engine.emit('Focus.changed', { handle: 'item', type: 'Microsoft.UI.Xaml.Controls.ListViewItem', name: '', origin: null, generation: 1 });
+    await until(() => panel.messages.some(m => m.type === 'focusChanged' && m.handle === 'list'));
+    const moved = panel.messages.find(m => m.type === 'focusChanged' && m.handle === 'list');
+    assert.match(moved?.type === 'focusChanged' ? moved.notice ?? '' : '', /Focus is on ListViewItem.*nearest element you did write: ListView #Items/);
+    await until(() => panel.messages.some(m => m.type === 'properties' && m.properties.handle === 'list'));
+
+    engine.emit('Focus.changed', { handle: 'menu', type: 'Microsoft.UI.Xaml.Controls.MenuFlyoutPresenter', name: '', origin: null, generation: 2 });
+    await until(() => panel.messages.some(m => m.type === 'focusChanged' && !m.handle));
+    const stayed = panel.messages.find(m => m.type === 'focusChanged' && !m.handle);
+    assert.match(stayed?.type === 'focusChanged' ? stayed.notice ?? '' : '', /neither is anything above it.*Turn off Just my XAML/);
+});
+
 test('the app follows keyboard focus only while Track keyboard focus is on', async t => {
     const pid = 851000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
