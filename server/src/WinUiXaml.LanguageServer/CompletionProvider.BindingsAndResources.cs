@@ -1041,6 +1041,38 @@ internal static partial class CompletionProvider
         }
     }
 
+    /// <summary>Advances past quoted text at i, including &amp;quot;/&amp;apos; quotes and ^ escapes; false when i is outside a quote.</summary>
+    internal static bool StepQuoted(string text, ref int i, ref char quote)
+    {
+        if (quote != '\0')
+        {
+            if (text[i] is '\\' or '^')
+            {
+                i += i + 1 < text.Length &&
+                    XamlParser.TryReadQuote(text, i + 1, text.Length, out _, out int escaped)
+                        ? escaped
+                        : 1;
+            }
+            else if (XamlParser.TryReadQuote(text, i, text.Length, out char closing, out int closingLength) &&
+                     closing == quote)
+            {
+                quote = '\0';
+                i += closingLength - 1;
+            }
+
+            return true;
+        }
+
+        if (XamlParser.TryReadQuote(text, i, text.Length, out char opening, out int openingLength))
+        {
+            quote = opening;
+            i += openingLength - 1;
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Counts the top-level indexers in a path segment, ignoring brackets inside quoted keys (Labels['a[0]']).</summary>
     internal static int CountIndexers(string segment)
     {
@@ -1048,23 +1080,7 @@ internal static partial class CompletionProvider
         char quote = '\0';
         for (int i = 0; i < segment.Length; i++)
         {
-            char c = segment[i];
-            if (quote != '\0')
-            {
-                if (c is '\\' or '^')
-                {
-                    i++;
-                }
-                else if (c == quote)
-                {
-                    quote = '\0';
-                }
-            }
-            else if (c is '\'' or '"')
-            {
-                quote = c;
-            }
-            else if (c == '[')
+            if (!StepQuoted(segment, ref i, ref quote) && segment[i] == '[')
             {
                 count++;
             }

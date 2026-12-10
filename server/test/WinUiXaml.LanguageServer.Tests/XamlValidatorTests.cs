@@ -472,7 +472,10 @@ public class XamlValidatorTests
     // A '[' inside a quoted key is part of the key, not a second indexer.
     [Theory]
     [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels['section[0]'].Length}" />""")]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels[&quot;section[0]&quot;].Length}" />""")]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels[&quot;a.b&quot;].Length}" />""")]
     [InlineData("""<Child Text="{x:Bind local:StaticLabels.Labels['section[0]'].Length}" />""")]
+    [InlineData("""<Child Text="{x:Bind local:StaticLabels.Labels[&quot;section[0]&quot;].Length}" />""")]
     public void QuotedIndexerKeys_MayContainBrackets(string content)
     {
         const string statics = """

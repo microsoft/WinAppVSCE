@@ -552,23 +552,13 @@ internal static partial class XamlValidator
         char quote = '\0';
         for (int i = 0; i < path.Length; i++)
         {
+            if (CompletionProvider.StepQuoted(path, ref i, ref quote))
+            {
+                continue;
+            }
+
             char c = path[i];
-            if (quote != '\0')
-            {
-                if (c is '\\' or '^')
-                {
-                    i++;
-                }
-                else if (c == quote)
-                {
-                    quote = '\0';
-                }
-            }
-            else if (c is '\'' or '"')
-            {
-                quote = c;
-            }
-            else if (c == '[')
+            if (c == '[')
             {
                 depth++;
             }
