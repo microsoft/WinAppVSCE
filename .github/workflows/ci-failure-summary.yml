@@ -53,6 +53,8 @@ jobs:
               .replace(/\x1b\[[0-9;]*m/g, '')
               .replace(/`{3,}/g, "'''")
               .slice(0, 300);
+            // Job and step names come from the PR's workflow file, so show them as plain inline code.
+            const safeName = name => `\`${String(name).replace(/[^\w .:()\/-]/g, '').slice(0, 100)}\``;
 
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { owner, repo, run_id: run.id, per_page: 100 });
             const sections = [];
@@ -65,7 +67,7 @@ jobs:
               } catch (err) {
                 core.warning(`Could not read logs for ${job.name}: ${err.message}`);
               }
-              let section = `### [${job.name}](${job.html_url})\n\nFailed step: ${steps.length ? steps.map(s => `**${s}**`).join(', ') : 'unknown'}`;
+              let section = `### ${safeName(job.name)} ([job](${job.html_url}))\n\nFailed step: ${steps.length ? steps.map(safeName).join(', ') : 'unknown'}`;
               if (lines.length) section += `\n\n\`\`\`text\n${lines.join('\n')}\n\`\`\``;
               sections.push(section);
             }

@@ -53,8 +53,9 @@ jobs:
       - name: Sync manifest schemas
         run: npm run sync-schemas
 
+      - name: Build XAML language server
+        run: npm run build:server:debug
+
       # Without the restored fixture the server tests and LSP smoke test time out.
-      - name: Build XAML language server and restore test fixture
-        run: |
-          npm run build:server:debug
-          npm run restore:fixture
+      - name: Restore XAML test fixture
+        run: npm run restore:fixture

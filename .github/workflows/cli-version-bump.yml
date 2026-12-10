@@ -70,26 +70,31 @@ jobs:
       run: |
         [IO.File]::WriteAllText("$PWD/cli-version.json", "{`n  `"releaseTag`": `"$env:TAG`"`n}`n")
 
-    - name: Run unit and CLI contract tests against the new CLI
-      id: tests
+    # The token is only given to the CLI download, never to npm install scripts or tests.
+    - name: Download the new CLI
+      id: download
       if: steps.check.outputs.tag
       continue-on-error: true
       shell: pwsh
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: pwsh -NoProfile -File scripts/download-cli.ps1
+
+    - name: Run unit and CLI contract tests against the new CLI
+      id: tests
+      if: steps.check.outputs.tag && steps.download.outcome == 'success'
+      continue-on-error: true
+      shell: pwsh
       run: |
         npm ci
         if ($LASTEXITCODE -ne 0) { exit 1 }
         npm run compile
-        if ($LASTEXITCODE -ne 0) { exit 1 }
-        pwsh -NoProfile -File scripts/download-cli.ps1
         if ($LASTEXITCODE -ne 0) { exit 1 }
         npm run sync-schemas
         if ($LASTEXITCODE -ne 0) { exit 1 }
         npm run test:unit 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/unit.log"
         exit $LASTEXITCODE
 
-    # The token is only passed to this step, so npm install scripts never see it.
     - name: Push the branch and open an issue
       if: steps.check.outputs.tag
       shell: pwsh
