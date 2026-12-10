@@ -8,6 +8,32 @@ export const PROPERTIES_FRAGMENT = `
 
     /* ── Curation helpers (ports of the native predicates) ── */
 
+
+    /** Unset, null and unreadable values are states the engine names; they are not editable text. */
+    function valueIsMissing(prop) {
+        return prop.valueState === 'unset' || prop.valueState === 'null' || prop.valueState === 'unresolved';
+    }
+
+    function shortType(type) {
+        const name = String(type || '');
+        return name.slice(name.lastIndexOf('.') + 1);
+    }
+
+    /** What the row shows, as the native window does: Auto, (null) or the type instead of a sentinel. */
+    function shownValue(prop) {
+        if (prop.valueState === 'unset') { return 'Auto'; }
+        if (prop.valueState === 'null') { return '(null)'; }
+        if (prop.valueState === 'unresolved') { return shortType(prop.value || prop.valueType); }
+        return String(prop.value ?? '');
+    }
+
+    function missingValuePlaceholder(prop) {
+        if (prop.valueState === 'unset') { return 'not set - type a value'; }
+        if (prop.valueState === 'null') { return 'null - type a value'; }
+        if (prop.valueState === 'unresolved') { return shortType(prop.value || prop.valueType) + ' - type a value to replace it'; }
+        return '';
+    }
+
     function isCoreProp(name) { return CORE_PROPS.has(name); }
 
     /** Native SourceIsSetHere: written on this element, not inherited. */
@@ -782,12 +808,12 @@ export const PROPERTIES_FRAGMENT = `
             value.classList.add('redacted');
             value.textContent = '(value hidden)';
         } else {
-            value.textContent = prop.value;
-            value.title = prop.value;
+            value.textContent = shownValue(prop);
+            value.title = shownValue(prop);
         }
         // The focus announcement has to carry the value, not just the name.
         value.setAttribute('aria-label', prop.name + ': '
-            + (prop.redacted ? 'value hidden' : (String(prop.value || '') || 'empty'))
+            + (prop.redacted ? 'value hidden' : (shownValue(prop) || 'empty'))
             + (prop.binding ? (brokenBinding ? ', broken binding ' : ', bound to ') + prop.binding : '')
             + (edited ? ', changed' : ''));
         if (!leaf) { value.setAttribute('aria-expanded', open ? 'true' : 'false'); }

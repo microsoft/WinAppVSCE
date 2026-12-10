@@ -450,7 +450,9 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             host.appendChild(note(
                 'This re-pushes every compiled binding on '
                 + (state.restoreConfirmScope || 'the owning page')
-                + ' and can undo other live edits there. Press again to go ahead.'));
+                + ' and can undo other live edits there.'
+                + (state.restoreConfirmDisclosure ? ' ' + state.restoreConfirmDisclosure : '')
+                + ' Press again to go ahead.'));
         } else if (prop.authoredKind === 'xBind') {
             host.appendChild(note('Re-applies every x:Bind on this page.'));
         }
@@ -462,11 +464,12 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const grid = document.createElement('div');
         grid.className = 'pbind-grid';
         addPair(grid, 'Status', info.status || 'unknown', info.ok === false);
-        if (info.reason) { addPair(grid, 'Reason', info.reason, true); }
+        if (info.reason) { addPair(grid, 'Reason', info.reason, info.ok === false); }
         addPair(grid, 'Source', info.source || '(none)', false);
         addPair(grid, 'Path \\u00B7 Mode', (info.path || '') + ' \\u00B7 ' + (info.mode || ''), false);
         addPair(grid, 'Value', info.value === undefined ? '' : String(info.value), false);
         host.appendChild(grid);
+        if (info.note) { host.appendChild(note(info.note)); }
 
         if (info.walk && info.walk.length) {
             const walk = document.createElement('div');
@@ -512,11 +515,18 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
     }
 
     function textEditor(prop, payload) {
-        const input = document.createElement('input');
+        // An unset, null or unreadable value is a state, not text to edit; the box starts empty and says so.
+        const seed = valueIsMissing(prop) ? '' : String(prop.value ?? '');
+        // A single-line box keeps only the first line, so a multi-line value gets a multi-line editor.
+        const multiline = /[\\r\\n]/.test(seed);
+        const input = document.createElement(multiline ? 'textarea' : 'input');
         const wasStaged = !!state.staged[prop.name];
-        input.type = 'text';
-        input.className = 'pfield';
-        input.value = prop.value;
+        if (!multiline) { input.type = 'text'; }
+        input.className = 'pfield' + (multiline ? ' pfield-multiline' : '');
+        input.value = seed;
+        const placeholder = missingValuePlaceholder(prop);
+        if (placeholder) { input.placeholder = placeholder; }
+        if (multiline) { input.title = 'Enter applies. Shift+Enter adds a new line'; }
         // 'number' is a distinct engine editKind; keep the text box but ask
         // touch keyboards for digits.
         if (prop.editKind === 'number') { input.inputMode = 'decimal'; }
@@ -524,15 +534,15 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         input.dataset.draft = prop.name;
         // Lets a re-render for another element save this draft where it was typed.
         input.saveDraft = function (value) {
-            if (!wasStaged && value !== prop.value) { commit(payload.handle, prop, value); }
+            if (!wasStaged && value !== seed) { commit(payload.handle, prop, value); }
         };
         input.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter') {
+            if (event.key === 'Enter' && !(multiline && event.shiftKey && !event.ctrlKey)) {
                 event.preventDefault();
                 input.dataset.committed = '1';
                 commit(payload.handle, prop, input.value);
             } else if (event.key === 'Escape') {
-                input.value = prop.value;
+                input.value = seed;
                 input.blur();
             }
         });
@@ -545,7 +555,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             if (propsRendering) { return; }
             // A committed box may still show the pre-edit payload; never write that back.
             if (input.dataset.committed === '1') { return; }
-            if (input.value !== prop.value) { commit(payload.handle, prop, input.value); }
+            if (input.value !== seed) { commit(payload.handle, prop, input.value); }
         });
         return input;
     }

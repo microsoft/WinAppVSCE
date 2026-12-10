@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import * as assert from 'assert';
 import { DevToolsClient } from '../devtools/devtools-client';
-import { diagnoseBinding, resolveResource, restoreBinding } from '../devtools/binding-handlers';
+import { BindingDiagnoseResult, bindingVerdict, diagnoseBinding, resolveResource, restoreBinding } from '../devtools/binding-handlers';
 import { BindingPayload, ExtensionToWebviewMessage } from '../devtools/devtools-types';
 
 type Replies = Record<string, unknown>;
@@ -100,24 +100,40 @@ test('nothing is captured when no live binding was observed', async () => {
     assert.ok(!client.calls.some((c) => c.method === 'Binding.capture'));
 });
 
-test('a broken binding is reported with its state and not marked ok', async () => {
-    const client = stubClient({ 'Binding.diagnose': { state: 'path-error' } });
+test('every binding state reads as the native window words it', () => {
+    const cases: [BindingDiagnoseResult, string, boolean | undefined, string | undefined][] = [
+        [{ state: 'none' }, 'Not bound', undefined, undefined],
+        [{ state: 'silent', resolvedType: 'String', targetType: 'String' }, 'Works', true, undefined],
+        [{ state: 'silent', resolvedType: 'String', targetType: 'Double', targetProperty: 'Width' }, 'Wrong type', false,
+            'resolves to String, Width expects Double'],
+        [{ state: 'null-link', path: 'Vm.Owner.Name', segment: 'Name' }, 'Broken at Name', false, 'the value before it is null'],
+        [{ state: 'no-datacontext', path: 'Title' }, 'No DataContext', false, 'nothing to bind to'],
+        [{ state: 'threw', path: 'Vm.Boom' }, 'Vm.Boom threw', false, 'its getter threw an exception'],
+        [{ state: 'unavailable', reason: 'no managed binding host' }, 'Diagnosis unavailable', undefined, 'no managed binding host'],
+        [{ state: 'garbled', reason: 'odd' }, 'Status unknown', undefined, 'odd'],
+    ];
+    for (const [result, status, ok, reason] of cases) {
+        const verdict = bindingVerdict(result);
+        assert.deepStrictEqual([verdict.status, verdict.ok, verdict.reason], [status, ok, reason], result.state ?? '');
+    }
+    assert.match(bindingVerdict({ state: 'evaluated' }).note ?? '', /freshness/, 'a working binding says what was not checked');
+});
 
-    const message = await diagnoseBinding(client, 'h-title', 'Text');
-
-    const binding = bindingOf(message);
-    assert.strictEqual(binding.ok, false);
-    assert.strictEqual(binding.status, 'path-error');
+test('a restore confirmation carries what the restore does not undo', async () => {
+    const outcome = await restoreBinding(stubClient({ 'Binding.restore': {
+        state: 'confirmation-required', restoreOwner: 'MainPage', restoreDisclosure: 'Source/model changes are not undone.',
+    } }), 'h', 'Text', false);
+    assert.deepStrictEqual(outcome && 'disclosure' in outcome && outcome.disclosure, 'Source/model changes are not undone.');
 });
 
 test('a bad path names the failure in words, with the engine\'s reason and no fake value', async () => {
     const client = stubClient({ 'Binding.diagnose': {
-        state: 'bad-segment', reason: "no public property or field 'DoesNotExist' on MainViewModel", targetValue: 'DoesNotExist',
+        state: 'bad-segment', path: 'DoesNotExist', reason: "no public property or field 'DoesNotExist' on MainViewModel", targetValue: 'DoesNotExist',
     } });
 
     const binding = bindingOf(await diagnoseBinding(client, 'h-title', 'Text'));
-    assert.strictEqual(binding.status, 'Broken path');
-    assert.strictEqual(binding.reason, "no public property or field 'DoesNotExist' on MainViewModel");
+    assert.strictEqual(binding.status, 'Broken at DoesNotExist');
+    assert.strictEqual(binding.reason, 'not found on MainViewModel');
     assert.strictEqual(binding.value, undefined);
 });
 

@@ -114,6 +114,83 @@ test('the stacked layout has a keyboard-usable sash, and the filter hint is shor
     assert.match(split.style.getPropertyValue('--tree-height'), /^\d+px$/);
 });
 
+test('an unset size shows Auto and an empty editor, not NaN, and leaving it writes nothing', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Width', value: 'NaN', valueState: 'unset', valueType: 'System.Double', editKind: 'number', writeType: 'Double',
+        valueSource: 'Default' }] } } as unknown as ExtensionToWebviewMessage);
+    assert.equal(h.doc.querySelector('#props-viewport .pvalue')?.textContent, 'Auto');
+    h.expandAllProps();
+    const input = h.doc.querySelector('#props-viewport input[aria-label="Width"]') as HTMLInputElement;
+    assert.deepEqual([input.value, input.placeholder], ['', 'not set - type a value']);
+    h.posted.length = 0;
+    input.dispatchEvent(new h.dom.window.FocusEvent('blur'));
+    assert.ok(!h.posted.some(m => m.type === 'setProperty'), 'an untouched Auto is not written as text');
+});
+
+test('a value with line breaks gets a multi-line editor that keeps them', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Text', value: 'first\nsecond', valueType: 'System.String', editKind: 'text', writeType: 'String',
+        valueSource: 'Local' }] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const box = h.doc.querySelector('#props-viewport textarea[aria-label="Text"]') as HTMLTextAreaElement;
+    assert.ok(box, 'a textarea, not a one-line input');
+    assert.equal(box.value, 'first\nsecond');
+    h.posted.length = 0;
+    box.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
+    assert.ok(!h.posted.some(m => m.type === 'setProperty'), 'Shift+Enter adds a line');
+    box.value = 'first\nsecond\nthird';
+    box.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.equal(h.posted.find(m => m.type === 'setProperty')?.value, 'first\nsecond\nthird');
+});
+
+test('a password row shows the value as hidden and offers no editor', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Password', value: '', redacted: true, valueType: 'System.String', editKind: 'text', writeType: 'String',
+        valueSource: 'Local' }] } } as unknown as ExtensionToWebviewMessage);
+    const value = h.doc.querySelector('#props-viewport .pvalue') as HTMLElement;
+    assert.equal(value.textContent, '(value hidden)');
+    assert.match(value.getAttribute('aria-label') ?? '', /value hidden/);
+    h.expandAllProps();
+    assert.equal(h.doc.querySelector('#props-viewport input[aria-label="Password"], #props-viewport textarea[aria-label="Password"]'), null);
+});
+
+test('a working binding says what was not checked, and a restore confirmation says what is not undone', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    const text = (over: Record<string, unknown>) => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Text', value: 'Bound title', valueType: 'System.String', editKind: 'text', writeType: 'String', ...over }] } }) as unknown as ExtensionToWebviewMessage;
+    h.send(text({ valueSource: 'Binding', binding: '{Binding Title}' }));
+    h.expandAllProps();
+    h.send({ type: 'binding', handle: LIVE_PROPS.handle, name: 'Text', binding: {
+        status: 'Works', ok: true, captured: true, note: 'Target freshness and change notifications were not checked.' } } as ExtensionToWebviewMessage);
+    assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /freshness and change notifications were not checked/);
+    assert.equal(h.doc.querySelector('#props-viewport .pbind-bad'), null);
+
+    h.pickDrop('Kind of value for Text', 'literal');
+    const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
+    input.value = 'literal';
+    input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Apply') as HTMLElement).click();
+    h.send(text({ value: 'literal', valueSource: 'DevTools' }));
+    h.send({ type: 'bindingRestoreConfirm', handle: LIVE_PROPS.handle, name: 'Text', scope: 'MainPage',
+        disclosure: 'Source/model changes are not undone.' } as ExtensionToWebviewMessage);
+    assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /MainPage.*Source\/model changes are not undone\..*Press again/s);
+});
+
 test('after Clear value an Object property keeps its editor and Restore original', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());

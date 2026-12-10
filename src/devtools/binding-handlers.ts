@@ -16,8 +16,14 @@ export interface BindingDiagnoseResult {
     path?: string;
     source?: string;
     mode?: string;
+    segment?: string;
     resolvedValue?: string;
+    resolvedType?: string;
+    targetProperty?: string;
+    targetType?: string;
     targetValue?: string;
+    /** Binding.restore: what a restore does not undo, for the confirmation. */
+    restoreDisclosure?: string;
     restoreScope?: string;
     restoreOwner?: string;
     rebindScope?: string;
@@ -36,12 +42,32 @@ export interface BindingWalkResult {
 const WORKING_STATES = new Set(['evaluated', 'ok', 'silent']);
 /** Engine states for a live binding that resolved badly; still worth capturing. */
 const BROKEN_STATES = new Set(['bad-segment', 'null-link', 'no-datacontext', 'threw']);
-/** Engine state tokens in words; an unknown token is shown as is. */
-const STATE_LABELS: Record<string, string> = {
-    'evaluated': 'Working', 'ok': 'Working', 'silent': 'Working',
-    'bad-segment': 'Broken path', 'null-link': 'A step in the path is null',
-    'no-datacontext': 'No DataContext', 'threw': 'The source threw an exception',
-};
+/** The native window's binding summary: a status, whether it is healthy, and why (DevToolsBindingRow.cpp). */
+export function bindingVerdict(result: BindingDiagnoseResult): { status: string; ok?: boolean; reason?: string; note?: string } {
+    const state = result.state ?? '';
+    const step = result.segment || result.path || '';
+    switch (state) {
+        case 'none': return { status: 'Not bound' };
+        case 'evaluated': case 'ok':
+            return { status: 'Works', ok: true, note: result.reason || 'Target freshness and change notifications were not checked.' };
+        case 'silent':
+            if (result.resolvedType && result.targetType && result.resolvedType !== result.targetType) {
+                return { status: 'Wrong type', ok: false,
+                    reason: `resolves to ${result.resolvedType}, ${result.targetProperty ?? 'the property'} expects ${result.targetType}` };
+            }
+            return { status: 'Works', ok: true };
+        case 'bad-segment': {
+            const on = (result.reason ?? '').lastIndexOf(' on ');
+            return { status: `Broken at ${step}`, ok: false,
+                reason: on >= 0 ? 'not found on ' + (result.reason ?? '').slice(on + 4) : 'not found on the source' };
+        }
+        case 'null-link': return { status: `Broken at ${step}`, ok: false, reason: 'the value before it is null' };
+        case 'no-datacontext': return { status: 'No DataContext', ok: false, reason: 'nothing to bind to' };
+        case 'threw': return { status: `${step} threw`, ok: false, reason: 'its getter threw an exception' };
+        case 'unavailable': return { status: 'Diagnosis unavailable', reason: result.reason || 'this app could not answer' };
+        default: return { status: 'Status unknown', reason: result.reason };
+    }
+}
 
 /** The bound properties whose binding fails, read with Binding.diagnose alone (no walk, no capture). */
 export async function brokenBindings(client: DevToolsClient, handle: string, names: string[]): Promise<string[]> {
@@ -91,15 +117,14 @@ export async function diagnoseBinding(
         captured = saved?.restoreKind === 'binding' || saved?.restoreKind === 'rebind';
     }
 
+    const verdict = bindingVerdict(result);
     return {
         type: 'binding',
         handle,
         name,
         binding: {
-            status: STATE_LABELS[state] ?? result.state,
-            ok: WORKING_STATES.has(state),
+            ...verdict,
             captured,
-            reason: BROKEN_STATES.has(state) ? result.reason : undefined,
             source: result.source,
             path: result.path,
             mode: result.mode,
@@ -136,6 +161,7 @@ export async function restoreBinding(
             handle,
             name,
             scope: ownerName(restored.restoreOwner) ?? restored.rebindScope,
+            disclosure: restored.restoreDisclosure,
         };
     }
     if (restored?.ownerUpdated === 'True') { return undefined; }

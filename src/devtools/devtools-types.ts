@@ -87,8 +87,10 @@ export interface PreviewPayload {
 export interface BindingPayload {
     status?: string;
     ok?: boolean;
-    /** Why a broken binding failed, in the engine's words. */
+    /** Why the binding is not healthy, as the native window words it. */
     reason?: string;
+    /** What the diagnosis did not check, shown as a plain note. */
+    note?: string;
     /** The engine saved this binding, so Restore can put it back after a literal replaces it. */
     captured?: boolean;
     source?: string;
@@ -169,7 +171,7 @@ export type ExtensionToWebviewMessage =
     | { type: 'refreshCaptions' }
     | { type: 'commentError'; message: string; requestId?: number }
     | { type: 'binding'; handle: string; name: string; binding: BindingPayload }
-    | { type: 'bindingRestoreConfirm'; handle: string; name: string; scope?: string }
+    | { type: 'bindingRestoreConfirm'; handle: string; name: string; scope?: string; disclosure?: string }
     | { type: 'resource'; handle: string; name: string; resource: { key: string; resolved?: string } }
     | { type: 'surfaces'; surfaces: SurfacePayload[] }
     | { type: 'layout'; layout: LayoutPayload }

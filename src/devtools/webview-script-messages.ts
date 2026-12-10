@@ -344,6 +344,7 @@ export const MESSAGES_FRAGMENT = `
                 if (!state.properties || message.handle !== state.properties.handle) { break; }
                 state.restoreConfirm = message.name;
                 state.restoreConfirmScope = message.scope || '';
+                state.restoreConfirmDisclosure = message.disclosure || '';
                 renderProperties();
                 break;
 

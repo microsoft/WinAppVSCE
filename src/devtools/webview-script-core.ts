@@ -148,6 +148,7 @@ export const CORE_FRAGMENT = `
         layout: null,
         restoreConfirm: null,
         restoreConfirmScope: '',
+        restoreConfirmDisclosure: '',
         /** Set once the host was asked for every tree level; it keeps them from then on. */
         fullTreeRequested: false,
     };

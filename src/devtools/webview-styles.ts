@@ -206,6 +206,7 @@ body { display: flex; flex-direction: column; }
 }
 
 .status.hidden { display: none; }
+.pfield-multiline { resize: vertical; min-height: 3.2em; max-height: 160px; font-family: inherit; }
 .status-text { flex: 1 1 auto; min-width: 0; }
 .status-dismiss {
     flex: 0 0 auto;
