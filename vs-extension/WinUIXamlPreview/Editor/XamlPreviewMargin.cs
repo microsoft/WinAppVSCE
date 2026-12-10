@@ -520,6 +520,46 @@ namespace WinUIXamlPreview.Editor
             }
         }
 
+        private static Style? _collapsedBarButtonStyle;
+        private static Style CollapsedBarButtonStyle => _collapsedBarButtonStyle ??= BuildCollapsedBarButtonStyle();
+
+        // Theme-aware template for the collapsed strip so hover/pressed use VS command-bar brushes
+        // instead of WPF's default light-blue Aero2 button chrome.
+        private static Style BuildCollapsedBarButtonStyle()
+        {
+            var style = new Style(typeof(Button));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandShelfBackgroundGradientBrushKey)));
+            style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+            style.Setters.Add(new Setter(UIElement.SnapsToDevicePixelsProperty, true));
+
+            var template = new ControlTemplate(typeof(Button));
+            var border = new FrameworkElementFactory(typeof(Border), "Bd");
+            border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            border.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
+
+            var content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(FrameworkElement.MarginProperty, new TemplateBindingExtension(Control.PaddingProperty));
+            content.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            border.AppendChild(content);
+            template.VisualTree = border;
+
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarHoverBrushKey), "Bd"));
+            template.Triggers.Add(hover);
+
+            var keyboardFocus = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
+            keyboardFocus.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarHoverBrushKey), "Bd"));
+            template.Triggers.Add(keyboardFocus);
+
+            var pressed = new Trigger { Property = Button.IsPressedProperty, Value = true };
+            pressed.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarMouseDownBackgroundBeginBrushKey), "Bd"));
+            template.Triggers.Add(pressed);
+
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            return style;
+        }
+
         private FrameworkElement BuildCollapsedBar()
         {
             // A single stretch button along the docked edge: the whole strip is the "reopen" affordance.
@@ -535,13 +575,12 @@ namespace WinUIXamlPreview.Editor
 
             var button = PreviewChrome.KeyboardOnlyFocus(new Button
             {
+                Style = CollapsedBarButtonStyle,
                 Content = label,
                 ToolTip = "Show the WinUI preview",
                 Cursor = Cursors.Hand,
                 Padding = new Thickness(2),
-                BorderThickness = new Thickness(0),
             });
-            button.SetResourceReference(Control.BackgroundProperty, EnvironmentColors.CommandShelfBackgroundGradientBrushKey);
             AutomationProperties.SetAutomationId(button, "PreviewShowButton");
             AutomationProperties.SetName(button, "Show the WinUI preview");
             button.Click += OnShowClick;
