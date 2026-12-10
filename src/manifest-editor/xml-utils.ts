@@ -340,8 +340,50 @@ export function findElementByPath(
     return current;
 }
 
+/** Locate the root <Package> start tag, ignoring comments, PIs, and ">" inside quoted values. */
+export function findPackageStartTag(xmlText: string): { nameEnd: number; end: number } | undefined {
+    const masked = xmlText.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, match => ' '.repeat(match.length));
+    const start = /<Package\b/.exec(masked);
+    if (!start) { return undefined; }
+    const close = findTagEnd(masked, start.index);
+    if (close < 0) { return undefined; }
+    return { nameEnd: start.index + start[0].length, end: masked[close - 1] === '/' ? close - 1 : close };
+}
+
+/** Attributes of the root <Package> tag, or undefined when the tag text isn't clean name="value" pairs. */
+function readPackageAttributes(xmlText: string): Map<string, string> | undefined {
+    const tag = findPackageStartTag(xmlText);
+    if (!tag) { return undefined; }
+    const inner = xmlText.substring(tag.nameEnd, tag.end);
+    const attributes = new Map<string, string>();
+    const attrRegex = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let leftover = inner;
+    for (let m = attrRegex.exec(inner); m; m = attrRegex.exec(inner)) {
+        if (attributes.has(m[1])) { return undefined; }
+        attributes.set(m[1], m[2] ?? m[3]);
+        leftover = leftover.replace(m[0], '');
+    }
+    return leftover.trim() === '' ? attributes : undefined;
+}
+
 /** Ensure a namespace declaration is present on the Package element. */
 export function ensureNamespace(xmlText: string, prefix: string, uri: string): string {
+    const formatted = formatNamespaceDeclaration(xmlText, prefix, uri);
+    const before = readPackageAttributes(xmlText);
+    if (formatted === xmlText || !before) { return formatted; }
+
+    // The formatting heuristics are regex-based; keep them only if the tag gained exactly this attribute.
+    const after = readPackageAttributes(formatted);
+    const name = `xmlns:${prefix}`;
+    if (after && after.size === before.size + 1 && after.get(name) === uri
+        && Array.from(before).every(([key, value]) => after.get(key) === value)) {
+        return formatted;
+    }
+    const tag = findPackageStartTag(xmlText)!;
+    return xmlText.substring(0, tag.nameEnd) + ` ${name}="${uri}"` + xmlText.substring(tag.nameEnd);
+}
+
+function formatNamespaceDeclaration(xmlText: string, prefix: string, uri: string): string {
     const decl = `xmlns:${prefix}="${uri}"`;
     // Check for both double-quoted and single-quoted declarations
     if (xmlText.includes(`xmlns:${prefix}="${uri}"`) || xmlText.includes(`xmlns:${prefix}='${uri}'`)) {

@@ -1,6 +1,6 @@
 import { MANIFEST_NAMESPACES, SchemaAttribute, SchemaElement, SchemaModel, URI_TO_PREFIX } from '../manifest-schema/schema-model';
 import { getXmlContext, splitPrefixedName } from '../manifest-schema/xml-context';
-import { ensureNamespace } from '../manifest-editor/xml-utils';
+import { ensureNamespace, findPackageStartTag } from '../manifest-editor/xml-utils';
 
 export type ManifestCompletionKind = 'element' | 'attribute' | 'enumValue' | 'closingTag';
 
@@ -87,28 +87,6 @@ function getNamespaceDeclarationInsertion(
         return { offset, text: updated.slice(offset, offset + insertedLength) };
     }
     return { offset: root.nameEnd, text: ` xmlns:${prefix}="${namespace}"` };
-}
-
-/** Locate the root <Package> start tag, ignoring comments and quoted attribute values. */
-function findPackageStartTag(docText: string): { nameEnd: number; end: number } | undefined {
-    const masked = docText.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, match => ' '.repeat(match.length));
-    const start = /<Package\b/.exec(masked);
-    if (!start) {
-        return undefined;
-    }
-
-    let quote: string | undefined;
-    for (let i = start.index + start[0].length; i < masked.length; i++) {
-        const ch = masked[i];
-        if (quote) {
-            if (ch === quote) { quote = undefined; }
-        } else if (ch === '"' || ch === '\'') {
-            quote = ch;
-        } else if (ch === '>') {
-            return { nameEnd: start.index + start[0].length, end: masked[i - 1] === '/' ? i - 1 : i };
-        }
-    }
-    return undefined;
 }
 
 function withDeclaration(

@@ -233,6 +233,24 @@ describe('ensureNamespace', () => {
         assert.ok(!result.includes('utf-8"?><Package xmlns:uap'));
         assert.ok(result.includes('xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"'));
     });
+
+    const F = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10';
+    const MANIFEST_UAP = 'http://schemas.microsoft.com/appx/manifest/uap/windows10';
+    const U13 = 'http://schemas.microsoft.com/appx/manifest/uap/windows10/13';
+    for (const [layout, root] of [
+        ['an attribute value contains "xmlns"', `<Package xmlns="${F}" xmlns:vendor="https://vendor.example/xmlns" IgnorableNamespaces="vendor">`],
+        ['IgnorableNamespaces is on the opening line', `<Package xmlns="${F}" IgnorableNamespaces="uap"\n  xmlns:uap="${MANIFEST_UAP}">`],
+        ['a comment mentions <Package> first', `<!-- Example <Package> -->\n<Package xmlns="${F}">`],
+    ]) {
+        it(`adds the declaration as an attribute of the root tag when ${layout}`, () => {
+            const xml = `<?xml version="1.0"?>\n${root}\n  <Properties />\n</Package>`;
+            const result = ensureNamespace(xml, 'uap13', U13);
+            const rootTag = /<Package\b[^>]*>/.exec(result.slice(result.lastIndexOf('<Package')))![0];
+            assert.ok(rootTag.includes(` xmlns:uap13="${U13}"`), rootTag);
+            assert.equal(result.replace(` xmlns:uap13="${U13}"`, '').replace(`\n  xmlns:uap13="${U13}"`, ''), xml);
+            assert.ok(!result.slice(0, result.lastIndexOf('<Package')).includes('uap13'), 'nothing written before the root');
+        });
+    }
 });
 
 // ---------------------------------------------------------------------------

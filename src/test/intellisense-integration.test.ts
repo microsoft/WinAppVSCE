@@ -337,6 +337,7 @@ describe('manifest completion logic', () => {
     for (const [layout, root] of [
         ['a comment mentions <Package> before the root', `<!-- Example <Package> -->\n<Package xmlns="${FOUNDATION_NS}" xmlns:uap="${UAP_NS}">`],
         ['IgnorableNamespaces is on the opening line', `<Package xmlns="${FOUNDATION_NS}" IgnorableNamespaces="uap"\n  xmlns:uap="${UAP_NS}">`],
+        ['an attribute value contains "xmlns"', `<Package xmlns="${FOUNDATION_NS}" xmlns:uap="${UAP_NS}" xmlns:vendor="https://vendor.example/xmlns" IgnorableNamespaces="vendor">`],
     ]) {
         it(`keeps the xmlns edit inside the root tag when ${layout} (#133)`, () => {
             const text = `<?xml version="1.0" encoding="utf-8"?>\n${root}\n  <Properties>\n  </Properties>\n</Package>`;
