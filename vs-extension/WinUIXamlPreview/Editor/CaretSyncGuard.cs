@@ -97,6 +97,22 @@ namespace WinUIXamlPreview.Editor
             return Math.Max(0.0, margin);
         }
 
+        /// <summary>
+        /// Clamp a 1-based XAML parser line/column to valid 0-based editor coordinates.
+        /// </summary>
+        public static (int LineIndex, int ColumnIndex) ClampLineColumn(int lineCount, int line1Based, int col1Based, Func<int, int> lineLengthAt)
+        {
+            if (lineCount <= 0)
+            {
+                return (0, 0);
+            }
+
+            int lineIndex = Math.Max(0, Math.Min(lineCount - 1, line1Based - 1));
+            int lineLen = Math.Max(0, lineLengthAt(lineIndex));
+            int colIndex = Math.Max(0, Math.Min(lineLen, Math.Max(0, col1Based - 1)));
+            return (lineIndex, colIndex);
+        }
+
         private sealed class Scope : IDisposable
         {
             private CaretSyncGuard? _owner;

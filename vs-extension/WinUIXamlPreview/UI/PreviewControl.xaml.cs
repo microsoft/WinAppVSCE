@@ -2504,12 +2504,13 @@ namespace WinUIXamlPreview.UI
 
                 if (kind == ErrorDisplay.BannerOverLastRender)
                 {
-                    // Keep the last good frame / native view; surface a compact banner.
-                    SetDetailBanner(display);
+                    // Keep the last good frame / native view; surface a compact clickable banner.
+                    SetDetailBanner(display, err.Line, err.Column);
                 }
                 else
                 {
-                    SetStatus("XAML error", spinner: false, detail: display, severity: BannerSeverity.Error);
+                    SetStatus("XAML error", spinner: false, detail: display, severity: BannerSeverity.Error,
+                        errorLine: err.Line, errorColumn: err.Column);
                 }
             });
         }
@@ -2695,13 +2696,20 @@ namespace WinUIXamlPreview.UI
             return File.ReadAllText(path);
         }
 
+        /// <summary>Raised on the UI thread when the user clicks an error banner or status action with a 1-based XAML line/column.</summary>
+        public event Action<int, int>? ErrorLocationClicked;
+
+        /// <summary>True while the preview is showing the calm "Not a designable page" state (e.g. ResourceDictionary).</summary>
+        internal bool IsNotDesignable { get; private set; }
+
         /// <summary>
         /// U2: show the single blocking status card (nothing useful to preview yet / any more). A spinner means
         /// work in progress; otherwise the severity moniker says whether this is information or a failure.
         /// Clears the top message bar and any terminal reconnect state — the card supersedes them.
         /// </summary>
-        private void SetStatus(string text, bool spinner, string? detail = null, BannerSeverity severity = BannerSeverity.Info, bool offerReload = false)
+        private void SetStatus(string text, bool spinner, string? detail = null, BannerSeverity severity = BannerSeverity.Info, bool offerReload = false, int? errorLine = null, int? errorColumn = null)
         {
+            IsNotDesignable = false;
             HideReconnectBanner();
             HideMessageBar();
             Button? action = null;
@@ -2709,6 +2717,13 @@ namespace WinUIXamlPreview.UI
             {
                 action = PreviewChrome.MakeButton("Reload preview", OnReloadClick);
                 System.Windows.Automation.AutomationProperties.SetAutomationId(action, "PreviewStatusReload");
+            }
+            else if (errorLine.HasValue && errorLine.Value > 0 && !spinner && ErrorLocationClicked != null)
+            {
+                int line = errorLine.Value;
+                int col = errorColumn.GetValueOrDefault(1);
+                action = PreviewChrome.MakeButton($"Go to line {line}", (_, __) => ErrorLocationClicked?.Invoke(line, col));
+                System.Windows.Automation.AutomationProperties.SetAutomationId(action, "PreviewStatusGoToLine");
             }
 
             ShowStatusCard(text, detail, spinner ? (BannerSeverity?)null : severity, action);
@@ -2759,10 +2774,23 @@ namespace WinUIXamlPreview.UI
         }
 
         /// <summary>A XAML error while a previous render is still on screen: keep it, flag the error up top.</summary>
-        private void SetDetailBanner(string text)
+        private void SetDetailBanner(string text, int? line = null, int? column = null)
         {
+            IsNotDesignable = false;
             HideStatusCard();
-            _messageBar.Show(BannerSeverity.Error, "XAML error", text + "  (showing the last successful render)");
+            Action? jump = null;
+            string? actionText = null;
+            string? tip = null;
+            if (line.HasValue && line.Value > 0 && ErrorLocationClicked != null)
+            {
+                int targetLine = line.Value;
+                int targetCol = column.GetValueOrDefault(1);
+                jump = () => ErrorLocationClicked?.Invoke(targetLine, targetCol);
+                actionText = $"Go to line {targetLine}";
+                tip = $"{text}\nClick to jump to line {targetLine}, col {targetCol}.";
+            }
+            _messageBar.Show(BannerSeverity.Error, "XAML error", text + "  (showing the last successful render)",
+                actionText: actionText, onAction: jump, onTextClick: jump, textToolTip: tip);
         }
 
         private void HideMessageBar()
@@ -2778,6 +2806,7 @@ namespace WinUIXamlPreview.UI
         /// </summary>
         private void SetNotDesignable(string reason)
         {
+            IsNotDesignable = true;
             // Drop any leftover surface view from a previously previewed page so it can't sit behind the
             // message (a non-page never produces a frame or native window of its own).
             if (_nativeHost != null)
@@ -2796,6 +2825,7 @@ namespace WinUIXamlPreview.UI
 
         private void HideStatus()
         {
+            IsNotDesignable = false;
             HideReconnectBanner();
             HideStatusCard();
             HideMessageBar();

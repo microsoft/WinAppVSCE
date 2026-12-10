@@ -27,7 +27,7 @@ namespace WinUIXamlPreview
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideAutoLoad(VSConstants.UICONTEXT.ShellInitialized_string, PackageAutoLoadFlags.BackgroundLoad)]
     [ProvideToolWindow(typeof(PreviewToolWindow), Style = VsDockStyle.Tabbed, Orientation = ToolWindowOrientation.Right)]
-    [ProvideToolWindow(typeof(PropertiesToolWindow), Style = VsDockStyle.Tabbed, Orientation = ToolWindowOrientation.Right)]
+    [ProvideToolWindow(typeof(PropertiesToolWindow), Style = VsDockStyle.Tabbed, Orientation = ToolWindowOrientation.Right, Window = "{EEFA5220-E298-11D0-8F78-00A0C9110057}", Width = 300, Height = 500)]
     [ProvideOptionPage(typeof(PreviewOptionsPage), "WinUI XAML Preview", "General", 0, 0, true)]
     public sealed class PreviewPackage : AsyncPackage
     {

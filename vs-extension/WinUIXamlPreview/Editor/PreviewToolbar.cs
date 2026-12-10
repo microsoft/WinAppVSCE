@@ -32,6 +32,7 @@ namespace WinUIXamlPreview.Editor
         private bool _updatingModeButtons;
         private Button? _themeButton;
         private Button? _sizeButton;
+        private Button? _rotateButton;
         private DockPanel? _toolbarBar;
         private StackPanel? _toolbarButtons;
         private TextBlock? _toolbarTitle;
@@ -40,6 +41,7 @@ namespace WinUIXamlPreview.Editor
         private readonly List<FrameworkElement> _toolbarSeparators = new List<FrameworkElement>();
         private bool _compactLabels;
         private int _toolbarLevel = -1;
+        private bool _suppressToolbarLayout;
 
         /// <param name="hostGroup">Optional trailing group of host-specific buttons (built with this toolbar's
         /// <see cref="MakeButton"/> / <see cref="MakeOverflowCommand"/> so they match).</param>
@@ -53,14 +55,21 @@ namespace WinUIXamlPreview.Editor
         // Another preview (or the options page) changed a shared setting; show the current values.
         private void RefreshSettingLabels()
         {
+            _suppressToolbarLayout = true;
             try
             {
                 SyncModeButtons();
                 SetMenuButton(_themeButton, KnownMonikers.DarkTheme, ThemeLabel(), ThemeTooltip(), BuildThemeMenu());
                 SetMenuButton(_sizeButton, KnownMonikers.Monitor, SizeLabel(), SizeTooltip(), BuildSizeMenu());
+                RefreshRotateButton();
                 SetButton(_dtdButton, DtdMoniker(), DtdLabel(), DtdTooltip());
             }
             catch (Exception ex) { Log.Write("Toolbar label refresh failed: " + ex); }
+            finally
+            {
+                _suppressToolbarLayout = false;
+                UpdateToolbarLayout();
+            }
         }
 
         public FrameworkElement Element { get; }
@@ -83,17 +92,20 @@ namespace WinUIXamlPreview.Editor
         // otherwise entries move into the "⋯" menu in ascending rank order (1 = first to go).
         internal sealed class ToolbarItem
         {
-            public ToolbarItem(FrameworkElement element, int overflowRank, Func<MenuItem>? makeOverflowItem)
+            public ToolbarItem(FrameworkElement element, int overflowRank, Func<MenuItem>? makeOverflowItem, Func<bool>? isAvailable = null)
             {
                 Element = element;
                 OverflowRank = overflowRank;
                 MakeOverflowItem = makeOverflowItem;
+                IsAvailable = isAvailable;
             }
 
             public FrameworkElement Element { get; }
             public int OverflowRank { get; }
             public Func<MenuItem>? MakeOverflowItem { get; }
+            public Func<bool>? IsAvailable { get; }
             public bool Overflowed { get; set; }
+            public bool Available => IsAvailable == null || IsAvailable();
         }
 
         // BB-047: Select and then Reload overflow last, so even a very narrow pane keeps "⋯" and Hide on screen.
@@ -116,6 +128,7 @@ namespace WinUIXamlPreview.Editor
             var properties = MakeButton(KnownMonikers.Property, "Properties", "Show the design-time Properties panel", OnPropertiesClick, "PreviewPropertiesButton");
             _themeButton = MakeMenuButton(KnownMonikers.DarkTheme, ThemeLabel(), ThemeTooltip(), "PreviewThemeButton", BuildThemeMenu());
             _sizeButton = MakeMenuButton(KnownMonikers.Monitor, SizeLabel(), SizeTooltip(), "PreviewSizeButton", BuildSizeMenu());
+            _rotateButton = MakeButton(KnownMonikers.RotateRight, "", RotateTooltip(), OnFlipOrientationClick, "PreviewRotateButton");
             _dtdButton = MakeButton(DtdMoniker(), DtdLabel(), DtdTooltip(), OnToggleDtdClick, "PreviewDtdToggle", () => PreviewOptions.DesignTimeData);
 
             _toolbarGroups.Add(new List<ToolbarItem> { new ToolbarItem(reload, 9, () => MakeOverflowCommand(KnownMonikers.Refresh, "Reload", OnReloadClick, "PreviewOverflowReload")) });
@@ -128,6 +141,7 @@ namespace WinUIXamlPreview.Editor
             {
                 new ToolbarItem(_themeButton, 7, () => MakeOverflowSubmenu(KnownMonikers.DarkTheme, "Theme: " + ThemeLabel(), BuildThemeMenu(), "PreviewOverflowTheme")),
                 new ToolbarItem(_sizeButton, 6, () => MakeOverflowSubmenu(KnownMonikers.Monitor, "Size: " + SizeLabel(), BuildSizeMenu(), "PreviewOverflowSize")),
+                new ToolbarItem(_rotateButton, 4, () => MakeOverflowCommand(KnownMonikers.RotateRight, RotateMenuHeader(), OnFlipOrientationClick, "PreviewOverflowRotate"), CanFlipOrientation),
             });
             _toolbarGroups.Add(new List<ToolbarItem>
             {
@@ -193,7 +207,7 @@ namespace WinUIXamlPreview.Editor
         // buttons into the "⋯" overflow menu least-used first. Picks the first level whose buttons fit.
         private void UpdateToolbarLayout()
         {
-            if (_toolbarBar == null || _toolbarButtons == null || _toolbarTitle == null)
+            if (_suppressToolbarLayout || _toolbarBar == null || _toolbarButtons == null || _toolbarTitle == null)
             {
                 return;
             }
@@ -246,17 +260,18 @@ namespace WinUIXamlPreview.Editor
             var anyOverflowed = false;
             foreach (var item in _toolbarGroups.SelectMany(g => g))
             {
-                item.Overflowed = item.OverflowRank > 0 && item.OverflowRank <= overflowCount;
+                var available = item.Available;
+                item.Overflowed = available && item.OverflowRank > 0 && item.OverflowRank <= overflowCount;
                 anyOverflowed |= item.Overflowed;
-                item.Element.Visibility = item.Overflowed ? Visibility.Collapsed : Visibility.Visible;
+                item.Element.Visibility = (!available || item.Overflowed) ? Visibility.Collapsed : Visibility.Visible;
                 SetLabelVisible(item.Element, showLabels);
             }
 
             // A separator shows only between two groups that both still have a button on the bar.
-            var seenVisible = _toolbarGroups[0].Any(i => !i.Overflowed);
+            var seenVisible = _toolbarGroups[0].Any(i => i.Available && !i.Overflowed);
             for (var g = 1; g < _toolbarGroups.Count; g++)
             {
-                var groupVisible = _toolbarGroups[g].Any(i => !i.Overflowed);
+                var groupVisible = _toolbarGroups[g].Any(i => i.Available && !i.Overflowed);
                 _toolbarSeparators[g - 1].Visibility = seenVisible && groupVisible ? Visibility.Visible : Visibility.Collapsed;
                 seenVisible |= groupVisible;
             }
@@ -287,16 +302,21 @@ namespace WinUIXamlPreview.Editor
                         continue;
                     }
                     tb.Visibility = target;
-
-                    // The cached DesiredSize of every ancestor up to the button row is stale until the next layout
-                    // pass, so invalidate the chain to make the trial Measure in UpdateToolbarLayout see the change.
-                    for (DependencyObject? node = tb; node != null && node != _toolbarButtons; node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node))
-                    {
-                        (node as UIElement)?.InvalidateMeasure();
-                    }
-                    _toolbarButtons?.InvalidateMeasure();
+                    InvalidateMeasureChain(tb, element);
                 }
             }
+        }
+
+        // Invalidates the cached DesiredSize from a mutated child up through ContentPresenter, Button, and _toolbarButtons
+        // so the trial Measure in UpdateToolbarLayout sees the updated width immediately.
+        private void InvalidateMeasureChain(DependencyObject start, FrameworkElement button)
+        {
+            for (DependencyObject? node = start; node != null && node != _toolbarButtons; node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node))
+            {
+                (node as UIElement)?.InvalidateMeasure();
+            }
+            button.InvalidateMeasure();
+            _toolbarButtons?.InvalidateMeasure();
         }
 
         private Button MakeOverflowButton()
@@ -491,22 +511,57 @@ namespace WinUIXamlPreview.Editor
             return panel;
         }
 
-        // Updates a toggle button's icon + label + UIA Name + tooltip together.
+        // Updates a toggle button's icon + label + UIA Name + tooltip together without detaching its visual tree.
         internal void SetButton(Button? b, ImageMoniker moniker, string label, string tooltip)
         {
             if (b == null) { return; }
-            b.Content = BuildButtonContent(moniker, label);
+            if (!TryUpdateButtonContentInPlace(b, moniker, label))
+            {
+                b.Content = BuildButtonContent(moniker, label);
+            }
             b.ToolTip = tooltip;
             AutomationProperties.SetName(b, label);
             (b as PreviewToggleButton)?.RefreshState();
             OnToolbarButtonContentChanged(b);
         }
 
+        // Mutates the existing CrispImage + TextBlock inside the button's StackPanel in place so its
+        // ContentPresenter stays attached to the visual tree (replacing b.Content detaches it mid-tick and
+        // causes UpdateToolbarLayout to under-measure back-to-back relabels).
+        private bool TryUpdateButtonContentInPlace(Button b, ImageMoniker moniker, string label)
+        {
+            if (b.Content is not Panel panel) { return false; }
+
+            var img = panel.Children.OfType<CrispImage>().FirstOrDefault();
+            if (img == null) { return false; }
+            img.Moniker = moniker;
+
+            var tb = panel.Children.OfType<TextBlock>().FirstOrDefault(t => Equals(t.Tag, ButtonLabelTag));
+            if (string.IsNullOrEmpty(label))
+            {
+                if (tb != null) { panel.Children.Remove(tb); }
+            }
+            else if (tb != null)
+            {
+                tb.Text = label;
+            }
+            else
+            {
+                return false;
+            }
+
+            InvalidateMeasureChain(panel, b);
+            return true;
+        }
+
         // A relabelled button can change width, so honour the current compact state and re-fit the bar.
         private void OnToolbarButtonContentChanged(Button b)
         {
             SetLabelVisible(b, !_compactLabels);
-            UpdateToolbarLayout();
+            if (!_suppressToolbarLayout)
+            {
+                UpdateToolbarLayout();
+            }
         }
 
         // Thin themed group separator between toolbar button clusters.
@@ -579,7 +634,7 @@ namespace WinUIXamlPreview.Editor
 
         // Applies VS environment brushes to a ContextMenu + its items so it doesn't render as a bare white
         // WPF menu inside a dark IDE. Best-effort — brush keys always resolve inside VS.
-        private static ContextMenu ThemeMenu(ContextMenu menu)
+        internal static ContextMenu ThemeMenu(ContextMenu menu)
         {
             menu.SetResourceReference(Control.BackgroundProperty, EnvironmentColors.CommandBarMenuBackgroundGradientBrushKey);
             menu.SetResourceReference(Control.ForegroundProperty, EnvironmentColors.CommandBarTextActiveBrushKey);
@@ -803,8 +858,40 @@ namespace WinUIXamlPreview.Editor
             return $"{w:0}\u00d7{h:0}";
         }
 
-        private static string SizeTooltip() =>
-            $"Preview surface size: {SizeLabel()}. Click to preview the page at a device size (or Auto for its own size).";
+        private static string SizeTooltip()
+        {
+            double w = PreviewOptions.CanvasWidth, h = PreviewOptions.CanvasHeight;
+            var label = SizeLabel();
+            var dims = (w > 0 && h > 0 && !label.Contains('\u00d7')) ? $" ({w:0}\u00d7{h:0})" : "";
+            return $"Preview surface size: {label}{dims}. Click to preview the page at a device size (or Auto for its own size).";
+        }
+
+        private static bool CanFlipOrientation()
+        {
+            double w = PreviewOptions.CanvasWidth, h = PreviewOptions.CanvasHeight;
+            return w > 0 && h > 0 && Math.Abs(w - h) > 0.5;
+        }
+
+        private static string RotateMenuHeader()
+        {
+            double w = PreviewOptions.CanvasWidth, h = PreviewOptions.CanvasHeight;
+            if (!CanFlipOrientation()) { return "Flip orientation"; }
+            var target = w < h ? "Landscape" : "Portrait";
+            return $"Flip to {target} ({h:0}\u00d7{w:0})";
+        }
+
+        private static string RotateTooltip() =>
+            CanFlipOrientation()
+                ? $"{RotateMenuHeader()} — swap preview width and height"
+                : "Flip orientation (available when a fixed device size is active)";
+
+        private void RefreshRotateButton()
+        {
+            if (_rotateButton == null) { return; }
+            var tooltip = RotateTooltip();
+            _rotateButton.ToolTip = tooltip;
+            AutomationProperties.SetName(_rotateButton, RotateMenuHeader());
+        }
 
         private ContextMenu BuildSizeMenu()
         {
@@ -819,24 +906,45 @@ namespace WinUIXamlPreview.Editor
                 menu.Items.Add(MakeMenuItem(header, isChecked,
                     "PreviewSize" + p.Name.Replace(" ", ""), (s, e) => OnSizeSelected(pw, ph)));
             }
+            if (CanFlipOrientation())
+            {
+                menu.Items.Add(new Separator());
+                menu.Items.Add(MakeOverflowCommand(KnownMonikers.RotateRight, RotateMenuHeader(), OnFlipOrientationClick, "PreviewSizeFlipOrientation"));
+            }
             return menu;
         }
 
         private void OnSizeSelected(double w, double h)
         {
+            _suppressToolbarLayout = true;
             try
             {
                 _preview.SetCanvasSize(w, h);
                 SetMenuButton(_sizeButton, KnownMonikers.Monitor, SizeLabel(), SizeTooltip(), BuildSizeMenu());
+                RefreshRotateButton();
             }
             catch (Exception ex) { Log.Write("Size select failed: " + ex); }
+            finally
+            {
+                _suppressToolbarLayout = false;
+                UpdateToolbarLayout();
+            }
+        }
+
+        private void OnFlipOrientationClick(object sender, RoutedEventArgs e)
+        {
+            if (!CanFlipOrientation()) { return; }
+            OnSizeSelected(PreviewOptions.CanvasHeight, PreviewOptions.CanvasWidth);
         }
 
         // Updates a dropdown button's icon + label + UIA Name + tooltip + menu (with refreshed checks).
         private void SetMenuButton(Button? b, ImageMoniker moniker, string label, string tooltip, ContextMenu menu)
         {
             if (b == null) { return; }
-            b.Content = BuildMenuButtonContent(moniker, label);
+            if (!TryUpdateButtonContentInPlace(b, moniker, label))
+            {
+                b.Content = BuildMenuButtonContent(moniker, label);
+            }
             b.ToolTip = tooltip;
             AutomationProperties.SetName(b, label);
             if (b is PreviewMenuButton mb)

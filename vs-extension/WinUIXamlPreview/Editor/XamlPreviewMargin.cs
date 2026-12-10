@@ -262,6 +262,7 @@ namespace WinUIXamlPreview.Editor
             _preview.ElementSelected += OnPreviewerElementSelected;
             _preview.ContentPropMapChanged += OnContentPropMapChanged;
             _preview.ContentRerendered += OnContentRerendered;
+            _preview.ErrorLocationClicked += OnErrorLocationClicked;
             try { _textView.Caret.PositionChanged += OnCaretPositionChanged; }
             catch (Exception ex) { Log.Write("Caret sync subscribe failed: " + ex.Message); }
 
@@ -376,20 +377,43 @@ namespace WinUIXamlPreview.Editor
             catch (Exception ex) { Log.Write("Pop-out state change failed: " + ex); }
         }
 
-        // Hidden either by the user (persisted) or because the preview moved to the tool window.
-        private static bool IsHidden => PreviewOptions.Collapsed || PreviewPackageState.PoppedOut;
+        private bool _locallyCollapsed;
+
+        // Hidden either locally on a non-designable tab (e.g. ResourceDictionary), globally by the user,
+        // or because the preview moved to the tool window.
+        private bool IsHidden => _locallyCollapsed || PreviewOptions.Collapsed || PreviewPackageState.PoppedOut;
 
         // ---- collapse / expand (easy open + close, #6) ---------------------
         //
         // Collapsed, the margin shrinks to a thin strip on its docked edge so the editor reclaims the space;
-        // clicking the strip restores it. The choice persists (PreviewOptions.Collapsed) so it sticks across
-        // tabs and sessions. The strip is always present, so the previewer is one click away — the "how do I get
-        // it back?" problem is gone.
+        // clicking the strip restores it. On designable pages the choice persists globally (PreviewOptions.Collapsed);
+        // on non-designable files (ResourceDictionary / Window) hiding stays scoped to that tab so real pages keep
+        // their previews open.
 
-        private void OnHideClick(object sender, RoutedEventArgs e) => SetCollapsed(true);
+        private void OnHideClick(object sender, RoutedEventArgs e)
+        {
+            if (_preview.IsNotDesignable)
+            {
+                _locallyCollapsed = true;
+                try { ApplyCollapsedState(); }
+                catch (Exception ex) { Log.Write("Local collapse failed: " + ex); }
+                return;
+            }
+
+            SetCollapsed(true);
+        }
 
         private void OnShowClick(object sender, RoutedEventArgs e)
         {
+            if (_locallyCollapsed && !PreviewOptions.Collapsed && !PreviewPackageState.PoppedOut)
+            {
+                _locallyCollapsed = false;
+                try { ApplyCollapsedState(); }
+                catch (Exception ex) { Log.Write("Local expand failed: " + ex); }
+                return;
+            }
+
+            _locallyCollapsed = false;
             if (PreviewPackageState.PoppedOut)
             {
                 // Bring the preview back into the editor: close the window (which un-pops every margin).
@@ -504,7 +528,7 @@ namespace WinUIXamlPreview.Editor
                 return false;
             }
 
-            if (PreviewOptions.Collapsed)
+            if (IsHidden)
             {
                 return _collapsedBar.Focus();
             }
@@ -746,6 +770,37 @@ namespace WinUIXamlPreview.Editor
             {
                 try { use(map); }
                 catch (Exception ex) { Log.Write("Source map consumer failed: " + ex.Message); }
+            }
+        }
+
+        /// <summary>Error banner / status card clicked with a 1-based XAML line and column: jump the editor there.</summary>
+        private void OnErrorLocationClicked(int line1Based, int column1Based)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                var snapshot = _textView.TextSnapshot;
+                var (lineIdx, colIdx) = CaretSyncGuard.ClampLineColumn(
+                    snapshot.LineCount, line1Based, column1Based, i => snapshot.GetLineFromLineNumber(i).Length);
+                var line = snapshot.GetLineFromLineNumber(lineIdx);
+                var target = new SnapshotPoint(snapshot, line.Start.Position + colIdx);
+
+                using (_caretSync.BeginCaretMove())
+                {
+                    _textView.Selection.Clear();
+                    _textView.Caret.MoveTo(target);
+                    RevealTagStart(target);
+                }
+
+                _textView.VisualElement.Focus();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Error banner jump failed: " + ex.Message);
             }
         }
 
@@ -1236,6 +1291,7 @@ namespace WinUIXamlPreview.Editor
                 _preview.ElementSelected -= OnPreviewerElementSelected;
                 _preview.ContentPropMapChanged -= OnContentPropMapChanged;
                 _preview.ContentRerendered -= OnContentRerendered;
+                _preview.ErrorLocationClicked -= OnErrorLocationClicked;
                 _textView.Caret.PositionChanged -= OnCaretPositionChanged;
             }
             catch (Exception ex) { Log.Write("Margin teardown (selection sync) failed: " + ex); }

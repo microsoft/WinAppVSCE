@@ -26,6 +26,8 @@ internal sealed class DesignSelectionPayload
     public double Y;
     public double W;
     public double H;
+    public double ActualW;
+    public double ActualH;
 
     /// <summary>
     /// The authored-tree index path (e.g. <c>"0.1.0"</c>) of the selected element, relative to the content
@@ -62,13 +64,15 @@ internal sealed class PreviewSurface
     private readonly Canvas _adornerCanvas;
     private readonly Border _inputOverlay;
     private readonly Canvas _chromeCanvas; // hit-testable previewer chrome (selection tag) above the input overlay
-    private readonly Border _selectionTag; // accent chip at the selection's top-left: type + name + props icon
+    private readonly Border _selectionTag; // accent chip at the selection's top-left: type + name + dims + props icon
     private readonly TextBlock _tagType;
     private readonly TextBlock _tagName;
+    private readonly TextBlock _tagSize;
     private readonly TextBlock? _tagHidden;
     private bool _selectedHidden;
     private readonly Button _propsButton;
     private readonly Flyout _propsFlyout;
+    private readonly Flyout _zoomFlyout;
     private readonly FrameworkElement _contentHost; // the preview canvas — the hit-test subtree
 
     private readonly Rectangle _selectRect;
@@ -187,9 +191,10 @@ internal sealed class PreviewSurface
         // overlay. A Canvas with no Background is hit-transparent except where its children are, so clicks that
         // miss the tag still fall through to the overlay's selection hit-test.
         _propsFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom };
+        _zoomFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top };
 
-        // Selection tag: a compact accent chip at the selection's top-left showing the element TYPE and (if set)
-        // x:Name so you can see WHAT is selected, plus a small gear icon button that opens the property flyout.
+        // Selection tag: a compact accent chip at the selection's top-left showing the element TYPE, (if set)
+        // x:Name, and DIP dimensions (W×H), plus a small gear icon button that opens the property flyout.
         _tagType = new TextBlock
         {
             FontSize = 11,
@@ -206,6 +211,15 @@ internal sealed class PreviewSurface
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxWidth = 160,
         };
+        _tagSize = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Opacity = 0.78,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+        ToolTipService.SetToolTip(_tagSize, "Element layout size (DIP)");
         _propsButton = new Button
         {
             Content = new FontIcon { Glyph = "\uE713", FontSize = 12 }, // Setting (gear) = "properties"
@@ -232,6 +246,7 @@ internal sealed class PreviewSurface
         };
         tagPanel.Children.Add(_tagType);
         tagPanel.Children.Add(_tagName);
+        tagPanel.Children.Add(_tagSize);
         _tagHidden = new TextBlock
         {
             Text = "· not visible",
@@ -301,7 +316,8 @@ internal sealed class PreviewSurface
             foreach (var p in VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
             {
                 if (p.Child is not { } child || child is ToolTip ||
-                    (child is FlyoutPresenter fp && ReferenceEquals(fp.Content, _propsFlyout.Content) && fp.Content is not null) ||
+                    (child is FlyoutPresenter fp && fp.Content is not null &&
+                        (ReferenceEquals(fp.Content, _propsFlyout.Content) || ReferenceEquals(fp.Content, _zoomFlyout.Content))) ||
                     _hiddenPopups.Exists(h => ReferenceEquals(h.Popup, p)))
                 {
                     continue;
@@ -369,11 +385,10 @@ internal sealed class PreviewSurface
             MinHeight = 0,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        ToolTipService.SetToolTip(labelBtn, "Reset to 100%");
+        ToolTipService.SetToolTip(labelBtn, "Zoom presets & custom percentage");
         AutomationProperties.SetName(labelBtn, "Zoom level");
         AutomationProperties.SetAutomationId(labelBtn, "PreviewZoomLabel");
-        // Reset shows the page from its top-left corner (where layouts start), not wherever the old anchor was.
-        labelBtn.Click += (_, _) => ChangeZoom(1.0, new Point(0, 0), keepFit: false);
+        labelBtn.Click += (_, _) => ShowZoomFlyout(labelBtn);
 
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
         panel.Children.Add(outBtn);
@@ -381,6 +396,25 @@ internal sealed class PreviewSurface
         panel.Children.Add(inBtn);
         panel.Children.Add(new Border { Width = 1, Height = 14, Margin = new Thickness(4, 0, 4, 0), Background = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)) });
         panel.Children.Add(fitBtn);
+
+        var dimsText = ZoomMath.FormatDimensions(_canvasW, _canvasH);
+        if (!string.IsNullOrEmpty(dimsText))
+        {
+            panel.Children.Add(new Border { Width = 1, Height = 14, Margin = new Thickness(4, 0, 4, 0), Background = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)) });
+            var dimsLabel = new TextBlock
+            {
+                Text = dimsText,
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                Opacity = 0.78,
+                Margin = new Thickness(4, 0, 4, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            ToolTipService.SetToolTip(dimsLabel, $"Effective preview canvas: {dimsText} DIP");
+            AutomationProperties.SetName(dimsLabel, $"Canvas size {dimsText}");
+            AutomationProperties.SetAutomationId(dimsLabel, "PreviewCanvasDimensions");
+            panel.Children.Add(dimsLabel);
+        }
 
         return new Border
         {
@@ -394,6 +428,138 @@ internal sealed class PreviewSurface
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(8, 0, 0, 8),
         };
+    }
+
+    private static readonly double[] ZoomPresets = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0 };
+
+    private void ShowZoomFlyout(FrameworkElement anchor)
+    {
+        var body = new StackPanel { Spacing = 2, MinWidth = 148 };
+
+        var inputRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var input = new TextBox
+        {
+            Text = $"{Math.Round(_scroll.ZoomFactor * 100):0}",
+            PlaceholderText = "Zoom %",
+            FontSize = 12,
+            MinHeight = 28,
+            Padding = new Thickness(6, 4, 6, 4),
+        };
+        AutomationProperties.SetName(input, "Custom zoom percentage");
+        AutomationProperties.SetAutomationId(input, "PreviewZoomCustomInput");
+        input.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter)
+            {
+                if (ZoomMath.TryParseZoomPercent(input.Text, MinZoom, MaxZoom, out double factor))
+                {
+                    ChangeZoom(factor, null, keepFit: false);
+                    _zoomFlyout.Hide();
+                }
+                e.Handled = true;
+            }
+            else if (e.Key == VirtualKey.Escape)
+            {
+                _zoomFlyout.Hide();
+                e.Handled = true;
+            }
+        };
+        Grid.SetColumn(input, 0);
+
+        var pct = new TextBlock
+        {
+            Text = "%",
+            FontSize = 12,
+            Opacity = 0.75,
+            Margin = new Thickness(6, 0, 2, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(pct, 1);
+
+        inputRow.Children.Add(input);
+        inputRow.Children.Add(pct);
+        body.Children.Add(inputRow);
+
+        body.Children.Add(MakeZoomPresetButton("Fit to view", isCurrent: _fitMode, enabled: true, onClick: () =>
+        {
+            ApplyFit();
+            _zoomFlyout.Hide();
+        }));
+
+        bool canFitSelection = _designMode && _selected != null && !_selectedHidden;
+        body.Children.Add(MakeZoomPresetButton("Fit selection", isCurrent: false, enabled: canFitSelection, onClick: () =>
+        {
+            FitSelection();
+            _zoomFlyout.Hide();
+        }));
+
+        body.Children.Add(new Border
+        {
+            Height = 1,
+            Margin = new Thickness(0, 4, 0, 4),
+            Background = new SolidColorBrush(Color.FromArgb(0x30, 0x80, 0x80, 0x80)),
+        });
+
+        double currentZoom = _scroll.ZoomFactor;
+        foreach (double preset in ZoomPresets)
+        {
+            double z = preset;
+            bool isCurrent = !_fitMode && Math.Abs(currentZoom - z) < 0.01;
+            body.Children.Add(MakeZoomPresetButton($"{Math.Round(z * 100):0}%", isCurrent, enabled: true, onClick: () =>
+            {
+                Point? pt = Math.Abs(z - 1.0) < 0.001 ? new Point(0, 0) : null;
+                ChangeZoom(z, pt, keepFit: false);
+                _zoomFlyout.Hide();
+            }));
+        }
+
+        _zoomFlyout.Content = body;
+        _zoomFlyout.ShowAt(anchor);
+        input.Focus(FocusState.Programmatic);
+        input.SelectAll();
+    }
+
+    private static Button MakeZoomPresetButton(string label, bool isCurrent, bool enabled, Action onClick)
+    {
+        var b = new Button
+        {
+            Content = isCurrent ? "\u2713  " + label : "    " + label,
+            FontSize = 12,
+            FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(6, 4, 8, 4),
+            IsEnabled = enabled,
+        };
+        b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    private void FitSelection()
+    {
+        if (_selected == null || _selectedHidden) { return; }
+        try
+        {
+            var pt = _selected.TransformToVisual(_board).TransformPoint(new Point(0, 0));
+            double w = _selected.ActualWidth, h = _selected.ActualHeight;
+            if (w <= 0 || h <= 0) { return; }
+
+            double vw = _scroll.ViewportWidth > 0 ? _scroll.ViewportWidth : _artboard.ActualWidth;
+            double vh = _scroll.ViewportHeight > 0 ? _scroll.ViewportHeight : _artboard.ActualHeight;
+            var (zoom, offX, offY) = ZoomMath.FitRectView(pt.X, pt.Y, w, h, vw, vh, _canvasW, _canvasH, MinZoom, MaxZoom);
+
+            CancelRestore();
+            _fitMode = false;
+            _fitTargetZoom = double.NaN;
+            _scroll.ChangeView(offX, offY, (float)zoom, true);
+            UpdateZoomLabel(zoom);
+        }
+        catch (Exception ex) { App.Log("FitSelection failed: " + ex.Message); }
     }
 
     private Button MakeZoomButton(string glyph, string tooltip, string automationId)
@@ -606,6 +772,11 @@ internal sealed class PreviewSurface
             double step = delta > 0 ? 1.15 : 1.0 / 1.15;
             ChangeZoom(_scroll.ZoomFactor * step, pp.Position, keepFit: false);
         }
+        else if (pp.Properties.IsHorizontalMouseWheel)
+        {
+            // Horizontal trackpad/tilt wheel: positive delta scrolls right.
+            _scroll.ChangeView(_scroll.HorizontalOffset + delta, null, null, true);
+        }
         else if ((mods & VirtualKeyModifiers.Shift) != 0 || (_scroll.ScrollableHeight <= 0 && _scroll.ScrollableWidth > 0))
         {
             // BB-030: with only horizontal overflow, the plain wheel scrolls sideways instead of doing nothing.
@@ -669,7 +840,7 @@ internal sealed class PreviewSurface
 
         e.Handled = true; // consume the click so it never reaches the live content
         var cp = e.GetCurrentPoint(_artboard);
-        if (cp.Properties.IsMiddleButtonPressed)
+        if (cp.Properties.IsMiddleButtonPressed || (cp.Properties.IsLeftButtonPressed && IsSpaceHeld()))
         {
             BeginPan(e, cp.Position);
             return;
@@ -681,6 +852,10 @@ internal sealed class PreviewSurface
             BeginPan(e, cp.Position);
         }
     }
+
+    private static bool IsSpaceHeld() =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Space)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
     // ---- drag-pan (BB-030) ---------------------------------------------------
     // Middle-drag anywhere, or left-drag from empty canvas, scrolls the zoomed view. The scroll offsets are in
@@ -828,6 +1003,7 @@ internal sealed class PreviewSurface
                 var bounds = DrawAdorner(fe);
                 var payload = BuildPayload(fe, bounds);
                 _selectedPayload = payload;
+                UpdateSelectionTag(payload);
                 PositionSelectionTag(bounds);
                 PropsRefreshed?.Invoke(payload);
             }
@@ -848,6 +1024,8 @@ internal sealed class PreviewSurface
         Y = bounds.Y,
         W = bounds.Width,
         H = bounds.Height,
+        ActualW = fe.ActualWidth,
+        ActualH = fe.ActualHeight,
         Path = PathForElement(fe),
         Props = PreviewInspector.Describe(fe),
     };
@@ -951,6 +1129,12 @@ internal sealed class PreviewSurface
         {
             _scroll.ChangeView(_panFromX - (pt.X - start.X), _panFromY - (pt.Y - start.Y), null, true);
             e.Handled = true;
+            return;
+        }
+
+        if (IsSpaceHeld() && CanPan)
+        {
+            _hoverOutline.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -1485,7 +1669,7 @@ internal sealed class PreviewSurface
 
     // ---- selection tag + properties flyout inside the previewer (#1, #4) ----
 
-    /// <summary>Sets the selection tag's type/name text from the current selection payload.</summary>
+    /// <summary>Sets the selection tag's type/name/size text from the current selection payload.</summary>
     private void UpdateSelectionTag(DesignSelectionPayload p)
     {
         _lastChromeLayout = null;
@@ -1493,6 +1677,10 @@ internal sealed class PreviewSurface
         bool hasName = !string.IsNullOrEmpty(p.Name);
         _tagName.Text = hasName ? p.Name! : string.Empty;
         _tagName.Visibility = hasName ? Visibility.Visible : Visibility.Collapsed;
+
+        var dims = ZoomMath.FormatDimensions(p.ActualW, p.ActualH);
+        _tagSize.Text = dims;
+        _tagSize.Visibility = (!_selectedHidden && !string.IsNullOrEmpty(dims)) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Floats the selection tag at the selection's top-left, just above it (drops inside if no room).</summary>
@@ -1504,6 +1692,7 @@ internal sealed class PreviewSurface
             {
                 _tagHidden.Visibility = _selectedHidden ? Visibility.Visible : Visibility.Collapsed;
             }
+            _tagSize.Visibility = (!_selectedHidden && !string.IsNullOrEmpty(_tagSize.Text)) ? Visibility.Visible : Visibility.Collapsed;
 
             _selectionTag.Visibility = Visibility.Visible;
             _selectionTag.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));

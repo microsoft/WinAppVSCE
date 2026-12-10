@@ -39,6 +39,7 @@ namespace WinUIXamlPreview.UI
         private readonly ProgressBar _progress;
         private DispatcherTimer? _autoHide;
         private Action? _onAction;
+        private Action? _onTextClick;
 
         public event EventHandler? Dismissed;
 
@@ -77,6 +78,7 @@ namespace WinUIXamlPreview.UI
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 6, 8, 6),
             };
+            _text.MouseLeftButtonUp += (_, __) => _onTextClick?.Invoke();
             Grid.SetColumn(_text, 1);
             grid.Children.Add(_text);
 
@@ -115,7 +117,9 @@ namespace WinUIXamlPreview.UI
             string? actionText = null,
             Action? onAction = null,
             bool dismissible = true,
-            TimeSpan? autoHide = null)
+            TimeSpan? autoHide = null,
+            Action? onTextClick = null,
+            string? textToolTip = null)
         {
             _autoHide?.Stop();
             Severity = severity;
@@ -130,7 +134,10 @@ namespace WinUIXamlPreview.UI
             }
 
             var full = string.IsNullOrEmpty(message) ? title : title + ": " + message;
-            _text.ToolTip = full;
+            _onTextClick = onTextClick;
+            _text.Cursor = onTextClick != null ? Cursors.Hand : Cursors.Arrow;
+            _text.TextDecorations = null;
+            _text.ToolTip = textToolTip ?? full;
             AutomationProperties.SetName(this, full);
             PreviewChrome.Announce(_text, full, severity == BannerSeverity.Error || severity == BannerSeverity.Warning);
 
@@ -172,6 +179,8 @@ namespace WinUIXamlPreview.UI
             _autoHide?.Stop();
             _progress.IsIndeterminate = false;
             _onAction = null;
+            _onTextClick = null;
+            _text.Cursor = Cursors.Arrow;
             Visibility = Visibility.Collapsed;
         }
     }

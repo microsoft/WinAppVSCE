@@ -285,6 +285,23 @@ namespace Surface.Tests
             Check("SameChromeLayout detects viewport height change", !ZoomMath.SameChromeLayout(10, 20, 100, 40, 800, 600, 10, 20, 100, 40, 800, 566));
             Check("SameChromeLayout NaN forces reflow", !ZoomMath.SameChromeLayout(double.NaN, 20, 100, 40, 800, 600, 10, 20, 100, 40, 800, 600));
 
+            // Selection chip & canvas dimension formatting + custom zoom parsing + Fit selection.
+            Eq("FormatDimensions rounds whole DIP", "320\u00d748", ZoomMath.FormatDimensions(319.6, 48.2));
+            Eq("FormatDimensions zero -> empty", "", ZoomMath.FormatDimensions(0, 48));
+            Eq("FormatDimensions NaN -> empty", "", ZoomMath.FormatDimensions(double.NaN, 48));
+
+            Check("TryParseZoomPercent plain number", ZoomMath.TryParseZoomPercent("125", 0.1, 8.0, out double z1) && Math.Abs(z1 - 1.25) < 0.001);
+            Check("TryParseZoomPercent with % and spaces", ZoomMath.TryParseZoomPercent(" 75 % ", 0.1, 8.0, out double z2) && Math.Abs(z2 - 0.75) < 0.001);
+            Check("TryParseZoomPercent clamps high", ZoomMath.TryParseZoomPercent("1500%", 0.1, 8.0, out double z3) && Math.Abs(z3 - 8.0) < 0.001);
+            Check("TryParseZoomPercent clamps low", ZoomMath.TryParseZoomPercent("2", 0.1, 8.0, out double z4) && Math.Abs(z4 - 0.1) < 0.001);
+            Check("TryParseZoomPercent rejects invalid", !ZoomMath.TryParseZoomPercent("abc", 0.1, 8.0, out _));
+            Check("TryParseZoomPercent rejects non-positive", !ZoomMath.TryParseZoomPercent("0", 0.1, 8.0, out _));
+
+            var fitSel = ZoomMath.FitRectView(400, 200, 200, 100, 800, 600, 1280, 800, 0.1, 8.0);
+            Check("FitRectView zooms element to ~80% of viewport", Math.Abs(fitSel.Zoom - 3.2) < 0.01);
+            Check("FitRectView centers element horizontally", Math.Abs(fitSel.OffsetX - (500 * 3.2 - 400)) < 1.0);
+            Check("FitRectView centers element vertically", Math.Abs(fitSel.OffsetY - (250 * 3.2 - 300)) < 1.0);
+
             // SF6: an unreadable PDB means no symbols, not a failed load.
             var pdb = Path.Combine(Path.GetTempPath(), "p3-" + Guid.NewGuid().ToString("N") + ".pdb");
             File.WriteAllBytes(pdb, new byte[] { 1, 2, 3 });

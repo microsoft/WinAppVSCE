@@ -79,5 +79,12 @@ internal static partial class Program
         Eq("top margin: line 1 capped to 1 line", 18.0, CaretSyncGuard.TopRevealMargin(18.0, 600.0, lineNumber: 1));
         Eq("top margin: short viewport capped to 25%", 25.0, CaretSyncGuard.TopRevealMargin(18.0, 100.0, lineNumber: 10));
         Eq("top margin: invalid line height -> 0", 0.0, CaretSyncGuard.TopRevealMargin(0.0, 600.0, lineNumber: 10));
+
+        // ---- error banner line/column clamping (1-based -> 0-based) ----
+        int[] lengths = { 20, 10, 5 };
+        Eq("line/col: in range", (1, 4), CaretSyncGuard.ClampLineColumn(3, 2, 5, i => lengths[i]));
+        Eq("line/col: line past EOF clamps to last line", (2, 5), CaretSyncGuard.ClampLineColumn(3, 99, 50, i => lengths[i]));
+        Eq("line/col: zero/negative clamps to (0,0)", (0, 0), CaretSyncGuard.ClampLineColumn(3, 0, -2, i => lengths[i]));
+        Eq("line/col: empty doc -> (0,0)", (0, 0), CaretSyncGuard.ClampLineColumn(0, 5, 5, _ => 0));
     }
 }
