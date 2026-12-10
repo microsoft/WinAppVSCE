@@ -675,19 +675,11 @@ export class DevToolsPanel {
             const generation = ++this.focusGeneration;
             // As the native window does, Just my XAML moves focus on a template part to the element the app wrote.
             if (this.authoredOnly && !this.rawFallback && !findTreeNode(this.lastTree, focus.handle)) {
-                void this.followFocusToAuthored(client, focus as { handle: string; type?: string }, generation)
+                void this.followFocusToAuthored(client, focus as { handle: string; type?: string; name?: string }, generation)
                     .catch(error => this.reportError(error));
                 return;
             }
-            this.selectedHandle = focus.handle;
-            // The engine names the element; a tree row is the fallback for builds that don't.
-            const node = findTreeNode(this.lastTree, focus.handle);
-            this.post({
-                type: 'focusChanged',
-                handle: focus.handle,
-                label: elementLabel(focus.type || node?.type, focus.name || node?.name),
-            });
-            void this.loadProperties(focus.handle);
+            this.showFocused(focus as { handle: string; type?: string; name?: string });
         });
 
         // The app closed (or dropped DevTools), so its panel closes with it.
@@ -944,7 +936,21 @@ export class DevToolsPanel {
     }
 
     /** Selects the nearest element in the shown tree above a focused element it hides, or says there is none. */
-    private async followFocusToAuthored(client: DevToolsClient, focus: { handle: string; type?: string }, generation: number): Promise<void> {
+    private showFocused(focus: { handle: string; type?: string; name?: string }): void {
+        this.selectedHandle = focus.handle;
+        // The engine names the element; a tree row is the fallback for builds that don't.
+        const node = findTreeNode(this.lastTree, focus.handle);
+        this.post({
+            type: 'focusChanged',
+            handle: focus.handle,
+            label: elementLabel(focus.type || node?.type, focus.name || node?.name),
+        });
+        void this.loadProperties(focus.handle);
+    }
+
+    private async followFocusToAuthored(
+        client: DevToolsClient, focus: { handle: string; type?: string; name?: string }, generation: number,
+    ): Promise<void> {
         if (this.fullTreeForFocus?.revision !== this.treeRevision) {
             const revision = this.treeRevision;
             const result = await client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
@@ -953,7 +959,10 @@ export class DevToolsPanel {
             this.fullTreeForFocus = { revision, nodes: normalizeEnumerateResult(result) };
         }
         if (generation !== this.focusGeneration || !this.focusTracking || this.disposed) { return; }
-        const ancestors = pathTo(this.fullTreeForFocus.nodes, focus.handle)?.slice(0, -1).reverse() ?? [];
+        const path = pathTo(this.fullTreeForFocus.nodes, focus.handle);
+        // Not in the tree at all (a popup the tree doesn't list): select it as is, as the native window does.
+        if (!path) { this.showFocused(focus); return; }
+        const ancestors = path.slice(0, -1).reverse();
         const target = ancestors.find(node => findTreeNode(this.lastTree, node.handle));
         const scope = this.reactorPresent ? 'your code' : 'your XAML';
         const focused = elementLabel(focus.type, undefined) ?? 'an element';
