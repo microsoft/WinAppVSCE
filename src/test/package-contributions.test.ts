@@ -277,4 +277,21 @@ describe('package.json contributions', () => {
 			assert.equal(properties[option.key], undefined, `${option.key} should not be offered in launch.json`);
 		}
 	});
+
+	// Catches a new command, setting, or launch.json field that ships without user docs.
+	it('documents every command, setting, and launch.json field in the README', () => {
+		const readme = fs.readFileSync(path.resolve(__dirname, '..', '..', 'README.md'), 'utf8');
+		const undocumented = [
+			...manifest.contributes.commands
+				.filter((command: { title: string }) => !readme.includes(command.title))
+				.map((command: { command: string; title: string }) => `command ${command.command} ("${command.title}")`),
+			...Object.keys(manifest.contributes.configuration.properties)
+				.filter(key => !readme.includes(key))
+				.map(key => `setting ${key}`),
+			...Object.keys(manifest.contributes.debuggers[0].configurationAttributes.launch.properties)
+				.filter(key => !readme.includes(`\`${key}\``))
+				.map(key => `launch.json field \`${key}\``),
+		];
+		assert.deepEqual(undocumented, [], 'Add these to README.md');
+	});
 });
