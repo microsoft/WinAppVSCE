@@ -796,12 +796,15 @@ namespace WinUIXamlPreview.Editor
             }
         }
 
-        // Scroll the selected element to the top of the editor viewport without dragging sideways to fit a long
-        // attribute list: when the start column fits in the viewport from the left edge, snap back to it.
+        // Scroll the selected element near the top of the editor viewport (leaving a 2-line top margin)
+        // without dragging sideways to fit a long attribute list: when the start column fits in the viewport
+        // from the left edge, snap back to it.
         private void RevealTagStart(SnapshotPoint start)
         {
             _textView.ViewScroller.EnsureSpanVisible(new SnapshotSpan(start, 0), EnsureSpanVisibleOptions.MinimumScroll);
-            _textView.DisplayTextLineContainingBufferPosition(start, 0.0, ViewRelativePosition.Top);
+            int lineNumber = start.GetContainingLine().LineNumber;
+            double topMargin = CaretSyncGuard.TopRevealMargin(_textView.LineHeight, _textView.ViewportHeight, lineNumber);
+            _textView.DisplayTextLineContainingBufferPosition(start, topMargin, ViewRelativePosition.Top);
             try
             {
                 var line = _textView.GetTextViewLineContainingBufferPosition(start);

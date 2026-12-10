@@ -72,5 +72,12 @@ internal static partial class Program
         Eq("clamp: end past length", (5, 10), CaretSyncGuard.Clamp(5, 50, 10));
         Eq("clamp: both past length", (10, 10), CaretSyncGuard.Clamp(40, 50, 10));
         Eq("clamp: inverted", (7, 7), CaretSyncGuard.Clamp(7, 3, 10));
+
+        // ---- top reveal margin when scrolling editor to a selected element ----
+        Eq("top margin: 2 lines of context", 36.0, CaretSyncGuard.TopRevealMargin(18.0, 600.0, lineNumber: 10));
+        Eq("top margin: line 0 stays flush at top", 0.0, CaretSyncGuard.TopRevealMargin(18.0, 600.0, lineNumber: 0));
+        Eq("top margin: line 1 capped to 1 line", 18.0, CaretSyncGuard.TopRevealMargin(18.0, 600.0, lineNumber: 1));
+        Eq("top margin: short viewport capped to 25%", 25.0, CaretSyncGuard.TopRevealMargin(18.0, 100.0, lineNumber: 10));
+        Eq("top margin: invalid line height -> 0", 0.0, CaretSyncGuard.TopRevealMargin(0.0, 600.0, lineNumber: 10));
     }
 }

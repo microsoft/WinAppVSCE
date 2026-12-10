@@ -76,6 +76,27 @@ namespace WinUIXamlPreview.Editor
             return (start, end);
         }
 
+        /// <summary>
+        /// Pixel offset from the top of the editor viewport when revealing a selected element: keeps up to
+        /// <paramref name="contextLines"/> lines of context above it, capped at the line's 0-based index (so line 0
+        /// stays flush at the top without blank overscroll) and at 25% of the viewport height.
+        /// </summary>
+        public static double TopRevealMargin(double lineHeight, double viewportHeight, int lineNumber, int contextLines = 2)
+        {
+            if (lineNumber <= 0 || contextLines <= 0 || double.IsNaN(lineHeight) || double.IsInfinity(lineHeight) || lineHeight <= 0)
+            {
+                return 0.0;
+            }
+
+            double margin = lineHeight * Math.Min(contextLines, lineNumber);
+            if (!double.IsNaN(viewportHeight) && !double.IsInfinity(viewportHeight) && viewportHeight > 0)
+            {
+                margin = Math.Min(margin, viewportHeight * 0.25);
+            }
+
+            return Math.Max(0.0, margin);
+        }
+
         private sealed class Scope : IDisposable
         {
             private CaretSyncGuard? _owner;

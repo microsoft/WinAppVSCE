@@ -1245,13 +1245,16 @@ internal sealed class RenderHost
             stage.Children.Add(newRoot);
             if (previous is not null)
             {
-                previous.SelectionChanged -= OnDesignSelectionChanged;
-                previous.PropsRefreshed -= OnDesignPropsRefreshed;
                 previous.ViewStateChanged -= OnDesignViewStateChanged;
             }
             _design = design;
             host.UpdateLayout();
             await PumpFramesAsync(4);
+            if (previous is not null)
+            {
+                previous.SelectionChanged -= OnDesignSelectionChanged;
+                previous.PropsRefreshed -= OnDesignPropsRefreshed;
+            }
             if (staged)
             {
                 newRoot.Opacity = 1;
@@ -1437,8 +1440,15 @@ internal sealed class RenderHost
             {
                 tcs.TrySetResult();
             }
-            await tcs.Task;
-            await Task.Delay(16); // ~1 frame @ 60Hz
+
+            // Yield through a Low-priority turn when idle, but cap the wait: pages with continuous
+            // animations/charts or active pointer/resize traffic can starve Low-priority callbacks
+            // indefinitely and freeze live re-hosts.
+            var completed = await Task.WhenAny(tcs.Task, Task.Delay(50));
+            if (completed == tcs.Task)
+            {
+                await Task.Delay(16); // ~1 frame @ 60Hz
+            }
         }
     }
 
