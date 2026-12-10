@@ -9,16 +9,21 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write  # push the bump branch
-  issues: write
+  contents: read
 
 concurrency:
   group: cli-version-bump
   cancel-in-progress: false
 
 jobs:
-  bump:
+  # Runs the new CLI, so it only gets a read-only token.
+  test:
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      branch: ${{ steps.check.outputs.branch }}
+      pinned: ${{ steps.check.outputs.pinned }}
+      tests: ${{ steps.tests.outcome }}
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,7 +75,7 @@ jobs:
       run: |
         [IO.File]::WriteAllText("$PWD/cli-version.json", "{`n  `"releaseTag`": `"$env:TAG`"`n}`n")
 
-    # The token is only given to the CLI download, never to npm install scripts or tests.
+    # Only the download gets a token; npm install scripts and tests don't.
     - name: Download the new CLI
       id: download
       if: steps.check.outputs.tag
@@ -95,21 +100,35 @@ jobs:
         npm run test:unit 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/unit.log"
         exit $LASTEXITCODE
 
+  # Never runs the downloaded CLI, so it can hold the write token.
+  publish:
+    needs: test
+    if: needs.test.outputs.tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # push the bump branch
+      issues: write
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
     - name: Push the branch and open an issue
-      if: steps.check.outputs.tag
       shell: pwsh
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        TAG: ${{ steps.check.outputs.tag }}
-        PINNED: ${{ steps.check.outputs.pinned }}
-        BRANCH: ${{ steps.check.outputs.branch }}
-        TESTS: ${{ steps.tests.outcome }}
+        TAG: ${{ needs.test.outputs.tag }}
+        PINNED: ${{ needs.test.outputs.pinned }}
+        BRANCH: ${{ needs.test.outputs.branch }}
+        TESTS: ${{ needs.test.outputs.tests }}
         REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
         git switch -c $env:BRANCH
+        [IO.File]::WriteAllText("$PWD/cli-version.json", "{`n  `"releaseTag`": `"$env:TAG`"`n}`n")
         git add cli-version.json
         git commit -m "Bump WinApp CLI to $env:TAG"
         git push "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git" $env:BRANCH

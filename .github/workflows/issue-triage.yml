@@ -100,7 +100,8 @@ jobs:
             const missing = isBug ? list(result.missing).filter(m => Object.hasOwn(MISSING, m)) : [];
             const related = list(result.related).map(Number).filter(n => openNumbers.has(n)).slice(0, 3);
 
-            const labels = [...areas, ...(missing.length ? ['needs-author-response'] : [])];
+            // Not needs-author-response: stale-issues.yml closes those, so a maintainer confirms first.
+            const labels = areas;
             if (labels.length) {
               await github.rest.issues.addLabels({ owner, repo, issue_number, labels });
               core.info(`Labels: ${labels.join(', ')}`);
