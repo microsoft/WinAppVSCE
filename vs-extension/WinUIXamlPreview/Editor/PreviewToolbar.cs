@@ -27,7 +27,9 @@ namespace WinUIXamlPreview.Editor
     {
         private readonly PreviewControl _preview;
         private Button? _dtdButton;
-        private Button? _selectButton;
+        private RadioButton? _selectModeButton;
+        private RadioButton? _interactModeButton;
+        private bool _updatingModeButtons;
         private Button? _themeButton;
         private Button? _sizeButton;
         private DockPanel? _toolbarBar;
@@ -53,7 +55,7 @@ namespace WinUIXamlPreview.Editor
         {
             try
             {
-                SetButton(_selectButton, SelectMoniker(), SelectLabel(), SelectTooltip());
+                SyncModeButtons();
                 SetMenuButton(_themeButton, KnownMonikers.DarkTheme, ThemeLabel(), ThemeTooltip(), BuildThemeMenu());
                 SetMenuButton(_sizeButton, KnownMonikers.Monitor, SizeLabel(), SizeTooltip(), BuildSizeMenu());
                 SetButton(_dtdButton, DtdMoniker(), DtdLabel(), DtdTooltip());
@@ -63,7 +65,10 @@ namespace WinUIXamlPreview.Editor
 
         public FrameworkElement Element { get; }
 
-        internal string? SelectLabelState => _selectButton != null ? AutomationProperties.GetName(_selectButton) : null;
+        internal string? SelectLabelState =>
+            _selectModeButton?.IsChecked == true ? "Select"
+            : _interactModeButton?.IsChecked == true ? "Interact"
+            : null;
         internal string? ThemeLabelState => _themeButton != null ? AutomationProperties.GetName(_themeButton) : null;
         internal string? SizeLabelState => _sizeButton != null ? AutomationProperties.GetName(_sizeButton) : null;
         internal string? DtdLabelState => _dtdButton != null ? AutomationProperties.GetName(_dtdButton) : null;
@@ -107,7 +112,7 @@ namespace WinUIXamlPreview.Editor
             };
 
             var reload = MakeButton(KnownMonikers.Refresh, "Reload", "Re-render the preview", OnReloadClick, "PreviewReloadButton");
-            _selectButton = MakeButton(SelectMoniker(), SelectLabel(), SelectTooltip(), OnToggleSelectClick, "PreviewSelectToggle", () => PreviewOptions.DesignMode);
+            var modeSwitch = BuildModeSwitch();
             var properties = MakeButton(KnownMonikers.Property, "Properties", "Show the design-time Properties panel", OnPropertiesClick, "PreviewPropertiesButton");
             _themeButton = MakeMenuButton(KnownMonikers.DarkTheme, ThemeLabel(), ThemeTooltip(), "PreviewThemeButton", BuildThemeMenu());
             _sizeButton = MakeMenuButton(KnownMonikers.Monitor, SizeLabel(), SizeTooltip(), "PreviewSizeButton", BuildSizeMenu());
@@ -116,7 +121,7 @@ namespace WinUIXamlPreview.Editor
             _toolbarGroups.Add(new List<ToolbarItem> { new ToolbarItem(reload, 9, () => MakeOverflowCommand(KnownMonikers.Refresh, "Reload", OnReloadClick, "PreviewOverflowReload")) });
             _toolbarGroups.Add(new List<ToolbarItem>
             {
-                new ToolbarItem(_selectButton, 8, () => MakeOverflowCommand(SelectMoniker(), SelectLabel(), OnToggleSelectClick, "PreviewOverflowSelect")),
+                new ToolbarItem(modeSwitch, 8, () => MakeOverflowSubmenu(SelectMoniker(), "Mode: " + SelectLabel(), BuildModeMenu(), "PreviewOverflowSelect")),
                 new ToolbarItem(properties, 5, () => MakeOverflowCommand(KnownMonikers.Property, "Properties", OnPropertiesClick, "PreviewOverflowProperties")),
             });
             _toolbarGroups.Add(new List<ToolbarItem>
@@ -263,6 +268,15 @@ namespace WinUIXamlPreview.Editor
 
         private void SetLabelVisible(FrameworkElement element, bool visible)
         {
+            if (element is Border { Child: Panel container })
+            {
+                foreach (var child in container.Children.OfType<FrameworkElement>())
+                {
+                    SetLabelVisible(child, visible);
+                }
+                return;
+            }
+
             if (element is ContentControl { Content: Panel panel })
             {
                 foreach (var tb in panel.Children.OfType<TextBlock>().Where(t => Equals(t.Tag, ButtonLabelTag)))
@@ -448,7 +462,7 @@ namespace WinUIXamlPreview.Editor
         }
 
         // VS-authentic themed icon (CrispImage + KnownMonikers) + optional text label.
-        private static FrameworkElement BuildButtonContent(ImageMoniker moniker, string label)
+        private static FrameworkElement BuildButtonContent(ImageMoniker moniker, string label, bool inheritForeground = false)
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             panel.Children.Add(new CrispImage
@@ -468,7 +482,10 @@ namespace WinUIXamlPreview.Editor
                     VerticalAlignment = VerticalAlignment.Center,
                     Tag = ButtonLabelTag,
                 };
-                tb.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
+                if (!inheritForeground)
+                {
+                    tb.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
+                }
                 panel.Children.Add(tb);
             }
             return panel;
@@ -866,28 +883,187 @@ namespace WinUIXamlPreview.Editor
         }
 
 
-        // ---- select / interact toggle -------------------------------------
+        // ---- select / interact segmented switch -----------------------------
         //
-        // Flips the preview surface between SELECT (click an element to select + inspect it — the WPF/Blend
-        // previewer behavior) and INTERACT (clicks reach the running content). Applied live by the surface
-        // with no re-render (plan §41). Selecting an element populates the Properties panel.
+        // Two-segment pill ([ Select | Interact ]) so the active mode is always unmistakable: SELECT clicks
+        // highlight and inspect elements in the Properties panel; INTERACT sends clicks to the live app.
+        // Applied live by the surface with no re-render.
+
+        private static Style? _segmentedButtonStyle;
+        private static Style SegmentedButtonStyle => _segmentedButtonStyle ??= BuildSegmentedButtonStyle();
+
+        private static Style BuildSegmentedButtonStyle()
+        {
+            var style = new Style(typeof(RadioButton));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, Brushes.Transparent));
+            style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+            style.Setters.Add(new Setter(UIElement.SnapsToDevicePixelsProperty, true));
+
+            var template = new ControlTemplate(typeof(RadioButton));
+            var border = new FrameworkElementFactory(typeof(Border), "Bd");
+            border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+            border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+            border.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
+            border.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
+
+            var content = new FrameworkElementFactory(typeof(ContentPresenter), "Cp");
+            content.SetValue(FrameworkElement.MarginProperty, new TemplateBindingExtension(Control.PaddingProperty));
+            content.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            content.SetValue(UIElement.OpacityProperty, 0.72);
+            border.AppendChild(content);
+            template.VisualTree = border;
+
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarHoverBrushKey), "Bd"));
+            hover.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarMenuBorderBrushKey), "Bd"));
+            hover.Setters.Add(new Setter(UIElement.OpacityProperty, 1.0, "Cp"));
+            template.Triggers.Add(hover);
+
+            var keyboardFocus = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
+            keyboardFocus.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarHoverBrushKey), "Bd"));
+            keyboardFocus.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarMenuBorderBrushKey), "Bd"));
+            keyboardFocus.Setters.Add(new Setter(UIElement.OpacityProperty, 1.0, "Cp"));
+            template.Triggers.Add(keyboardFocus);
+
+            var selected = new Trigger { Property = System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, Value = true };
+            selected.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarSelectedBrushKey), "Bd"));
+            selected.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarSelectedBorderBrushKey), "Bd"));
+            selected.Setters.Add(new Setter(TextElement.ForegroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarTextSelectedBrushKey), "Bd"));
+            selected.Setters.Add(new Setter(UIElement.OpacityProperty, 1.0, "Cp"));
+            template.Triggers.Add(selected);
+
+            var hoverSelected = new MultiTrigger();
+            hoverSelected.Conditions.Add(new System.Windows.Condition(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true));
+            hoverSelected.Conditions.Add(new System.Windows.Condition(UIElement.IsMouseOverProperty, true));
+            hoverSelected.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarHoverOverSelectedBrushKey), "Bd"));
+            hoverSelected.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarSelectedBorderBrushKey), "Bd"));
+            hoverSelected.Setters.Add(new Setter(UIElement.OpacityProperty, 1.0, "Cp"));
+            template.Triggers.Add(hoverSelected);
+
+            var pressed = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
+            pressed.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarMouseDownBackgroundBeginBrushKey), "Bd"));
+            pressed.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarSelectedBorderBrushKey), "Bd"));
+            pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 1.0, "Cp"));
+            template.Triggers.Add(pressed);
+
+            var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45, "Bd"));
+            template.Triggers.Add(disabled);
+
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            return style;
+        }
+
+        private FrameworkElement BuildModeSwitch()
+        {
+            var groupName = "PreviewMode_" + Guid.NewGuid().ToString("N");
+            _selectModeButton = MakeModeSegment(
+                KnownMonikers.Select, "Select",
+                "Select mode — click an element in the preview to select and inspect it",
+                "PreviewSelectModeButton", groupName, designMode: true);
+            _selectModeButton.Margin = new Thickness(0, 0, 1, 0);
+
+            _interactModeButton = MakeModeSegment(
+                KnownMonikers.Cursor, "Interact",
+                "Interact mode — clicks and typing go directly to the live preview",
+                "PreviewInteractModeButton", groupName, designMode: false);
+
+            SyncModeButtons();
+
+            var panel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            panel.Children.Add(_selectModeButton);
+            panel.Children.Add(_interactModeButton);
+
+            var pill = new Border
+            {
+                Child = panel,
+                CornerRadius = new CornerRadius(4),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(1),
+                Margin = new Thickness(0, 1, 2, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+                SnapsToDevicePixels = true,
+            };
+            pill.SetResourceReference(Border.BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
+            pill.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.CommandBarMenuBorderBrushKey);
+            AutomationProperties.SetAutomationId(pill, "PreviewModeSwitch");
+            AutomationProperties.SetName(pill, "Preview interaction mode");
+            return pill;
+        }
+
+        private RadioButton MakeModeSegment(ImageMoniker moniker, string label, string tooltip, string automationId, string groupName, bool designMode)
+        {
+            var rb = new RadioButton
+            {
+                Style = SegmentedButtonStyle,
+                GroupName = groupName,
+                ToolTip = tooltip,
+                Padding = new Thickness(6, 0, 7, 0),
+                MinWidth = 0,
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+                Content = BuildButtonContent(moniker, label, inheritForeground: true),
+            };
+            PreviewChrome.KeyboardOnlyFocus(rb);
+            rb.SetResourceReference(Control.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
+            AutomationProperties.SetName(rb, label);
+            AutomationProperties.SetAutomationId(rb, automationId);
+            rb.Checked += (s, e) => OnModeSegmentChecked(designMode);
+            return rb;
+        }
+
+        private void SyncModeButtons()
+        {
+            _updatingModeButtons = true;
+            try
+            {
+                var design = PreviewOptions.DesignMode;
+                if (_selectModeButton != null) { _selectModeButton.IsChecked = design; }
+                if (_interactModeButton != null) { _interactModeButton.IsChecked = !design; }
+            }
+            finally
+            {
+                _updatingModeButtons = false;
+            }
+        }
+
+        private void OnModeSegmentChecked(bool designMode)
+        {
+            if (_updatingModeButtons) { return; }
+            ApplyDesignMode(designMode);
+        }
+
+        private void ApplyDesignMode(bool designMode)
+        {
+            try
+            {
+                if (PreviewOptions.DesignMode != designMode)
+                {
+                    _preview.SetDesignMode(designMode);
+                }
+                SyncModeButtons();
+            }
+            catch (Exception ex) { Log.Write("Switch interaction mode failed: " + ex); }
+        }
 
         private static string SelectLabel() => PreviewOptions.DesignMode ? "Select" : "Interact";
 
         private static ImageMoniker SelectMoniker() => PreviewOptions.DesignMode ? KnownMonikers.Select : KnownMonikers.Cursor;
 
-        private static string SelectTooltip() => PreviewOptions.DesignMode
-            ? "Select mode — click an element to select and inspect it (it won't interact). Click to switch to Interact."
-            : "Interact mode — clicks reach the running app. Click to switch to Select (design) mode.";
-
-        private void OnToggleSelectClick(object sender, RoutedEventArgs e)
+        private ContextMenu BuildModeMenu()
         {
-            try
-            {
-                _preview.SetDesignMode(!PreviewOptions.DesignMode);
-                SetButton(_selectButton, SelectMoniker(), SelectLabel(), SelectTooltip());
-            }
-            catch (Exception ex) { Log.Write("Toggle select mode failed: " + ex); }
+            var menu = ThemeMenu(new ContextMenu());
+            var design = PreviewOptions.DesignMode;
+            menu.Items.Add(MakeMenuItem("Select", design, "PreviewModeSelect", (s, e) => ApplyDesignMode(true)));
+            menu.Items.Add(MakeMenuItem("Interact", !design, "PreviewModeInteract", (s, e) => ApplyDesignMode(false)));
+            return menu;
         }
 
         private void OnPropertiesClick(object sender, RoutedEventArgs e)

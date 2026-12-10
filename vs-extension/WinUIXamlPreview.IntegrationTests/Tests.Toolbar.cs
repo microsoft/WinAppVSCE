@@ -57,14 +57,14 @@ namespace WinUIXamlPreview.IntegrationTests
                 WaitFor("off", x => Label(x, _fx.MainPage, "dtdLabel") == "Sample data: Off" && !Opt(x)["designTimeData"]!.GetValue<bool>());
             });
 
-            Run("Toolbar: select toggle switches Select <-> Interact", () =>
+            Run("Toolbar: mode switch flips Select <-> Interact", () =>
             {
                 Fresh();
                 OpenRendered(_fx.MainPage);
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewSelectToggle" });
+                Call("click", new { path = _fx.MainPage, automationId = "PreviewInteractModeButton" });
                 var s = WaitFor("Interact", x => Label(x, _fx.MainPage, "selectLabel") == "Interact");
                 Eq(false, Opt(s)["designMode"]!.GetValue<bool>(), "designMode");
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewSelectToggle" });
+                Call("click", new { path = _fx.MainPage, automationId = "PreviewSelectModeButton" });
                 WaitFor("Select", x => Label(x, _fx.MainPage, "selectLabel") == "Select" && Opt(x)["designMode"]!.GetValue<bool>());
             });
 
@@ -91,7 +91,7 @@ namespace WinUIXamlPreview.IntegrationTests
                 Call("menu", new { path = _fx.SecondPage, button = "PreviewThemeButton", item = "PreviewThemeDark" });
                 Call("menu", new { path = _fx.SecondPage, button = "PreviewSizeButton", item = "PreviewSizeNarrow" });
                 Call("click", new { path = _fx.SecondPage, automationId = "PreviewDtdToggle" });
-                Call("click", new { path = _fx.SecondPage, automationId = "PreviewSelectToggle" });
+                Call("click", new { path = _fx.SecondPage, automationId = "PreviewInteractModeButton" });
                 WaitFor("MainPage labels follow", x => Label(x, _fx.MainPage, "themeLabel") == "Dark"
                                                      && Label(x, _fx.MainPage, "sizeLabel") == "Narrow"
                                                      && Label(x, _fx.MainPage, "dtdLabel") == "Sample data: On"
