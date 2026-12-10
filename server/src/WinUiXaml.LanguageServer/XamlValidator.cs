@@ -342,8 +342,8 @@ internal static partial class XamlValidator
 
     /// <summary>True when an x:Name'd element exists but its type did not resolve, so its members are unknown.</summary>
     private static bool IsUnresolvedNamedElement(TextDocument doc, XamlNode? context, string name, XamlTypeSystem typeSystem) =>
-        XamlSemanticFacts.FindNamedElementInScope(doc, context, name, typeSystem) is not null &&
-        XamlSemanticFacts.ResolveNamedElementTypeInScope(doc, context, name, typeSystem) is null;
+        XamlSemanticFacts.FindBindNamedElement(doc, context, name, typeSystem) is not null &&
+        XamlSemanticFacts.ResolveBindNamedElementType(doc, context, name, typeSystem) is null;
 
     private static Diagnostic Diag(TextDocument doc, TextSpan span, int severity, string code, string message) =>
         new()

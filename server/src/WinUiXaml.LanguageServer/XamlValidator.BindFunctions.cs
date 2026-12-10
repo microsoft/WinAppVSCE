@@ -570,7 +570,7 @@ internal static partial class XamlValidator
             typeSystem.GetBindableMembers(bindRoot, includeRootNonPublic, accessWithin)
                 .Any(m => string.Equals(m.Name, firstName, System.StringComparison.Ordinal));
         if (!isRootMember &&
-            XamlSemanticFacts.ResolveNamedElementTypeInScope(
+            XamlSemanticFacts.ResolveBindNamedElementType(
                 doc,
                 attribute.Parent,
                 segments[0],

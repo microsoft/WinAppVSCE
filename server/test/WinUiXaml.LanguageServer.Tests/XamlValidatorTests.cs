@@ -493,6 +493,45 @@ public class XamlValidatorTests
             d => d.Code == XamlValidator.UnknownBindMemberCode);
     }
 
+    // x:Bind finds an x:Name in an enclosing template's namescope (WinUI BindTestbed outOfScopeBlock).
+    [Theory]
+    [InlineData("outer.Text", false)]
+    [InlineData("Formatter.Format(outer)", false)]
+    [InlineData("outer.Nope", true)]
+    public void BindPath_ResolvesNamesFromEnclosingTemplateScopes(string path, bool invalid)
+    {
+        var xaml = $$"""
+            <Page xmlns="using:TestApp"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:local="using:TestApp"
+                  xmlns:ui="using:Microsoft.UI.Xaml"
+                  xmlns:c="using:Microsoft.UI.Xaml.Controls"
+                  x:Class="TestApp.Page">
+              <ui:DataTemplate x:DataType="local:Child">
+                <ContentHost>
+                  <Child x:Name="outer" />
+                  <ContentHost>
+                    <c:ControlTemplate>
+                      <Child Text="{x:Bind {{path}}, Mode=OneWay}" />
+                    </c:ControlTemplate>
+                  </ContentHost>
+                </ContentHost>
+              </ui:DataTemplate>
+            </Page>
+            """;
+
+        var diagnostics = Validate(xaml);
+        if (invalid)
+        {
+            AssertErrorSurvivesErrorsOnly(diagnostics, XamlValidator.UnknownBindMemberCode);
+        }
+        else
+        {
+            Assert.DoesNotContain(diagnostics, d => d.Code is
+                XamlValidator.UnknownBindMemberCode or XamlValidator.InvalidBindFunctionCode);
+        }
+    }
+
     // Outside a template, a named element beats a same-named page member in function arguments.
     [Fact]
     public void BindFunctionArgument_OnThePagePrefersTheNamedElement()

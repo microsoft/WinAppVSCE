@@ -77,7 +77,7 @@ internal static partial class XamlValidator
             }
             else if (IsLookupIncomplete(bindRoot) ||
                      (castFirst.Length > 0 &&
-                      (XamlSemanticFacts.FindNamedElementInScope(doc, attribute.Parent, castFirst, typeSystem) is not null ||
+                      (XamlSemanticFacts.FindBindNamedElement(doc, attribute.Parent, castFirst, typeSystem) is not null ||
                        typeSystem.GetBindableStaticMembers(bindRoot, pageClass)
                            .Any(m => string.Equals(m.Name, castFirst, System.StringComparison.Ordinal)))))
             {
@@ -192,7 +192,7 @@ internal static partial class XamlValidator
             return;
         }
 
-        if (XamlSemanticFacts.ResolveNamedElementTypeInScope(
+        if (XamlSemanticFacts.ResolveBindNamedElementType(
                 doc,
                 attribute.Parent,
                 segment,
