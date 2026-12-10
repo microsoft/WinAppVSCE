@@ -1,13 +1,14 @@
 ---
 name: cli-bump
-description: Move microsoft/WinAppVSCE to a new WinApp CLI release. Activate for "bump the CLI", "update to winapp CLI v0.9.0", "adopt the new CLI release", or a failing automated "Bump WinApp CLI" PR. Updates cli-version.json, reads the CLI release notes, runs the contract and unit tests, adapts the extension to changed flags or output, and surfaces new CLI features worth exposing. Pushes only with explicit confirmation.
+description: Move microsoft/WinAppVSCE to a new WinApp CLI release. Activate for "bump the CLI", "update to winapp CLI v0.9.0", "adopt the new CLI release", or an automated "Bump WinApp CLI" issue. Updates cli-version.json, reads the CLI release notes, runs the contract and unit tests, adapts the extension to changed flags or output, and surfaces new CLI features worth exposing. Pushes only with explicit confirmation.
 infer: true
 ---
 
 # WinApp CLI bump
 
-`cli-version-bump.yml` opens a weekly PR when a new stable CLI ships. Use this skill to
-finish that PR when its tests fail, or to bump the CLI by hand.
+When a new stable CLI ships, `cli-version-bump.yml` pushes an `automation/winapp-cli-<tag>`
+branch and opens an issue with the test results. Use this skill to fix that branch when its
+tests fail, or to bump the CLI by hand.
 
 ## Authority
 

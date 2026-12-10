@@ -1,15 +1,16 @@
 name: WinApp CLI version bump
 
-# Weekly, open a PR that moves cli-version.json to the newest stable WinApp CLI release
-# and reports whether the unit and CLI contract tests pass against it. The PR is opened by a
-# GitHub App (vars.CLI_BUMP_APP_CLIENT_ID, secrets.CLI_BUMP_APP_PRIVATE_KEY) so PR checks run.
+# Weekly, push a branch that moves cli-version.json to the newest stable WinApp CLI release and
+# open an issue with the test results and a link to create the PR. The org blocks Actions from
+# opening PRs, and a PR a person opens from the link runs the normal PR checks.
 on:
   schedule:
     - cron: '0 15 * * 1'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # push the bump branch
+  issues: write
 
 concurrency:
   group: cli-version-bump
@@ -37,7 +38,7 @@ jobs:
           Write-Host "cli-version.json already pins $pinned; latest stable is $latest."
           exit 0
         }
-        # A remote branch means a PR was already opened for this release, even if it was closed.
+        # A remote branch means this release was already proposed, even if the PR was never opened.
         $branch = "automation/winapp-cli-$latest"
         git ls-remote --exit-code --heads origin $branch | Out-Null
         if ($LASTEXITCODE -eq 0) {
@@ -88,50 +89,42 @@ jobs:
         npm run test:unit 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/unit.log"
         exit $LASTEXITCODE
 
-    # Created after the tests so npm install scripts never see the token.
-    - name: Create GitHub App token
-      id: app-token
-      if: steps.check.outputs.tag
-      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-      with:
-        client-id: ${{ vars.CLI_BUMP_APP_CLIENT_ID }}
-        private-key: ${{ secrets.CLI_BUMP_APP_PRIVATE_KEY }}
-        permission-contents: write
-        permission-pull-requests: write
-
-    - name: Open the PR
+    # The token is only passed to this step, so npm install scripts never see it.
+    - name: Push the branch and open an issue
       if: steps.check.outputs.tag
       shell: pwsh
       env:
-        GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         TAG: ${{ steps.check.outputs.tag }}
         PINNED: ${{ steps.check.outputs.pinned }}
         BRANCH: ${{ steps.check.outputs.branch }}
         TESTS: ${{ steps.tests.outcome }}
+        REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
-        $botId = gh api "/users/$env:APP_SLUG%5Bbot%5D" --jq .id
-        if ($LASTEXITCODE -ne 0) { throw "Could not look up the $env:APP_SLUG[bot] user." }
-        git config user.name "$env:APP_SLUG[bot]"
-        git config user.email "$botId+$env:APP_SLUG[bot]@users.noreply.github.com"
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
         git switch -c $env:BRANCH
         git add cli-version.json
         git commit -m "Bump WinApp CLI to $env:TAG"
         git push "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git" $env:BRANCH
         if ($LASTEXITCODE -ne 0) { throw "Failed to push $env:BRANCH." }
 
+        $title = "Bump WinApp CLI to $env:TAG"
         $result = if ($env:TESTS -eq 'success') {
-          'Unit and CLI contract tests passed against the new CLI.'
+          ':white_check_mark: Unit and CLI contract tests passed against the new CLI.'
         } else {
-          "Unit or CLI contract tests **failed** against the new CLI. See the [bump run]($env:RUN_URL). Ask an agent to use the ``cli-bump`` skill to adapt the extension on this branch."
+          ":x: Unit or CLI contract tests **failed** against the new CLI. See the [bump run]($env:RUN_URL). Ask an agent to use the ``cli-bump`` skill to adapt the extension on ``$env:BRANCH``."
         }
+        $compare = "$env:REPO_URL/compare/main...$($env:BRANCH)?expand=1&title=$([uri]::EscapeDataString($title))"
         $body = @(
-          "Moves the bundled WinApp CLI from ``$env:PINNED`` to ``$env:TAG``."
+          "WinApp CLI ``$env:TAG`` is out. The extension pins ``$env:PINNED``."
           ""
           "Release notes: https://github.com/microsoft/winappcli/releases/tag/$env:TAG"
           ""
           $result
+          ""
+          "The bump is on [``$env:BRANCH``]($env:REPO_URL/tree/$env:BRANCH). **[Create the PR]($compare)**, then close this issue."
         ) -join "`n"
-        gh pr create --base main --head $env:BRANCH --title "Bump WinApp CLI to $env:TAG" --body $body
-        if ($LASTEXITCODE -ne 0) { throw "Failed to open the PR." }
+        gh issue create --title $title --body $body
+        if ($LASTEXITCODE -ne 0) { throw "Failed to open the issue." }
