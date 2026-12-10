@@ -1079,6 +1079,7 @@ internal sealed class RenderHost
     /// <summary>Unmount whatever is hosted (restore the between-frames idle state).</summary>
     internal void ClearRenderContent()
     {
+        _design?.Detach();
         _design = null;
         if (_renderWindow is not null) _renderWindow.Content = null;
     }
@@ -1222,7 +1223,8 @@ internal sealed class RenderHost
             // grid), invisible, let it lay out + fit/zoom, then reveal it and drop the old one. Replacing
             // window.Content outright showed a blank frame and then the new canvas at 100% before it re-fit.
             // The previous surface's zoom/scroll carries over (a fit-to-pane view stays fit-to-pane).
-            var previous = prepareWindow ? null : _design;
+            var replaced = _design;
+            var previous = prepareWindow ? null : replaced;
             if (previous is not null)
             {
                 design.InitialView = previous.CaptureViewState();
@@ -1249,18 +1251,19 @@ internal sealed class RenderHost
                 stage.Children.Clear();
             }
             stage.Children.Add(newRoot);
-            if (previous is not null)
+            if (replaced is not null)
             {
-                previous.ViewStateChanged -= OnDesignViewStateChanged;
+                replaced.ViewStateChanged -= OnDesignViewStateChanged;
             }
             _design = design;
             host.UpdateLayout();
             await PumpFramesAsync(4);
-            if (previous is not null)
+            if (replaced is not null)
             {
-                previous.SelectionChanged -= OnDesignSelectionChanged;
-                previous.PropsRefreshed -= OnDesignPropsRefreshed;
-                previous.CanvasSizeRequested -= OnDesignCanvasSizeRequested;
+                replaced.SelectionChanged -= OnDesignSelectionChanged;
+                replaced.PropsRefreshed -= OnDesignPropsRefreshed;
+                replaced.CanvasSizeRequested -= OnDesignCanvasSizeRequested;
+                replaced.Detach();
             }
             if (staged)
             {

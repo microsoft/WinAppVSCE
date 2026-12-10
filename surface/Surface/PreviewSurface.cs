@@ -102,6 +102,7 @@ internal sealed class PreviewSurface
     private bool _fitMode = true;           // default: zoom-to-fit the pane, re-fitting on resize
     private bool _applyingFit;              // guards ViewChanged from clearing fit mode during a fit
     private bool _zoomInitialized;
+    private bool _detached;
     private const double MinZoom = 0.10;
     private const double MaxZoom = 8.0;
     private const double GridSpacing = 24.0; // artboard grid square size (DIP)
@@ -292,7 +293,7 @@ internal sealed class PreviewSurface
 
         _artboard.SizeChanged += OnArtboardSizeChanged;
         _scroll.ViewChanged += OnScrollViewChanged;
-        _scroll.LayoutUpdated += (_, _) => { UpdateOverlayInset(); ReflowSelectionChrome(); }; // extent/layout changes (zoom, resize, banner, new content)
+        _scroll.LayoutUpdated += OnScrollLayoutUpdated; // extent/layout changes (zoom, resize, banner, new content)
         _scroll.Loaded += (_, _) => { if (!_zoomInitialized) { InitializeZoom(); } };
         _inputOverlay.PointerWheelChanged += OnOverlayWheel;
         // Any user scroll ends a pending BB-069 restore so it never fights the user.
@@ -301,20 +302,68 @@ internal sealed class PreviewSurface
         _scroll.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, _) => CancelRestore()), true);
         // BB SF5: a TeachingTip/Popup authored open draws in the window's popup layer — at 100%, outside the zoomed
         // board, and over the input overlay. Popups open asynchronously, so re-check after each layout pass.
-        _contentHost.LayoutUpdated += (_, _) => SuppressContentPopups();
+        _contentHost.LayoutUpdated += OnContentHostLayoutUpdated;
 
         ApplyMode();
     }
 
+    private void OnScrollLayoutUpdated(object? sender, object e)
+    {
+        if (_detached) { return; }
+        UpdateOverlayInset();
+        ReflowSelectionChrome();
+    }
+
+    private void OnContentHostLayoutUpdated(object? sender, object e) => SuppressContentPopups();
+
+    /// <summary>Unsubscribes global LayoutUpdated hooks and closes any open surface flyouts when unmounted.</summary>
+    internal void Detach()
+    {
+        if (_detached) { return; }
+        _detached = true;
+        _scroll.LayoutUpdated -= OnScrollLayoutUpdated;
+        _contentHost.LayoutUpdated -= OnContentHostLayoutUpdated;
+        _artboard.SizeChanged -= OnArtboardSizeChanged;
+        _scroll.ViewChanged -= OnScrollViewChanged;
+        try { _propsFlyout.Hide(); } catch { }
+        try { _zoomFlyout.Hide(); } catch { }
+        try { _sizeFlyout.Hide(); } catch { }
+    }
+
     // ---- content popups (BB SF5) ---------------------------------------------------
 
+    private const string SurfaceFlyoutTag = "WinUIXamlPreview.SurfaceFlyout";
+
     private readonly List<(Microsoft.UI.Xaml.Controls.Primitives.Popup Popup, UIElement Child, Visibility Visibility, bool LightDismiss)> _hiddenPopups = new();
+
+    private bool IsOwnSurfaceFlyout(UIElement child)
+    {
+        if (child is not FlyoutPresenter fp)
+        {
+            return false;
+        }
+
+        if (Equals(fp.Tag, SurfaceFlyoutTag))
+        {
+            return true;
+        }
+
+        if (fp.Content is FrameworkElement fe && Equals(fe.Tag, SurfaceFlyoutTag))
+        {
+            return true;
+        }
+
+        return fp.Content is not null &&
+            (ReferenceEquals(fp.Content, _propsFlyout.Content) ||
+             ReferenceEquals(fp.Content, _zoomFlyout.Content) ||
+             ReferenceEquals(fp.Content, _sizeFlyout.Content));
+    }
 
     /// <summary>In Design mode, hides the page's own open popups (TeachingTip, an open Popup) so they can't eat
     /// selection clicks or draw outside the artboard. Interact mode restores them (<see cref="RestoreContentPopups"/>).</summary>
     private void SuppressContentPopups()
     {
-        if (!_designMode || _contentHost.XamlRoot is not { } xamlRoot)
+        if (_detached || !_designMode || !_contentHost.IsLoaded || _contentHost.XamlRoot is not { } xamlRoot)
         {
             return;
         }
@@ -324,10 +373,7 @@ internal sealed class PreviewSurface
             foreach (var p in VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
             {
                 if (p.Child is not { } child || child is ToolTip ||
-                    (child is FlyoutPresenter fp && fp.Content is not null &&
-                        (ReferenceEquals(fp.Content, _propsFlyout.Content) ||
-                         ReferenceEquals(fp.Content, _zoomFlyout.Content) ||
-                         ReferenceEquals(fp.Content, _sizeFlyout.Content))) ||
+                    IsOwnSurfaceFlyout(child) ||
                     _hiddenPopups.Exists(h => ReferenceEquals(h.Popup, p)))
                 {
                     continue;
@@ -528,6 +574,7 @@ internal sealed class PreviewSurface
     private static Style BuildOpaqueFlyoutPresenterStyle()
     {
         var style = new Style(typeof(FlyoutPresenter));
+        style.Setters.Add(new Setter(FrameworkElement.TagProperty, SurfaceFlyoutTag));
         style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(FlyoutSurfaceColor)));
         style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(FlyoutBorderColor)));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
@@ -540,6 +587,7 @@ internal sealed class PreviewSurface
 
     private static Border WrapOpaqueFlyoutBody(UIElement child) => new()
     {
+        Tag = SurfaceFlyoutTag,
         Child = child,
         Background = new SolidColorBrush(FlyoutSurfaceColor),
         CornerRadius = new CornerRadius(6),
