@@ -197,7 +197,7 @@ export class DevToolsPanel {
     /** True while the authored tree is empty and the raw tree is shown in its place. */
     private rawFallback = false;
     /** The full tree, read to find the element from the app's XAML above a focused template part. */
-    private fullTreeForFocus: { revision: number; nodes: VisualNode[] } | undefined;
+    private fullTreeForFocus: { revision: number; nodes: VisualNode[]; authored: Set<string> } | undefined;
     private focusGeneration = 0;
     /** Whether the app uses Microsoft.UI.Reactor; unknown until the first tree read. */
     private reactorPresent: boolean | undefined;
@@ -880,6 +880,8 @@ export class DevToolsPanel {
 
     /** Coalesces bursts of tree-change events into a single reload. */
     private scheduleTreeRefresh(): void {
+        // A focus change can arrive before the refresh does, so it must not trust the tree it saw before.
+        this.fullTreeForFocus = undefined;
         if (this.refreshTimer) { clearTimeout(this.refreshTimer); }
         this.refreshTimer = setTimeout(() => {
             this.refreshTimer = undefined;
@@ -953,17 +955,23 @@ export class DevToolsPanel {
     ): Promise<void> {
         if (this.fullTreeForFocus?.revision !== this.treeRevision) {
             const revision = this.treeRevision;
-            const result = await client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
-                authored: false, depth: -1, annotate: false, ...(this.activeWindow ? { window: this.activeWindow } : {}),
-            });
-            this.fullTreeForFocus = { revision, nodes: normalizeEnumerateResult(result) };
+            const [result, authored] = await Promise.all([
+                client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
+                    authored: false, depth: -1, annotate: false, ...(this.activeWindow ? { window: this.activeWindow } : {}),
+                }),
+                client.send<{ appAuthored?: string[] }>('VisualTree.getAppAuthored', {}),
+            ]);
+            this.fullTreeForFocus = { revision, nodes: normalizeEnumerateResult(result), authored: new Set(authored?.appAuthored ?? []) };
         }
         if (generation !== this.focusGeneration || !this.focusTracking || this.disposed) { return; }
-        const path = pathTo(this.fullTreeForFocus.nodes, focus.handle);
+        const { nodes, authored } = this.fullTreeForFocus;
+        const path = pathTo(nodes, focus.handle);
         // Not in the tree at all (a popup the tree doesn't list): select it as is, as the native window does.
         if (!path) { this.showFocused(focus); return; }
-        const ancestors = path.slice(0, -1).reverse();
-        const target = ancestors.find(node => findTreeNode(this.lastTree, node.handle));
+        // The engine's authored set, not the loaded rows, decides: a deep or not yet refreshed row is still the app's.
+        const isAuthored = (handle: string) => authored.has(handle) || !!findTreeNode(this.lastTree, handle);
+        if (isAuthored(focus.handle)) { await this.revealFocused(focus, generation); return; }
+        const target = path.slice(0, -1).reverse().find(node => isAuthored(node.handle));
         const scope = this.reactorPresent ? 'your code' : 'your XAML';
         const focused = elementLabel(focus.type, undefined) ?? 'an element';
         if (!target) {
@@ -971,11 +979,17 @@ export class DevToolsPanel {
                 + `The tree didn't move. Turn off ${this.reactorPresent ? 'Just my code' : 'Just my XAML'} to see it.` });
             return;
         }
-        this.selectedHandle = target.handle;
         const label = elementLabel(target.type, target.name);
-        this.post({ type: 'focusChanged', handle: target.handle, label,
-            notice: `Focus is on ${focused}, which isn't from ${scope}. Selected the nearest element you did write: ${label}.` });
-        await this.loadProperties(target.handle);
+        await this.revealFocused({ handle: target.handle, type: target.type, name: target.name }, generation,
+            `Focus is on ${focused}, which isn't from ${scope}. Selected the nearest element you did write: ${label}.`);
+    }
+
+    /** Loads a row for an element the tree hasn't reached yet, then selects it as a focus change. */
+    private async revealFocused(focus: { handle: string; type?: string; name?: string }, generation: number, notice?: string): Promise<void> {
+        await this.revealPickedElement(focus.handle, false);
+        if (generation !== this.focusGeneration || this.selectedHandle !== focus.handle || this.disposed) { return; }
+        const node = findTreeNode(this.lastTree, focus.handle);
+        this.post({ type: 'focusChanged', handle: focus.handle, label: elementLabel(focus.type || node?.type, focus.name || node?.name), notice });
     }
 
     /** An edit saved to an element the user has since left must not pull the panel back to it. */

@@ -526,6 +526,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         if (!multiline) { input.type = 'text'; }
         input.className = 'pfield' + (multiline ? ' pfield-multiline' : '');
         input.value = seed;
+        // A textarea reads \\r and \\r\\n back as \\n, so compare with what the box shows, not the raw value.
+        const shown = input.value;
         const placeholder = missingValuePlaceholder(prop);
         if (placeholder) { input.placeholder = placeholder; }
         if (multiline) { input.title = 'Enter applies. Shift+Enter adds a new line'; }
@@ -536,7 +538,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         input.dataset.draft = prop.name;
         // Lets a re-render for another element save this draft where it was typed.
         input.saveDraft = function (value) {
-            if (!wasStaged && value !== seed) { commit(payload.handle, prop, value); }
+            if (!wasStaged && value !== shown) { commit(payload.handle, prop, value); }
         };
         input.addEventListener('keydown', function (event) {
             if (event.key === 'Enter' && !(multiline && event.shiftKey && !event.ctrlKey)) {
@@ -557,7 +559,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             if (propsRendering) { return; }
             // A committed box may still show the pre-edit payload; never write that back.
             if (input.dataset.committed === '1') { return; }
-            if (input.value !== seed) { commit(payload.handle, prop, input.value); }
+            if (input.value !== shown) { commit(payload.handle, prop, input.value); }
         });
         return input;
     }
@@ -739,6 +741,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         state.editsInFlight[key] = { assigned: previousAssigned };
         const firstEdit = recordOriginal(handle, prop, true);
         if (firstEdit) { state.edited[editKey(handle, prop.name)].pending = true; }
+        noteOwnWrite(handle, prop);
         vscode.postMessage(Object.assign({ type: type, handle: handle, name: prop.name, firstEdit: firstEdit }, fields));
         renderProperties();
     }
@@ -1033,6 +1036,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             // Captured before the write so "Restore original" has somewhere to
             // go back to; the engine does not keep this for us.
             recordOriginal(handle, prop);
+            noteOwnWrite(handle, prop);
         }
         delete state.assigned[key];
         if (staged) {

@@ -214,6 +214,54 @@ test('Restore original goes away once the app changes the value after an edit, a
     assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /The app changed Text since your edit/);
 });
 
+test('editing a value again, or clearing it, keeps Restore original', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    const text = (value: string, valueSource: string, valueState?: string) => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Text', value, valueType: 'System.String', editKind: 'text', writeType: 'String', valueSource, valueState }] } }) as unknown as ExtensionToWebviewMessage;
+    const restore = () => h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Text"]');
+    const type = (value: string) => {
+        const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
+        input.value = value;
+        input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    };
+    h.send(text('Ready', 'Local'));
+    h.expandAllProps();
+    type('First');
+    h.send(text('First', 'DevTools'));
+    type('Second');
+    h.send(text('First', 'DevTools'));
+    h.send(text('Second', 'DevTools'));
+    assert.ok(restore(), 'the second edit is the user\u2019s, not the app\u2019s');
+
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.getAttribute('aria-label') === 'Clear value of Text') as HTMLElement).click();
+    h.send(text('', 'Default', 'unset'));
+    assert.ok(restore(), 'a clear is the user\u2019s own change too');
+    assert.doesNotMatch(h.doc.getElementById('props-viewport')?.textContent ?? '', /The app changed/);
+    h.send(text('Saving...', 'Local'));
+    assert.equal(restore(), null, 'a later change by the app still drops it');
+});
+
+test('leaving or cancelling a multi-line value with \\r line breaks writes nothing', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Text', value: 'first\rsecond', valueType: 'System.String', editKind: 'text', writeType: 'String', valueSource: 'Local' }] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const box = h.doc.querySelector('#props-viewport textarea[aria-label="Text"]') as HTMLTextAreaElement;
+    assert.ok(box);
+    h.posted.length = 0;
+    box.focus();
+    box.blur();
+    box.focus();
+    box.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.ok(!h.posted.some(m => m.type === 'setProperty'));
+});
+
 test('the properties header shows why authored values are hidden', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());

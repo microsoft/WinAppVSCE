@@ -864,6 +864,17 @@ export const PROPERTIES_FRAGMENT = `
         return true;
     }
 
+    function shownText(prop) { return valueIsMissing(prop) ? '' : String(prop.value ?? ''); }
+
+    /** Every write from the panel starts a new baseline, as the native window's RebaselineRecords does. */
+    function noteOwnWrite(handle, prop, cleared) {
+        const record = state.edited[editKey(handle, prop.name)];
+        if (!record) { return; }
+        delete record.baseline;
+        record.before = shownText(prop);
+        record.cleared = !!cleared;
+    }
+
     /**
      * Puts the pre-edit value back. A property that was never set locally is
      * cleared instead, so it falls back to its style or default again.
@@ -900,6 +911,7 @@ export const PROPERTIES_FRAGMENT = `
 
     function clearValue(handle, prop) {
         recordOriginal(handle, prop);
+        noteOwnWrite(handle, prop, true);
         // A cleared value no longer follows the key this panel assigned, as the app also forgets it.
         delete state.assigned[editKey(handle, prop.name)];
         delete state.applied[prop.name];
@@ -1064,10 +1076,11 @@ export const PROPERTIES_FRAGMENT = `
             const record = state.edited[key];
             if (!record || record.engine || record.bound || state.editsInFlight[key]
                 || Object.prototype.hasOwnProperty.call(state.clearing, key)) { continue; }
-            const now = valueIsMissing(prop) ? '' : String(prop.value ?? '');
+            const now = shownText(prop);
             if (record.baseline === undefined) {
-                // The first read showing the write: DevTools now owns the value, and it changed.
-                if (prop.valueSource === 'DevTools' && now !== String(record.value ?? '')) { record.baseline = now; }
+                // A clear has landed once its guard is gone; a write has landed once DevTools owns a new value.
+                const before = record.before !== undefined ? record.before : String(record.value ?? '');
+                if (record.cleared || (prop.valueSource === 'DevTools' && now !== before)) { record.baseline = now; }
                 continue;
             }
             if (now === record.baseline) { continue; }

@@ -303,6 +303,7 @@ export const USED_METHODS = [
     'Inspector.registerExternal',
     'Inspector.unregisterExternal',
     'VisualTree.enumerate',
+    'VisualTree.getAppAuthored',
     'VisualTree.getPreviews',
     'VisualTree.enable',
     'Property.get',
