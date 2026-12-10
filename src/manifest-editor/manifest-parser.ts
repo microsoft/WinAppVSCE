@@ -673,7 +673,8 @@ function applyAutoUpdateUri(xml: string, value: string): string {
     }
 
     // Update the existing AppInstaller File, migrating markup written by older editor builds.
-    const workingXml = xml.replace(new RegExp(`(["'])${escapeRegex(LEGACY_UAP13_URI)}\\1`), `$1${NS.uap13}$1`);
+    const workingXml = xml.replace(
+        new RegExp(`(xmlns:uap13\\s*=\\s*)(["'])${escapeRegex(LEGACY_UAP13_URI)}\\2`), `$1$2${NS.uap13}$2`);
     const autoUpdateBounds = findParentBounds(workingXml, 'AutoUpdate');
     if (autoUpdateBounds) {
         const appInstallerRegex = /<[a-zA-Z0-9]*:?AppInstaller\b[^>]*\/?>/s;

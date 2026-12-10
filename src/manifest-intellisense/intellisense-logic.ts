@@ -289,10 +289,17 @@ export function getAttributeCompletions(
     if (!elem) { return []; }
 
     const existing = new Set(existingAttrs || []);
+    // Compare qualified attributes by namespace, so any alias for the same namespace counts as set.
+    const existingQualified = new Set((existingAttrs || []).flatMap(name => {
+        const { prefix: attrPrefix, localName } = splitPrefixedName(name);
+        const namespace = attrPrefix ? docPrefixes.get(attrPrefix) : undefined;
+        return namespace ? [`${namespace}|${localName}`] : [];
+    }));
     const items: ManifestCompletionSuggestion[] = [];
     const resolvePrefix = createPrefixResolver(docText, docPrefixes);
 
     for (const attr of elem.attributes) {
+        if (attr.qualified && existingQualified.has(`${attr.namespace}|${attr.name}`)) { continue; }
         let displayName = formatAttributeName(attr, docPrefixes, schema, true);
         let insertable: InsertablePrefix | undefined;
         if (!displayName && attr.qualified && attr.namespace) {
@@ -552,7 +559,7 @@ export function extractDocumentPrefixes(text: string): Map<string, string> {
     let prev: string;
     do { prev = text; text = text.replace(/<!--[\s\S]*?-->/g, ''); } while (text !== prev);
     const prefixes = new Map<string, string>();
-    const regex = /xmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*["']([^"']+)["']/g;
+    const regex = /xmlns(?::([^\s=:"'<>/]+))?\s*=\s*["']([^"']+)["']/g;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(text)) !== null) {
         const prefix = match[1] || '';

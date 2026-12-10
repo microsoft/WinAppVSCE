@@ -363,6 +363,16 @@ describe('applyFieldChange — nested Properties round-trip (#131)', () => {
         assert.equal((readded.match(/xmlns:uap13=/g) || []).length, 1);
     });
 
+    it('migrates only the uap13 declaration, not other text holding the legacy URI', () => {
+        const legacyUri = 'http://schemas.microsoft.com/appx/manifest/uap/windows/10/13';
+        const xml = BASE_MANIFEST
+            .replace('<Package\n', `<?namespace-reference "${legacyUri}"?>\n<Package\n  xmlns:uap13="${legacyUri}"\n`);
+        const result = applyFieldChange(xml, 'properties', 'autoUpdateUri', 'New.appinstaller');
+        assert.equal(read(result, 'autoUpdateUri'), 'New.appinstaller');
+        assert.equal((result.match(/xmlns:uap13=/g) || []).length, 1);
+        assert.ok(result.includes(`<?namespace-reference "${legacyUri}"?>`), 'unrelated text is untouched');
+    });
+
     it('adds nested fields inside a Properties element written on one line', () => {
         const oneLine = BASE_MANIFEST.replace(/<Properties>[\s\S]*?<\/Properties>/, '<Properties><DisplayName>TestApp</DisplayName><PublisherDisplayName>Test</PublisherDisplayName><Logo>a.png</Logo></Properties>');
         for (const c of cases) {

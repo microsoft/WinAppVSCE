@@ -357,6 +357,12 @@ describe('manifest completion logic', () => {
         assert.ok(!items.some(item => item.label.endsWith(':TrustLevel')));
     });
 
+    it('does not offer an attribute already set through a non-ASCII prefix', () => {
+        const text = makeManifest('', ` xmlns:应用="${MANIFEST_NAMESPACES['uap10']}"`);
+        const items = getAttributeCompletions(model, 'Application', undefined, ['Id', '应用:TrustLevel'], text);
+        assert.ok(!items.some(item => item.label.endsWith(':TrustLevel')));
+    });
+
     it('does not rebind a canonical prefix the document already uses for another namespace (#133)', () => {
         const items = getChildCompletions(
             model,
