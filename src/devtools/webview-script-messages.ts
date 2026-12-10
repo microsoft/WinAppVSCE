@@ -168,11 +168,13 @@ export const MESSAGES_FRAGMENT = `
                     handle: message.properties.handle,
                     props: message.properties.props,
                     source: message.properties.source,
+                    authoredNote: message.properties.authoredNote,
                     canEdit: message.properties.canEdit,
                     references: message.properties.references,
                     reactor: message.properties.reactor,
                 };
                 dropSettledEdits(message.properties.handle, message.properties.props);
+                dropEditsTheAppChanged(message.properties.handle, message.properties.props);
                 if (sameElement) {
                     dropRestoredBindingEdits(message.properties.handle, message.properties.props);
                     refreshOpenDiagnostics(previousProps);

@@ -32,6 +32,7 @@ import {
     ReactorWriteResult,
 } from './protocol';
 import { copySourcePath, openSourceLocation, revealSourceLocation } from './source-navigation';
+import { authoredUnavailableNote } from './source-resolver';
 import { annotateReactorTree, mergeReactorFacts, reactorAnnotationsOf, reactorComponentView, reactorEditProblem } from './reactor';
 import { brokenBindings, diagnoseBinding, resolveResource, restoreBinding } from './binding-handlers';
 import { highlightTarget, NO_HIGHLIGHT } from './overlay';
@@ -130,6 +131,11 @@ interface OverlayStateEvent {
 /** Explains a raw-tree fallback; shown instead of an empty tree. */
 const RAW_TREE_NOTICE = 'This app has no XAML source information (DevTools was not on when it started), '
     + 'so Just my XAML has nothing to match. Showing the full visual tree.';
+
+/** Whether any element in the tree carries a XAML source, which shows the app's build and launch report one. */
+function treeReportsSource(nodes: VisualNode[] | undefined): boolean {
+    return (nodes ?? []).some(node => !!node.file || treeReportsSource(node.children));
+}
 
 /** Engine events name their cause by connection id; older builds used the owner token. */
 function isOwnOrigin(client: DevToolsClient, origin: string | null | undefined): boolean {
@@ -1017,6 +1023,8 @@ export class DevToolsPanel {
                 handle,
                 props: mergeReactorFacts(result?.props ?? [], element),
                 source,
+                authoredNote: result?.props?.length
+                    ? authoredUnavailableNote(result.authoredState, source?.file, treeReportsSource(this.lastTree)) : undefined,
                 canEdit: client.canMutate && client.supports('HotReload.setProperty'),
                 references,
                 reactor: this.reactorPresent ? {

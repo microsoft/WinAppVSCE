@@ -336,6 +336,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 && (record.pending || record.undoable === false || state.editsInFlight[editKey(payload.handle, prop.name)]));
             restore.addEventListener('click', function () { restoreOriginal(payload.handle, prop); });
             actions.appendChild(restore);
+        } else if (state.appChanged[editKey(payload.handle, prop.name)]) {
+            actions.appendChild(note('The app changed ' + prop.name + ' since your edit, so there\u2019s nothing to restore.'));
         }
 
         if (canClear(prop, payload)) {

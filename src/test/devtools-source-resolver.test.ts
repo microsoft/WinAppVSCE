@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert';
 import * as path from 'node:path';
 import {
+    authoredUnavailableNote,
     stripSourceScheme,
     isAbsoluteLocalPath,
     sourceCandidates,
@@ -56,4 +57,16 @@ test('collapses missing or zero positions to the file start', () => {
     assert.deepStrictEqual(toZeroBasedPosition(undefined, undefined), { line: 0, column: 0 });
     assert.deepStrictEqual(toZeroBasedPosition(0, 0), { line: 0, column: 0 });
     assert.deepStrictEqual(toZeroBasedPosition(-3, -1), { line: 0, column: 0 });
+});
+
+test('an element whose authored values can\'t be shown says why, as the native window does', () => {
+    assert.equal(authoredUnavailableNote('available', 'MainPage.xaml', true), undefined);
+    assert.equal(authoredUnavailableNote('csharp', 'App.cs', true), undefined);
+    assert.match(authoredUnavailableNote('stale', 'MainPage.xaml', true) ?? '', /changed after the app was built/);
+    assert.match(authoredUnavailableNote('noFile', 'MainPage.xaml', true) ?? '', /couldn't be opened/);
+    assert.match(authoredUnavailableNote('noSourceInfo', undefined, false) ?? '', /isn't available in this app/);
+    assert.match(authoredUnavailableNote('noSourceInfo', undefined, true) ?? '', /no XAML source location for this element/,
+        'when other elements report a source, the build and launch are not blamed');
+    assert.match(authoredUnavailableNote('noSourceInfo', 'ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml', true) ?? '',
+        /^generic\.xaml is framework XAML/);
 });

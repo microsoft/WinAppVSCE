@@ -35,6 +35,8 @@ export interface PropertiesPayload {
     props: PropertyRow[];
     /** Resolved declaration site for the element itself, when known. */
     source?: SourceLocation;
+    /** Why the element's authored values ({x:Bind}, {ThemeResource}) can't be shown, when they can't. */
+    authoredNote?: string;
     /** False when the engine refuses mutations, so editors render read-only. */
     canEdit: boolean;
     /** Accessibility and XY focus links to or from the element, as the window's References section lists them. */

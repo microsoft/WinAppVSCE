@@ -99,3 +99,43 @@ export function toZeroBasedPosition(line: number | undefined, column: number | u
     const resolvedColumn = typeof column === 'number' && column > 0 ? column - 1 : 0;
     return { line: resolvedLine, column: resolvedColumn };
 }
+
+/** WinUI's own template markup, which is not a file the app has. */
+export function isFrameworkXaml(file: string | undefined): boolean {
+    const name = String(file ?? '');
+    return /(^|[\\/])Microsoft\.UI\.Xaml[\\/]/i.test(name) || /(^|[\\/])(themeresources|generic)\.xaml$/i.test(name);
+}
+
+/**
+ * Why an element's authored values ({x:Bind}, {ThemeResource}) can't be shown, worded as the native window does
+ * (DevToolsWindow.PaneRows.inc AuthoredUnavailableReason); undefined when they can.
+ */
+export function authoredUnavailableNote(state: string | undefined, sourceFile: string | undefined, appReportsSource: boolean): string | undefined {
+    if (!state || state === 'available' || state === 'csharp') { return undefined; }
+    if (sourceFile && isFrameworkXaml(sourceFile)) {
+        return `${path.basename(sourceFile.replace(/^[a-z-]+:\/\/\/?/i, ''))} is framework XAML, not your app's, so there is no authored `
+            + 'source to read for this element. Authored values ({x:Bind}, {ThemeResource}) are shown for elements your app declares.';
+    }
+    switch (state) {
+        case 'noSourceInfo':
+            return appReportsSource
+                ? 'The runtime reported no XAML source location for this element, so its authored values can\'t be shown. '
+                    + 'An element created from a template or in code has no authored line.'
+                : 'XAML source info isn\'t available in this app, so authored values ({x:Bind}, {ThemeResource}) can\'t be shown. '
+                    + 'Launch it with DevTools from the start (F5); a Release build also needs -p:DisableXbfLineInfo=false.';
+        case 'noFile':
+            return 'The app\'s XAML source file couldn\'t be opened, so authored values ({x:Bind}, {ThemeResource}) can\'t be shown. '
+                + 'A value an {x:Bind} sets appears as Local.';
+        case 'stale':
+            return 'The XAML on disk changed after the app was built, so its authored values are hidden. Rebuild to see them again.';
+        case 'unavailable':
+            return 'The source location doesn\'t identify one XAML declaration, so authored values are hidden rather than '
+                + 'attributed to a different element.';
+        case 'unverifiedBuild':
+            return 'The build output, source and deployed XAML couldn\'t be verified together. Check the XAML before editing.';
+        case 'likely':
+            return 'The likely declaration is shown for review, but its authored values aren\'t treated as verified.';
+        default:
+            return 'Authored values ({x:Bind}, {ThemeResource}) can\'t be shown for this element.';
+    }
+}

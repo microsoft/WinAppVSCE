@@ -191,6 +191,40 @@ test('a working binding says what was not checked, and a restore confirmation sa
     assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /MainPage.*Source\/model changes are not undone\..*Press again/s);
 });
 
+test('Restore original goes away once the app changes the value after an edit, and says why', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    const text = (value: string, valueSource: string) => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Text', value, valueType: 'System.String', editKind: 'text', writeType: 'String', valueSource }] } }) as unknown as ExtensionToWebviewMessage;
+    const restore = () => h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Text"]');
+    h.send(text('Ready', 'Local'));
+    h.expandAllProps();
+    const input = h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
+    input.value = 'Edited';
+    input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    h.send(text('Ready', 'Local'));
+    h.send(text('Edited', 'DevTools'));
+    h.send(text('Edited', 'DevTools'));
+    assert.ok(restore(), 'a poll before or after the write lands keeps Restore');
+
+    h.send(text('Saving...', 'DevTools'));
+    assert.equal(restore(), null, 'restoring now would overwrite the app\u2019s own change');
+    assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /The app changed Text since your edit/);
+});
+
+test('the properties header shows why authored values are hidden', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS,
+        authoredNote: 'The XAML on disk changed after the app was built, so its authored values are hidden.' } } as unknown as ExtensionToWebviewMessage);
+    assert.match(h.doc.getElementById('props-header')?.textContent ?? '', /changed after the app was built/);
+    h.send({ type: 'properties', properties: LIVE_PROPS } as unknown as ExtensionToWebviewMessage);
+    assert.doesNotMatch(h.doc.getElementById('props-header')?.textContent ?? '', /changed after the app was built/);
+});
+
 test('after Clear value an Object property keeps its editor and Restore original', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());

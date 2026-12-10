@@ -148,6 +148,8 @@ export const CORE_FRAGMENT = `
         layout: null,
         restoreConfirm: null,
         restoreConfirmScope: '',
+        /** Properties whose edit record was dropped because the app changed them since. */
+        appChanged: {},
         restoreConfirmDisclosure: '',
         /** Set once the host was asked for every tree level; it keeps them from then on. */
         fullTreeRequested: false,

@@ -199,6 +199,11 @@ export const PROPERTIES_FRAGMENT = `
         if (payload.source && payload.source.file) {
             el.propsHeader.appendChild(buildSourceLink(payload.source));
         }
+        if (payload.authoredNote) {
+            const authored = note(payload.authoredNote);
+            authored.classList.add('authored-note');
+            el.propsHeader.appendChild(authored);
+        }
 
         const comment = buildCommentBlock(payload.handle);
         if (comment) { el.propsHeader.appendChild(comment); }
@@ -842,6 +847,7 @@ export const PROPERTIES_FRAGMENT = `
     function recordOriginal(handle, prop, engine) {
         const key = editKey(handle, prop.name);
         if (Object.prototype.hasOwnProperty.call(state.edited, key)) { return false; }
+        delete state.appChanged[key];
         state.edited[key] = {
             value: prop.value,
             wasSet: sourceIsSetHere(prop.valueSource) || isAuthored(prop),
@@ -1045,6 +1051,29 @@ export const PROPERTIES_FRAGMENT = `
             delete state.clearing[key];
             const record = state.edited[key];
             if (record && String(prop.value) === String(record.value)) { delete state.edited[key]; }
+        }
+    }
+
+    /**
+     * After a literal edit lands, a different value means the app changed the property, so Restore original
+     * would undo the app's change, not the edit: drop it and say why, as the native window does.
+     */
+    function dropEditsTheAppChanged(handle, props) {
+        for (const prop of props || []) {
+            const key = editKey(handle, prop.name);
+            const record = state.edited[key];
+            if (!record || record.engine || record.bound || state.editsInFlight[key]
+                || Object.prototype.hasOwnProperty.call(state.clearing, key)) { continue; }
+            const now = valueIsMissing(prop) ? '' : String(prop.value ?? '');
+            if (record.baseline === undefined) {
+                // The first read showing the write: DevTools now owns the value, and it changed.
+                if (prop.valueSource === 'DevTools' && now !== String(record.value ?? '')) { record.baseline = now; }
+                continue;
+            }
+            if (now === record.baseline) { continue; }
+            delete state.edited[key];
+            delete state.applied[prop.name];
+            state.appChanged[key] = true;
         }
     }
 
