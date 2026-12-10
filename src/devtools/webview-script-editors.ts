@@ -837,6 +837,15 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         return BINDING_MODES.includes(mode) ? mode : 'OneWay';
     }
 
+    /** The path of a live {Binding}: its first bare argument or its Path=, and '' when it has none (Mode=OneWay alone). */
+    function installedBindingPath(binding) {
+        if (!binding) { return undefined; }
+        const bare = /\\{Binding\\s+([^,}\\s=]+)\\s*[,}]/.exec(binding);
+        if (bare) { return bare[1]; }
+        const named = /[{,\\s]Path\\s*=\\s*([^,}\\s]+)/.exec(binding);
+        return named ? named[1] : '';
+    }
+
     /** PATH and MODE install a new {Binding}; on TwoWay a test value can be written to the source. */
     function bindingEditor(prop, payload) {
         const host = document.createElement('div');
@@ -852,7 +861,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         path.placeholder = 'a path on the DataContext';
         // What was typed survives a re-render, so its verdict can be matched to it.
         path.value = choice.path !== undefined ? choice.path : seed !== undefined ? seed
-            : (/\\{Binding\\s+(?:Path\\s*=\\s*)?([^,}\\s]+)/.exec(prop.binding || '')?.[1] || authoredPath(prop));
+            : (installedBindingPath(prop.binding) ?? authoredPath(prop));
         path.setAttribute('aria-label', prop.name + ' binding path');
         path.dataset.draft = prop.name + '/path';
         host.appendChild(path);

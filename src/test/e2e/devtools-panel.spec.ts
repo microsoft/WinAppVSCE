@@ -410,6 +410,17 @@ test('VS Code registers as the exclusive external inspector @winui-app', async (
     expect(readNativeWindowOpen()).toBe(false);
 });
 
+test('a password is shown as hidden, and the panel never receives it @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    await selectRow(frame, 'FixturePassword');
+    await frame.locator('#prop-filter').fill('Password');
+    const value = frame.locator('#props-viewport .prow[data-prop="Password"] .pvalue');
+    await expect(value).toHaveText('(value hidden)', { timeout: 30_000 });
+    await expect(frame.locator('#props-viewport')).not.toContainText('fixture-secret');
+    await frame.locator('#prop-filter').fill('');
+});
+
 /** Reads a live property through the CLI, a second client, so the panel never vouches for itself. */
 function readLiveProperty(element: string, prop: string): string {
     const read = spawnSync(devToolsCliPath(), ['devtools', 'get-property', element, prop, '-a', 'SmokeFixture', '--json'],

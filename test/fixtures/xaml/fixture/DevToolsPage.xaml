@@ -19,6 +19,7 @@
             <TextBox x:Name="FixtureTwoWayBox" Text="{Binding Editable, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding ElementName=FixtureHeading}" />
             <TextBlock x:Name="FixtureEditableEcho" Text="{Binding Editable, Mode=OneWay}" />
             <TextBlock x:Name="FixtureXBindLabel" Text="{x:Bind Title, Mode=OneWay}" />
+            <PasswordBox x:Name="FixturePassword" Password="fixture-secret" />
         </StackPanel>
     </Grid>
 </Page>

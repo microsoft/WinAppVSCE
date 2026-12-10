@@ -3358,3 +3358,129 @@ test('Clear value forgets a key the panel assigned, as the app does', async () =
     assert.ok(h.posted.some(m => m.type === 'clearProperty' && m.name === 'Background'));
     assert.strictEqual(h.dropValue('Kind of value for Background'), 'literal');
 });
+
+test('a tree reload from the app says so, with the reason the app gave', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'treeInvalidated', reason: 'window content replaced' } as ExtensionToWebviewMessage);
+    const status = h.doc.getElementById('status')!;
+    assert.ok(!status.className.includes('hidden'));
+    assert.match(status.textContent ?? '', /Visual tree reloaded \(window content replaced\)\./);
+});
+
+test('Restore original over a Style or Animation value clears it instead of writing the old value locally', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [
+        { name: 'Opacity', value: '0.5', valueType: 'System.Double', editKind: 'number', writeType: 'Double', valueSource: 'Style' },
+        { name: 'Width', value: '120', valueType: 'System.Double', editKind: 'number', writeType: 'Double', valueSource: 'Animation' },
+    ] } } as unknown as ExtensionToWebviewMessage);
+    h.revealAllProps();
+    h.expandAllProps();
+    for (const name of ['Opacity', 'Width']) {
+        const input = h.doc.querySelector(`#props-viewport input[aria-label="${name}"]`) as HTMLInputElement;
+        input.value = '7';
+        input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    for (const name of ['Opacity', 'Width']) {
+        h.posted.length = 0;
+        (h.doc.querySelector(`#props-viewport button[aria-label="Restore original value of ${name}"]`) as HTMLElement).click();
+        assert.deepEqual(h.posted, [{ type: 'clearProperty', handle: LIVE_PROPS.handle, name }]);
+    }
+});
+
+test('Size & spacing explains a MaxWidth cap and a parent too small for the asked size', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    const handle = '134218229';
+    h.send({ type: 'selectHandle', handle } as ExtensionToWebviewMessage);
+    const show = (props: Record<string, string>, actual: { w: number; h: number }, parent: { w: number; h: number }) => {
+        h.send({ type: 'properties', properties: { handle, canEdit: true, props: Object.entries(props).map(([name, value]) =>
+            ({ name, value, valueType: 'System.Double' })) } } as unknown as ExtensionToWebviewMessage);
+        h.send({ type: 'layout', layout: { handle, desired: actual, render: actual, actual, offset: { x: 0, y: 0 },
+            inParent: { x: 0, y: 0 }, parent: { type: 'Microsoft.UI.Xaml.Controls.Grid', ...parent, childIndex: 0, childCount: 1 } },
+        } as unknown as ExtensionToWebviewMessage);
+        return h.doc.querySelector('#props-header .lay-why')?.textContent ?? '';
+    };
+    h.send({ type: 'properties', properties: { handle, canEdit: true, props: [] } } as unknown as ExtensionToWebviewMessage);
+    (h.doc.querySelector('#props-header .lay-head') as HTMLElement).click();
+    assert.strictEqual(show({ Width: '300', MaxWidth: '200' }, { w: 200, h: 40 }, { w: 800, h: 600 }),
+        'Asked for 300 wide, got 200: MaxWidth caps it at 200.');
+    assert.strictEqual(show({ Width: '300' }, { w: 250, h: 40 }, { w: 250, h: 600 }),
+        'Asked for 300 wide, got 250: the parent Grid is only 250 wide.');
+});
+
+test('a collapsed row stays collapsed across a tree refresh and a cleared filter', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    const frame = () => h.doc.querySelector('[data-handle="150995445"]');
+    const twisty = () => frame()?.querySelector('.twisty') as HTMLElement;
+    twisty().dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true }));
+    await h.flush();
+    assert.ok(h.doc.querySelector('[data-handle="234881525"]'), 'expanded first');
+    twisty().dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true }));
+    await h.flush();
+    const collapsed = () => frame()?.getAttribute('aria-expanded') === 'false' && !h.doc.querySelector('[data-handle="234881525"]');
+    assert.ok(collapsed(), 'collapsed by the user');
+
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    assert.ok(collapsed(), 'a refresh with the same handles keeps it collapsed');
+
+    const filter = h.doc.getElementById('filter') as HTMLInputElement;
+    for (const text of ['Frame', '']) {
+        filter.value = text;
+        filter.dispatchEvent(new h.dom.window.Event('input'));
+        await new Promise(resolve => setTimeout(resolve, 200));
+        await h.flush();
+    }
+    assert.ok(collapsed(), 'clearing the filter keeps it collapsed');
+});
+
+test('reselecting an element with a binding the panel installed seeds its path and mode, not the authored ones', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    const text = { ...AUTHORED_PROPS.props[0], valueSource: 'Binding', authored: '{Binding Vm.Title, Mode=OneWay}', authoredKind: 'binding' };
+    h.send({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [text] } } as unknown as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: LIVE_PROPS } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [
+        { ...text, binding: '{Binding Vm.Subtitle, Mode=TwoWay}' }] } } as unknown as ExtensionToWebviewMessage);
+    if (!h.doc.querySelector('#props-viewport input[aria-label="Text binding path"]')) { h.expandAllProps(); }
+    const path = h.doc.querySelector('#props-viewport input[aria-label="Text binding path"]') as HTMLInputElement;
+    assert.strictEqual(path.value, 'Vm.Subtitle');
+    assert.strictEqual(h.dropValue('Text binding mode'), 'TwoWay');
+});
+
+test('a binding with no path seeds an empty path box, not its other settings', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    const text = { ...AUTHORED_PROPS.props[0], valueSource: 'Binding', authored: undefined, authoredKind: undefined, authoredKey: undefined };
+    for (const [binding, expected] of [['{Binding Mode=OneWay}', ''], ['{Binding Path=Vm.Name, Mode=OneWay}', 'Vm.Name'], ['{Binding Vm.Title}', 'Vm.Title']]) {
+        h.send({ type: 'properties', properties: LIVE_PROPS } as ExtensionToWebviewMessage);
+        h.send({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [{ ...text, binding }] } } as unknown as ExtensionToWebviewMessage);
+        if (!h.doc.querySelector('#props-viewport input[aria-label="Text binding path"]')) { h.expandAllProps(); }
+        const path = h.doc.querySelector('#props-viewport input[aria-label="Text binding path"]') as HTMLInputElement;
+        assert.strictEqual(path.value, expected, binding);
+    }
+});
+
+test('the comments view says when there are no comments, and when every comment is resolved', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'showComments' });
+    const host = () => h.doc.getElementById('comments-host')?.textContent ?? '';
+    h.send({ type: 'comments', comments: [] });
+    assert.match(host(), /No comments for this app yet\. Pick an element and use Comment in its header/);
+    h.send({ type: 'comments', comments: [
+        { id: 'a', text: 'Done one', status: 'resolved' },
+        { id: 'b', text: 'Done two', status: 'resolved' },
+    ] });
+    assert.match(host(), /No open comments \(2 resolved\)\. See them all with \u2018winapp devtools comments list --all\u2019\./);
+    assert.doesNotMatch(host(), /No comments for this app yet/);
+});

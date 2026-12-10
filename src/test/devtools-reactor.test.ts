@@ -192,3 +192,16 @@ test('code sites print as a file leaf and line', () => {
     assert.strictEqual(codeLeaf('/src/App.cs'), 'App.cs');
     assert.strictEqual(codeLeaf(undefined, 3), '');
 });
+
+test('a secret prop or modifier set in C# shows <redacted> in DERIVED FROM, never its value', () => {
+    const element = {
+        ...BUTTON_ELEMENT,
+        props: [{ name: 'Password', property: 'Password', value: 'hunter2', redacted: true }],
+        modifiers: [{ modifier: 'Tag', property: 'Tag', value: 'api-key-123', redacted: true }],
+    } as unknown as ReactorElementResult;
+    const merged = mergeReactorFacts([{ name: 'Password' }, { name: 'Tag' }] as PropertyRow[], element);
+    assert.strictEqual(merged[0].reactor?.origin, 'C#  \u00B7  Button Password = <redacted>  \u00B7  App.cs:30');
+    assert.strictEqual(merged[1].reactor?.origin, 'C#  \u00B7  .Tag(<redacted>)  \u00B7  App.cs:30');
+    const shown = JSON.stringify(merged);
+    assert.ok(!shown.includes('hunter2') && !shown.includes('api-key-123'), shown);
+});

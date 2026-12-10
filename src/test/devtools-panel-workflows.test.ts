@@ -1603,3 +1603,61 @@ test('Restore binding clicked right after Apply waits for the capture and the li
     const order = engine.received.map(m => m.method).filter(m => ['Binding.capture', 'HotReload.setProperty', 'Binding.restore'].includes(m));
     assert.deepEqual(order, ['Binding.capture', 'HotReload.setProperty', 'Binding.restore']);
 });
+
+test('VisualTree.invalidated re-reads the tree and tells the webview why', async t => {
+    const pid = 871000 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    const enumerations = () => engine.received.filter(m => m.method === 'VisualTree.enumerate').length;
+    const before = enumerations();
+    engine.emit('VisualTree.invalidated', { reason: 'window content replaced' });
+    await until(() => panel.messages.some(m => m.type === 'treeInvalidated'));
+    assert.deepEqual(panel.messages.find(m => m.type === 'treeInvalidated'), { type: 'treeInvalidated', reason: 'window content replaced' });
+    await until(() => enumerations() > before);
+});
+
+test('an app that refuses the inspector registration says so instead of failing silently', async t => {
+    const pid = 871100 + process.pid;
+    const refusal = 'The native inspector window is active, so another inspector cannot be registered.';
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Inspector.registerExternal': () => { throw Object.assign(new Error(refusal), { code: -32003 }); },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'status' && m.status.state === 'error'));
+    const status = panel.messages.find(m => m.type === 'status' && m.status.state === 'error');
+    assert.ok(status?.type === 'status' && status.status.message?.includes(refusal), JSON.stringify(status));
+    assert.equal(engine.inspectorOwner, undefined);
+    // The rest of the panel still works against the app.
+    await until(() => panel.messages.some(m => m.type === 'tree'));
+});
+
+test('when the inspected window closes, the picker drops it and the tree stops scoping to it', async t => {
+    const pid = 871200 + process.pid;
+    let surfaces = [
+        { name: 'Main', window: '100', rootHandle: 'r1', active: false },
+        { name: 'Second', window: '200', rootHandle: 'r2', active: true },
+    ];
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Surface.list': () => ({ surfaces }),
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    const roots = () => engine.received.filter(m => m.method === 'VisualTree.enumerate' && !m.params.rootHandle);
+    await until(() => roots().some(m => m.params.window === '200'));
+    await until(() => panel.messages.some(m => m.type === 'surfaces' && m.surfaces.length === 2));
+    const seen = roots().length;
+    surfaces = [{ name: 'Main', window: '100', rootHandle: 'r1', active: true }];
+    engine.emit('Surface.changed', { origin: null, reason: 'removed', surfaceCount: 1, activeSurface: 'Main' });
+    await until(() => panel.messages.some(m => m.type === 'surfaces' && m.surfaces.length === 1));
+    await until(() => roots().length > seen);
+    assert.ok(!('window' in roots().at(-1)!.params), JSON.stringify(roots().at(-1)!.params));
+});
