@@ -269,7 +269,7 @@ internal sealed class PreviewSurface
 
         _artboard.SizeChanged += OnArtboardSizeChanged;
         _scroll.ViewChanged += OnScrollViewChanged;
-        _scroll.LayoutUpdated += (_, _) => UpdateOverlayInset(); // extent changes (zoom, resize, new content)
+        _scroll.LayoutUpdated += (_, _) => { UpdateOverlayInset(); ReflowSelectionChrome(); }; // extent/layout changes (zoom, resize, banner, new content)
         _scroll.Loaded += (_, _) => { if (!_zoomInitialized) { InitializeZoom(); } };
         _inputOverlay.PointerWheelChanged += OnOverlayWheel;
         // Any user scroll ends a pending BB-069 restore so it never fights the user.
@@ -418,9 +418,11 @@ internal sealed class PreviewSurface
     private void OnArtboardSizeChanged(object sender, SizeChangedEventArgs e)
     {
         RebuildGrid(e.NewSize.Width, e.NewSize.Height);
+        _hoverOutline.Visibility = Visibility.Collapsed;
         if (!_zoomInitialized) { InitializeZoom(); }
         else if (_fitMode) { ApplyFit(); }
-        else { ContinueRestore(); ReflowSelectionChrome(); }
+        else { ContinueRestore(); }
+        ReflowSelectionChrome();
     }
 
     /// <summary>Zoom/scroll snapshot carried from one preview surface to the next across a live re-host.</summary>
@@ -565,13 +567,29 @@ internal sealed class PreviewSurface
         if (_zoomLabel != null) { _zoomLabel.Text = $"{Math.Round(factor * 100)}%"; }
     }
 
+    private (FrameworkElement Target, Rect Bounds, bool Hidden, double ChromeW, double ChromeH)? _lastChromeLayout;
+
     private void ReflowSelectionChrome()
     {
         if (_selected == null || !_designMode) { return; }
         try
         {
-            var bounds = DrawAdorner(_selected);
+            var r = BoundsOf(_selected);
+            bool hidden = !_selected.IsLoaded || r.Width <= 0 || r.Height <= 0;
+            double cw = _chromeCanvas.ActualWidth, ch = _chromeCanvas.ActualHeight;
+            if (_lastChromeLayout is { } prev &&
+                ReferenceEquals(prev.Target, _selected) &&
+                prev.Hidden == hidden &&
+                ZoomMath.SameChromeLayout(
+                    prev.Bounds.X, prev.Bounds.Y, prev.Bounds.Width, prev.Bounds.Height, prev.ChromeW, prev.ChromeH,
+                    r.X, r.Y, r.Width, r.Height, cw, ch))
+            {
+                return;
+            }
+
+            var bounds = DrawAdorner(r, hidden);
             PositionSelectionTag(bounds);
+            _lastChromeLayout = (_selected, bounds, _selectedHidden, cw, ch);
         }
         catch (Exception ex) { App.Log("ReflowSelectionChrome failed: " + ex.Message); }
     }
@@ -1470,6 +1488,7 @@ internal sealed class PreviewSurface
     /// <summary>Sets the selection tag's type/name text from the current selection payload.</summary>
     private void UpdateSelectionTag(DesignSelectionPayload p)
     {
+        _lastChromeLayout = null;
         _tagType.Text = p.TypeName;
         bool hasName = !string.IsNullOrEmpty(p.Name);
         _tagName.Text = hasName ? p.Name! : string.Empty;
@@ -1640,9 +1659,15 @@ internal sealed class PreviewSurface
     private Rect DrawAdorner(FrameworkElement fe)
     {
         var r = BoundsOf(fe);
+        bool hidden = !fe.IsLoaded || r.Width <= 0 || r.Height <= 0;
+        return DrawAdorner(r, hidden);
+    }
+
+    private Rect DrawAdorner(Rect r, bool hidden)
+    {
         // BB-026: a collapsed/unrealized element (overflow command, closed flyout, Visibility=Collapsed) has no
         // on-screen box; don't draw a 0x0 rectangle at the artboard corner — the tag says "not visible" instead.
-        _selectedHidden = !fe.IsLoaded || r.Width <= 0 || r.Height <= 0;
+        _selectedHidden = hidden;
         if (_selectedHidden)
         {
             _selectRect.Visibility = Visibility.Collapsed;
@@ -1660,6 +1685,7 @@ internal sealed class PreviewSurface
     private void ClearAdorner()
     {
         WatchSelectedSize(null);
+        _lastChromeLayout = null;
         _selectedHidden = false;
         _selectRect.Visibility = Visibility.Collapsed;
         _selectionTag.Visibility = Visibility.Collapsed;

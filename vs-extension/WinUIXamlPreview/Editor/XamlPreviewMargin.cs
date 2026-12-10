@@ -782,10 +782,9 @@ namespace WinUIXamlPreview.Editor
 
                 using (_caretSync.BeginCaretMove())
                 {
-                    // Highlight the element's opening tag (name + attributes), caret at its start.
-                    int tagEnd = FindStartTagEnd(snapshot, start);
-                    var selSpan = new SnapshotSpan(snapshot, start, Math.Max(0, tagEnd - start));
-                    _textView.Selection.Select(selSpan, isReversed: false);
+                    // Highlight the full element span (from opening '<' through its closing tag), caret at its start.
+                    var selSpan = new SnapshotSpan(snapshot, start, Math.Max(0, end - start));
+                    _textView.Selection.Select(selSpan, isReversed: true);
                     _textView.Caret.MoveTo(new SnapshotPoint(snapshot, start));
                     RevealTagStart(new SnapshotPoint(snapshot, start));
                     _caretSync.CaretMovedTo(sel.Path!);
@@ -797,11 +796,12 @@ namespace WinUIXamlPreview.Editor
             }
         }
 
-        // Bring the tag's start into view vertically without dragging the editor sideways to fit a long
+        // Scroll the selected element to the top of the editor viewport without dragging sideways to fit a long
         // attribute list: when the start column fits in the viewport from the left edge, snap back to it.
         private void RevealTagStart(SnapshotPoint start)
         {
             _textView.ViewScroller.EnsureSpanVisible(new SnapshotSpan(start, 0), EnsureSpanVisibleOptions.MinimumScroll);
+            _textView.DisplayTextLineContainingBufferPosition(start, 0.0, ViewRelativePosition.Top);
             try
             {
                 var line = _textView.GetTextViewLineContainingBufferPosition(start);
@@ -883,32 +883,6 @@ namespace WinUIXamlPreview.Editor
                     Log.Write("Editor->previewer selection sync failed: " + ex.Message);
                 }
             });
-        }
-
-        /// <summary>Offset just past the '&gt;' that closes the start tag beginning at <paramref name="start"/>,
-        /// skipping quoted attribute values so a '&gt;' inside a string doesn't end the tag early.</summary>
-        private static int FindStartTagEnd(ITextSnapshot snapshot, int start)
-        {
-            int len = snapshot.Length;
-            char quote = '\0';
-            for (int i = start; i < len && i < start + 4096; i++)
-            {
-                char c = snapshot[i];
-                if (quote != '\0')
-                {
-                    if (c == quote) quote = '\0';
-                }
-                else if (c == '"' || c == '\'')
-                {
-                    quote = c;
-                }
-                else if (c == '>')
-                {
-                    return i + 1;
-                }
-            }
-
-            return start;
         }
 
         private void OnToggleLayoutClick(object sender, RoutedEventArgs e)

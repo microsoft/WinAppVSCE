@@ -39,7 +39,7 @@ namespace WinUIXamlPreview.IntegrationTests
                 Holds("no previewer selection", x => Preview(x, _fx.MainPage)!["lastSelectedPath"] == null, 2_500);
             });
 
-            Run("Caret: previewer selection moves the caret and highlights the start tag", () =>
+            Run("Caret: previewer selection moves the caret and highlights the full element", () =>
             {
                 Fresh();
                 OpenRendered(_fx.MainPage);
@@ -47,6 +47,14 @@ namespace WinUIXamlPreview.IntegrationTests
                 Call("previewerSelect", new { path = _fx.MainPage, elementPath = "0.0.1" });
                 var s = WaitFor("caret on Button", x => Num(Margin(x, _fx.MainPage)!["caret"]) == btn, 5_000);
                 Eq("<Button x:Name=\"Go\" Content=\"Go\" />", (string?)Margin(s, _fx.MainPage)!["selection"], "selected text");
+
+                // Selecting a parent element highlights from its opening tag through its closing tag.
+                var sp = OffsetOf(_fx.MainPage, "<StackPanel");
+                Call("previewerSelect", new { path = _fx.MainPage, elementPath = "0.0" });
+                var spSnap = WaitFor("caret on StackPanel", x => Num(Margin(x, _fx.MainPage)!["caret"]) == sp, 5_000);
+                var spSel = (string?)Margin(spSnap, _fx.MainPage)!["selection"] ?? "";
+                Assert(spSel.StartsWith("<StackPanel", StringComparison.Ordinal) && spSel.EndsWith("</StackPanel>", StringComparison.Ordinal),
+                    $"expected full StackPanel span, got: {spSel}");
             });
 
             Run("Caret: previewer selection inside the caret's element leaves the caret alone", () =>

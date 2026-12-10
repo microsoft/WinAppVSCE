@@ -52,4 +52,19 @@ internal static class ZoomMath
         }
         return (Math.Max(0, left), Math.Max(0, top));
     }
+
+    /// <summary>
+    /// True when the selection adorner bounds and chrome viewport are unchanged within sub-pixel tolerance,
+    /// avoiding redundant Canvas mutations during LayoutUpdated passes.
+    /// </summary>
+    public static bool SameChromeLayout(
+        double ax, double ay, double aw, double ah, double acw, double ach,
+        double bx, double by, double bw, double bh, double bcw, double bch,
+        double epsilon = 0.25) =>
+        Math.Abs(ax - bx) <= epsilon &&
+        Math.Abs(ay - by) <= epsilon &&
+        Math.Abs(aw - bw) <= epsilon &&
+        Math.Abs(ah - bh) <= epsilon &&
+        Math.Abs(acw - bcw) <= epsilon &&
+        Math.Abs(ach - bch) <= epsilon;
 }

@@ -279,6 +279,12 @@ namespace Surface.Tests
             Eq("LV2 bottom clamped", "(0, 580)", ZoomMath.ChipPosition(-30, 700, 60, 20, 800, 600).ToString());
             Eq("LV2 unknown viewport unclamped", "(780, 28)", ZoomMath.ChipPosition(780, 50, 60, 20, 0, 0).ToString());
 
+            // Selection chrome layout guard: suppresses sub-pixel churn, reflows when bounds or viewport shift.
+            Check("SameChromeLayout sub-pixel match", ZoomMath.SameChromeLayout(10, 20, 100, 40, 800, 600, 10.1, 20.2, 100, 40, 800, 600));
+            Check("SameChromeLayout detects vertical shift (banner show/dismiss)", !ZoomMath.SameChromeLayout(10, 20, 100, 40, 800, 600, 10, 38, 100, 40, 800, 600));
+            Check("SameChromeLayout detects viewport height change", !ZoomMath.SameChromeLayout(10, 20, 100, 40, 800, 600, 10, 20, 100, 40, 800, 566));
+            Check("SameChromeLayout NaN forces reflow", !ZoomMath.SameChromeLayout(double.NaN, 20, 100, 40, 800, 600, 10, 20, 100, 40, 800, 600));
+
             // SF6: an unreadable PDB means no symbols, not a failed load.
             var pdb = Path.Combine(Path.GetTempPath(), "p3-" + Guid.NewGuid().ToString("N") + ".pdb");
             File.WriteAllBytes(pdb, new byte[] { 1, 2, 3 });
