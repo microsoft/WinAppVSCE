@@ -1360,6 +1360,7 @@ namespace WinUIXamlPreview.UI
             Action<ElementPropsMsg> props = m => OnElementProps(c, m);
             Action<ContentPropsMsg> contentProps = m => OnContentProps(c, m);
             Action<ViewMsg> view = m => OnView(c, m);
+            Action<CanvasSizeMsg> canvasSize = m => OnCanvasSizeFromSurface(c, m);
             Action<string> closed = r => OnClosed(c, r);
             Action<bool> appFault = layoutFatal => OnAppCodeFault(c, layoutFatal);
             c.AppCodeFault += appFault;
@@ -1371,6 +1372,7 @@ namespace WinUIXamlPreview.UI
             c.ElementProps += props;
             c.ContentProps += contentProps;
             c.View += view;
+            c.CanvasSize += canvasSize;
             c.Closed += closed;
             _clientWiring[c] = () =>
             {
@@ -1383,6 +1385,7 @@ namespace WinUIXamlPreview.UI
                 c.ElementProps -= props;
                 c.ContentProps -= contentProps;
                 c.View -= view;
+                c.CanvasSize -= canvasSize;
                 c.Closed -= closed;
             };
         }
@@ -2421,6 +2424,19 @@ namespace WinUIXamlPreview.UI
 
             _lastView = view;
             Log.Write($"View: fit={view.Fit} zoom={view.Zoom:0.###} offset={view.OffsetX:0},{view.OffsetY:0}");
+        }
+
+        private void OnCanvasSizeFromSurface(SurfaceClient source, CanvasSizeMsg msg)
+        {
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (_disposed || !ReferenceEquals(source, _client))
+                {
+                    return;
+                }
+
+                SetCanvasSize(msg.Width, msg.Height);
+            });
         }
 
         private void PerfBegin(string label)

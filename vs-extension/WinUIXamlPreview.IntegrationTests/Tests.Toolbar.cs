@@ -33,12 +33,12 @@ namespace WinUIXamlPreview.IntegrationTests
                 Fresh();
                 OpenRendered(_fx.MainPage);
                 var mark = LogMark();
-                Call("menu", new { path = _fx.MainPage, button = "PreviewSizeButton", item = "PreviewSizeNarrow" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewOverflowButton", item = "PreviewSizeNarrow" });
                 var s = WaitFor("Narrow", x => Label(x, _fx.MainPage, "sizeLabel") == "Narrow");
                 Eq(360.0, Num(Opt(s)["canvasWidth"]), "canvasWidth");
                 Eq(640.0, Num(Opt(s)["canvasHeight"]), "canvasHeight");
                 WaitForLog(mark, "canvas size set to 360x640");
-                Call("menu", new { path = _fx.MainPage, button = "PreviewSizeButton", item = "PreviewSizeAuto" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewOverflowButton", item = "PreviewSizeAuto" });
                 s = WaitFor("Auto", x => Label(x, _fx.MainPage, "sizeLabel") == "Auto");
                 Eq(0.0, Num(Opt(s)["canvasWidth"]), "canvasWidth after Auto");
             });
@@ -73,7 +73,7 @@ namespace WinUIXamlPreview.IntegrationTests
                 Fresh();
                 OpenRendered(_fx.MainPage);
                 Call("menu", new { path = _fx.MainPage, button = "PreviewThemeButton", item = "PreviewThemeDark" });
-                Call("menu", new { path = _fx.MainPage, button = "PreviewSizeButton", item = "PreviewSizeTablet" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewOverflowButton", item = "PreviewSizeTablet" });
                 Call("click", new { path = _fx.MainPage, automationId = "PreviewDtdToggle" });
                 WaitFor("MainPage settled", x => Label(x, _fx.MainPage, "themeLabel") == "Dark" && Rendered(Preview(x, _fx.MainPage)), 60_000);
                 var s = OpenRendered(_fx.SecondPage);
@@ -89,7 +89,7 @@ namespace WinUIXamlPreview.IntegrationTests
                 OpenRendered(_fx.MainPage);
                 OpenRendered(_fx.SecondPage);
                 Call("menu", new { path = _fx.SecondPage, button = "PreviewThemeButton", item = "PreviewThemeDark" });
-                Call("menu", new { path = _fx.SecondPage, button = "PreviewSizeButton", item = "PreviewSizeNarrow" });
+                Call("menu", new { path = _fx.SecondPage, button = "PreviewOverflowButton", item = "PreviewSizeNarrow" });
                 Call("click", new { path = _fx.SecondPage, automationId = "PreviewDtdToggle" });
                 Call("click", new { path = _fx.SecondPage, automationId = "PreviewInteractModeButton" });
                 WaitFor("MainPage labels follow", x => Label(x, _fx.MainPage, "themeLabel") == "Dark"
@@ -115,7 +115,7 @@ namespace WinUIXamlPreview.IntegrationTests
                 Fresh();
                 OpenRendered(_fx.MainPage);
                 var mark = LogMark();
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewReloadButton" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewOverflowButton", item = "PreviewOverflowReload" });
                 WaitFor("reload render", _ => EditRenders(mark) >= 1, 30_000);
                 WaitFor("rendered", x => Rendered(Preview(x, _fx.MainPage)), 30_000);
             });

@@ -73,6 +73,7 @@ internal sealed class PreviewSurface
     private readonly Button _propsButton;
     private readonly Flyout _propsFlyout;
     private readonly Flyout _zoomFlyout;
+    private readonly Flyout _sizeFlyout;
     private readonly FrameworkElement _contentHost; // the preview canvas — the hit-test subtree
 
     private readonly Rectangle _selectRect;
@@ -97,6 +98,7 @@ internal sealed class PreviewSurface
     private TextBlock? _zoomLabel;
     private readonly double _canvasW;
     private readonly double _canvasH;
+    private readonly (double w, double h)? _sizeOverride;
     private bool _fitMode = true;           // default: zoom-to-fit the pane, re-fitting on resize
     private bool _applyingFit;              // guards ViewChanged from clearing fit mode during a fit
     private bool _zoomInitialized;
@@ -115,9 +117,13 @@ internal sealed class PreviewSurface
     /// </summary>
     public event Action<DesignSelectionPayload>? PropsRefreshed;
 
-    public PreviewSurface(FrameworkElement contentHost, Color letterbox)
+    /// <summary>Raised (on the UI thread) when the user picks a canvas size preset, custom size, or orientation flip from the bottom-left pill. (0, 0) = Auto.</summary>
+    public event Action<double, double>? CanvasSizeRequested;
+
+    public PreviewSurface(FrameworkElement contentHost, Color letterbox, (double w, double h)? sizeOverride = null)
     {
         _contentHost = contentHost;
+        _sizeOverride = sizeOverride is { } s && s.w > 0 && s.h > 0 ? sizeOverride : null;
 
         _canvasW = (!double.IsNaN(contentHost.Width) && contentHost.Width > 0) ? contentHost.Width : 400;
         _canvasH = (!double.IsNaN(contentHost.Height) && contentHost.Height > 0) ? contentHost.Height : 300;
@@ -190,8 +196,10 @@ internal sealed class PreviewSurface
         // Previewer chrome that must be clickable (the selection tag) rides on its own canvas above the input
         // overlay. A Canvas with no Background is hit-transparent except where its children are, so clicks that
         // miss the tag still fall through to the overlay's selection hit-test.
-        _propsFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom };
-        _zoomFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top };
+        var flyoutStyle = BuildOpaqueFlyoutPresenterStyle();
+        _propsFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom, FlyoutPresenterStyle = flyoutStyle };
+        _zoomFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top, FlyoutPresenterStyle = flyoutStyle };
+        _sizeFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top, FlyoutPresenterStyle = flyoutStyle };
 
         // Selection tag: a compact accent chip at the selection's top-left showing the element TYPE, (if set)
         // x:Name, and DIP dimensions (W×H), plus a small gear icon button that opens the property flyout.
@@ -317,7 +325,9 @@ internal sealed class PreviewSurface
             {
                 if (p.Child is not { } child || child is ToolTip ||
                     (child is FlyoutPresenter fp && fp.Content is not null &&
-                        (ReferenceEquals(fp.Content, _propsFlyout.Content) || ReferenceEquals(fp.Content, _zoomFlyout.Content))) ||
+                        (ReferenceEquals(fp.Content, _propsFlyout.Content) ||
+                         ReferenceEquals(fp.Content, _zoomFlyout.Content) ||
+                         ReferenceEquals(fp.Content, _sizeFlyout.Content))) ||
                     _hiddenPopups.Exists(h => ReferenceEquals(h.Popup, p)))
                 {
                     continue;
@@ -401,19 +411,47 @@ internal sealed class PreviewSurface
         if (!string.IsNullOrEmpty(dimsText))
         {
             panel.Children.Add(new Border { Width = 1, Height = 14, Margin = new Thickness(4, 0, 4, 0), Background = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)) });
-            var dimsLabel = new TextBlock
+
+            var sizePanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            sizePanel.Children.Add(new TextBlock
             {
                 Text = dimsText,
                 FontSize = 11,
                 Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-                Opacity = 0.78,
-                Margin = new Thickness(4, 0, 4, 0),
+                Opacity = 0.90,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            sizePanel.Children.Add(new FontIcon
+            {
+                Glyph = "\uE70D",
+                FontSize = 8,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                Opacity = 0.72,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+
+            var sizeBtn = new Button
+            {
+                Content = sizePanel,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(5, 0, 5, 0),
+                MinWidth = 0,
+                MinHeight = 0,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            ToolTipService.SetToolTip(dimsLabel, $"Effective preview canvas: {dimsText} DIP");
-            AutomationProperties.SetName(dimsLabel, $"Canvas size {dimsText}");
-            AutomationProperties.SetAutomationId(dimsLabel, "PreviewCanvasDimensions");
-            panel.Children.Add(dimsLabel);
+            ToolTipService.SetToolTip(sizeBtn, $"Canvas size: {CanvasSizeDescription()} — click to pick a preset or custom size");
+            AutomationProperties.SetName(sizeBtn, $"Canvas size {dimsText}");
+            AutomationProperties.SetAutomationId(sizeBtn, "PreviewCanvasDimensions");
+            sizeBtn.Click += (_, _) => ShowSizeFlyout(sizeBtn);
+            panel.Children.Add(sizeBtn);
+
+            if (CanFlipCanvasOrientation())
+            {
+                var flipBtn = MakeZoomButton("\uE7AD", FlipCanvasTooltip(), "PreviewCanvasFlip");
+                flipBtn.Click += (_, _) => CanvasSizeRequested?.Invoke(_canvasH, _canvasW);
+                panel.Children.Add(flipBtn);
+            }
         }
 
         return new Border
@@ -430,6 +468,106 @@ internal sealed class PreviewSurface
         };
     }
 
+    private static readonly (string Name, double W, double H)[] CanvasSizePresets =
+    {
+        ("Auto",    0,    0),
+        ("Narrow",  360,  640),
+        ("Tablet",  768,  1024),
+        ("Desktop", 1280, 800),
+        ("Full HD", 1920, 1080),
+    };
+
+    private bool CanFlipCanvasOrientation() =>
+        _canvasW > 0 && _canvasH > 0 && Math.Abs(_canvasW - _canvasH) > 0.5;
+
+    private string FlipCanvasLabel()
+    {
+        var target = _canvasW > _canvasH ? "Portrait" : "Landscape";
+        return $"Flip to {target} ({Math.Round(_canvasH):0}\u00d7{Math.Round(_canvasW):0})";
+    }
+
+    private string FlipCanvasTooltip() =>
+        $"{FlipCanvasLabel()} — swap preview width and height";
+
+    private string CanvasSizeDescription()
+    {
+        var dims = ZoomMath.FormatDimensions(_canvasW, _canvasH);
+        if (_sizeOverride is null)
+        {
+            return $"Auto ({dims} DIP)";
+        }
+
+        foreach (var p in CanvasSizePresets)
+        {
+            if (p.W > 0 && Math.Abs(p.W - _sizeOverride.Value.w) < 0.5 && Math.Abs(p.H - _sizeOverride.Value.h) < 0.5)
+            {
+                return $"{p.Name} ({dims} DIP)";
+            }
+        }
+
+        return $"Custom ({dims} DIP)";
+    }
+
+    // Embedded WS_CHILD HWNDs cannot compose WinUI 3's default acrylic FlyoutPresenter background,
+    // which turns Flyouts transparent. Paint an explicit solid background + border on both the presenter
+    // and inner wrapper so every flyout stays crisp and opaque across WinAppSDK versions.
+    private static bool IsDarkTheme => Application.Current?.RequestedTheme == ApplicationTheme.Dark;
+
+    private static Color FlyoutSurfaceColor =>
+        IsDarkTheme ? Color.FromArgb(0xFF, 0x2B, 0x2B, 0x2B) : Color.FromArgb(0xFF, 0xF9, 0xF9, 0xF9);
+
+    private static Color FlyoutBorderColor =>
+        IsDarkTheme ? Color.FromArgb(0xFF, 0x4A, 0x4A, 0x4A) : Color.FromArgb(0xFF, 0xCC, 0xCC, 0xCC);
+
+    private static Color FlyoutInputBgColor =>
+        IsDarkTheme ? Color.FromArgb(0xFF, 0x1F, 0x1F, 0x1F) : Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+
+    private static Color FlyoutTextColor =>
+        IsDarkTheme ? Color.FromArgb(0xFF, 0xF3, 0xF3, 0xF3) : Color.FromArgb(0xFF, 0x1B, 0x1B, 0x1B);
+
+    private static Style BuildOpaqueFlyoutPresenterStyle()
+    {
+        var style = new Style(typeof(FlyoutPresenter));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(FlyoutSurfaceColor)));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(FlyoutBorderColor)));
+        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(6)));
+        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 0.0));
+        style.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 0.0));
+        return style;
+    }
+
+    private static Border WrapOpaqueFlyoutBody(UIElement child) => new()
+    {
+        Child = child,
+        Background = new SolidColorBrush(FlyoutSurfaceColor),
+        CornerRadius = new CornerRadius(6),
+        Padding = new Thickness(8),
+    };
+
+    private static TextBox MakeFlyoutInput(string text, string placeholder, string name, string automationId, double width = double.NaN)
+    {
+        var tb = new TextBox
+        {
+            Text = text,
+            PlaceholderText = placeholder,
+            FontSize = 12,
+            MinHeight = 28,
+            Padding = new Thickness(6, 4, 6, 4),
+            Background = new SolidColorBrush(FlyoutInputBgColor),
+            Foreground = new SolidColorBrush(FlyoutTextColor),
+            BorderBrush = new SolidColorBrush(FlyoutBorderColor),
+        };
+        if (!double.IsNaN(width))
+        {
+            tb.Width = width;
+        }
+        AutomationProperties.SetName(tb, name);
+        AutomationProperties.SetAutomationId(tb, automationId);
+        return tb;
+    }
+
     private static readonly double[] ZoomPresets = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0 };
 
     private void ShowZoomFlyout(FrameworkElement anchor)
@@ -440,16 +578,11 @@ internal sealed class PreviewSurface
         inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var input = new TextBox
-        {
-            Text = $"{Math.Round(_scroll.ZoomFactor * 100):0}",
-            PlaceholderText = "Zoom %",
-            FontSize = 12,
-            MinHeight = 28,
-            Padding = new Thickness(6, 4, 6, 4),
-        };
-        AutomationProperties.SetName(input, "Custom zoom percentage");
-        AutomationProperties.SetAutomationId(input, "PreviewZoomCustomInput");
+        var input = MakeFlyoutInput(
+            $"{Math.Round(_scroll.ZoomFactor * 100):0}",
+            "Zoom %",
+            "Custom zoom percentage",
+            "PreviewZoomCustomInput");
         input.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Enter)
@@ -473,6 +606,7 @@ internal sealed class PreviewSurface
         {
             Text = "%",
             FontSize = 12,
+            Foreground = new SolidColorBrush(FlyoutTextColor),
             Opacity = 0.75,
             Margin = new Thickness(6, 0, 2, 0),
             VerticalAlignment = VerticalAlignment.Center,
@@ -483,14 +617,14 @@ internal sealed class PreviewSurface
         inputRow.Children.Add(pct);
         body.Children.Add(inputRow);
 
-        body.Children.Add(MakeZoomPresetButton("Fit to view", isCurrent: _fitMode, enabled: true, onClick: () =>
+        body.Children.Add(MakeFlyoutOptionButton("Fit to view", isCurrent: _fitMode, enabled: true, onClick: () =>
         {
             ApplyFit();
             _zoomFlyout.Hide();
         }));
 
         bool canFitSelection = _designMode && _selected != null && !_selectedHidden;
-        body.Children.Add(MakeZoomPresetButton("Fit selection", isCurrent: false, enabled: canFitSelection, onClick: () =>
+        body.Children.Add(MakeFlyoutOptionButton("Fit selection", isCurrent: false, enabled: canFitSelection, onClick: () =>
         {
             FitSelection();
             _zoomFlyout.Hide();
@@ -508,7 +642,7 @@ internal sealed class PreviewSurface
         {
             double z = preset;
             bool isCurrent = !_fitMode && Math.Abs(currentZoom - z) < 0.01;
-            body.Children.Add(MakeZoomPresetButton($"{Math.Round(z * 100):0}%", isCurrent, enabled: true, onClick: () =>
+            body.Children.Add(MakeFlyoutOptionButton($"{Math.Round(z * 100):0}%", isCurrent, enabled: true, onClick: () =>
             {
                 Point? pt = Math.Abs(z - 1.0) < 0.001 ? new Point(0, 0) : null;
                 ChangeZoom(z, pt, keepFit: false);
@@ -516,19 +650,121 @@ internal sealed class PreviewSurface
             }));
         }
 
-        _zoomFlyout.Content = body;
+        _zoomFlyout.Content = WrapOpaqueFlyoutBody(body);
         _zoomFlyout.ShowAt(anchor);
         input.Focus(FocusState.Programmatic);
         input.SelectAll();
     }
 
-    private static Button MakeZoomPresetButton(string label, bool isCurrent, bool enabled, Action onClick)
+    private void ShowSizeFlyout(FrameworkElement anchor)
+    {
+        var body = new StackPanel { Spacing = 2, MinWidth = 196 };
+
+        var inputRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            Margin = new Thickness(0, 0, 0, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var wInput = MakeFlyoutInput($"{Math.Round(_canvasW):0}", "W", "Canvas width (DIP)", "PreviewCanvasWidthInput", width: 64);
+        var hInput = MakeFlyoutInput($"{Math.Round(_canvasH):0}", "H", "Canvas height (DIP)", "PreviewCanvasHeightInput", width: 64);
+
+        void ApplyCustomSize()
+        {
+            if (ZoomMath.TryParseCanvasDimension(wInput.Text, out double w) &&
+                ZoomMath.TryParseCanvasDimension(hInput.Text, out double h))
+            {
+                _sizeFlyout.Hide();
+                CanvasSizeRequested?.Invoke(w, h);
+            }
+        }
+
+        KeyEventHandler onKey = (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter)
+            {
+                ApplyCustomSize();
+                e.Handled = true;
+            }
+            else if (e.Key == VirtualKey.Escape)
+            {
+                _sizeFlyout.Hide();
+                e.Handled = true;
+            }
+        };
+        wInput.KeyDown += onKey;
+        hInput.KeyDown += onKey;
+
+        var applyBtn = new Button
+        {
+            Content = "Set",
+            FontSize = 11,
+            MinHeight = 28,
+            Padding = new Thickness(8, 2, 8, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetName(applyBtn, "Apply custom canvas size");
+        applyBtn.Click += (_, _) => ApplyCustomSize();
+
+        inputRow.Children.Add(wInput);
+        inputRow.Children.Add(new TextBlock
+        {
+            Text = "\u00d7",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(FlyoutTextColor),
+            Opacity = 0.75,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        inputRow.Children.Add(hInput);
+        inputRow.Children.Add(applyBtn);
+        body.Children.Add(inputRow);
+
+        if (CanFlipCanvasOrientation())
+        {
+            body.Children.Add(MakeFlyoutOptionButton(FlipCanvasLabel(), isCurrent: false, enabled: true, onClick: () =>
+            {
+                _sizeFlyout.Hide();
+                CanvasSizeRequested?.Invoke(_canvasH, _canvasW);
+            }));
+        }
+
+        body.Children.Add(new Border
+        {
+            Height = 1,
+            Margin = new Thickness(0, 4, 0, 4),
+            Background = new SolidColorBrush(Color.FromArgb(0x30, 0x80, 0x80, 0x80)),
+        });
+
+        foreach (var preset in CanvasSizePresets)
+        {
+            bool isAuto = preset.W <= 0 || preset.H <= 0;
+            bool isCurrent = isAuto
+                ? _sizeOverride is null
+                : _sizeOverride is { } o && Math.Abs(o.w - preset.W) < 0.5 && Math.Abs(o.h - preset.H) < 0.5;
+            string label = isAuto ? preset.Name : $"{preset.Name}  ({preset.W:0}\u00d7{preset.H:0})";
+            double pw = preset.W, ph = preset.H;
+            body.Children.Add(MakeFlyoutOptionButton(label, isCurrent, enabled: true, onClick: () =>
+            {
+                _sizeFlyout.Hide();
+                CanvasSizeRequested?.Invoke(pw, ph);
+            }));
+        }
+
+        _sizeFlyout.Content = WrapOpaqueFlyoutBody(body);
+        _sizeFlyout.ShowAt(anchor);
+        wInput.Focus(FocusState.Programmatic);
+        wInput.SelectAll();
+    }
+
+    private static Button MakeFlyoutOptionButton(string label, bool isCurrent, bool enabled, Action onClick)
     {
         var b = new Button
         {
             Content = isCurrent ? "\u2713  " + label : "    " + label,
             FontSize = 12,
             FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = new SolidColorBrush(FlyoutTextColor),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -1727,7 +1963,7 @@ internal sealed class PreviewSurface
 
         try
         {
-            _propsFlyout.Content = BuildPropsFlyoutContent(_selectedPayload);
+            _propsFlyout.Content = WrapOpaqueFlyoutBody(BuildPropsFlyoutContent(_selectedPayload));
             _propsFlyout.ShowAt(_propsButton);
         }
         catch (Exception ex)

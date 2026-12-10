@@ -117,6 +117,7 @@ internal sealed class FrameServer
         _host.SelectionChanged += OnSelection;
         _host.PropsRefreshed += OnPropsRefreshed;
         _host.ViewStateChanged += v => Send(new { type = "View", fit = v.Fit, zoom = v.Zoom, offsetX = v.OffsetX, offsetY = v.OffsetY });
+        _host.CanvasSizeRequested += (w, h) => Send(new { type = "CanvasSize", width = w, height = h });
     }
 
     /// <summary>

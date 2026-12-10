@@ -335,4 +335,15 @@ namespace WinUIXamlPreview.Protocol
         [JsonPropertyName("offsetX")] public double OffsetX { get; set; }
         [JsonPropertyName("offsetY")] public double OffsetY { get; set; }
     }
+
+    /// <summary>
+    /// Surface -> client: the user selected a canvas size preset, custom size, or orientation flip from the
+    /// surface's bottom-left viewport pill. (width &lt;= 0 || height &lt;= 0 means Auto.)
+    /// </summary>
+    internal sealed class CanvasSizeMsg
+    {
+        [JsonPropertyName("type")] public string? Type { get; set; }        // "CanvasSize"
+        [JsonPropertyName("width")] public double Width { get; set; }
+        [JsonPropertyName("height")] public double Height { get; set; }
+    }
 }

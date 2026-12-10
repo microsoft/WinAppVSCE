@@ -108,6 +108,33 @@ internal static class ZoomMath
     }
 
     /// <summary>
+    /// Parses a user-entered canvas dimension in DIP (e.g. "1280", " 768 "), clamped to [minDip, maxDip].
+    /// </summary>
+    public static bool TryParseCanvasDimension(string? text, out double value, double minDip = 100, double maxDip = 4096)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var trimmed = text.Trim();
+        if (!double.TryParse(trimmed, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) &&
+            !double.TryParse(trimmed, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out v))
+        {
+            return false;
+        }
+
+        if (double.IsNaN(v) || double.IsInfinity(v) || v <= 0)
+        {
+            return false;
+        }
+
+        value = Math.Round(Math.Max(minDip, Math.Min(maxDip, v)));
+        return true;
+    }
+
+    /// <summary>
     /// Computes the zoom factor and scroll offsets that frame a content-space rectangle comfortably inside the viewport.
     /// </summary>
     public static (double Zoom, double OffsetX, double OffsetY) FitRectView(

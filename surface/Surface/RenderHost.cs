@@ -121,6 +121,9 @@ internal sealed class RenderHost
     /// <summary>Raised (UI thread) when the user's zoom/scroll on the native preview surface settles.</summary>
     public event Action<PreviewSurface.ViewState>? ViewStateChanged;
 
+    /// <summary>Raised (UI thread) when the user selects a canvas size or orientation flip from the surface pill.</summary>
+    public event Action<double, double>? CanvasSizeRequested;
+
     // Supersample bounds for the output frame. We render the tree at canvasDIP × outputScale so the
     // webview can display the frame at its logical DIP size and stay crisp on a HiDPI display. 1.0 =
     // never below logical size; 2.0 covers the common 125–200% display range without ballooning frame
@@ -1135,6 +1138,8 @@ internal sealed class RenderHost
 
     private void OnDesignViewStateChanged(PreviewSurface.ViewState v) => ViewStateChanged?.Invoke(v);
 
+    private void OnDesignCanvasSizeRequested(double width, double height) => CanvasSizeRequested?.Invoke(width, height);
+
     // ---- Phase B: native HWND reparent (live preview surface) ----------------
     // Instead of RTB→PNG→socket, host the parsed page LIVE in the warm window and hand its HWND to
     // the IDE client, which SetParent()s it into a tool window (zero-copy, real WinUI pixels + input).
@@ -1204,13 +1209,14 @@ internal sealed class RenderHost
             // fit but never upscales past 100%, re-fitting automatically on every pane resize. In design mode
             // the overlay intercepts input for selection; in interact mode it is collapsed so input reaches
             // the live content.
-            var design = new PreviewSurface(host, Windows.UI.Color.FromArgb(0xFF, 0x3C, 0x3C, 0x3C))
+            var design = new PreviewSurface(host, Windows.UI.Color.FromArgb(0xFF, 0x3C, 0x3C, 0x3C), _sizeOverride)
             {
                 DesignMode = _designMode,
             };
             design.SelectionChanged += OnDesignSelectionChanged;
             design.PropsRefreshed += OnDesignPropsRefreshed;
             design.ViewStateChanged += OnDesignViewStateChanged;
+            design.CanvasSizeRequested += OnDesignCanvasSizeRequested;
 
             // Flicker-free re-host: mount the new surface ON TOP of the previous one (inside a persistent stage
             // grid), invisible, let it lay out + fit/zoom, then reveal it and drop the old one. Replacing
@@ -1254,6 +1260,7 @@ internal sealed class RenderHost
             {
                 previous.SelectionChanged -= OnDesignSelectionChanged;
                 previous.PropsRefreshed -= OnDesignPropsRefreshed;
+                previous.CanvasSizeRequested -= OnDesignCanvasSizeRequested;
             }
             if (staged)
             {

@@ -297,6 +297,12 @@ namespace Surface.Tests
             Check("TryParseZoomPercent rejects invalid", !ZoomMath.TryParseZoomPercent("abc", 0.1, 8.0, out _));
             Check("TryParseZoomPercent rejects non-positive", !ZoomMath.TryParseZoomPercent("0", 0.1, 8.0, out _));
 
+            Check("TryParseCanvasDimension plain", ZoomMath.TryParseCanvasDimension("1280", out double d1) && d1 == 1280);
+            Check("TryParseCanvasDimension clamps low", ZoomMath.TryParseCanvasDimension("20", out double d2) && d2 == 100);
+            Check("TryParseCanvasDimension clamps high", ZoomMath.TryParseCanvasDimension("9999", out double d3) && d3 == 4096);
+            Check("TryParseCanvasDimension rejects invalid", !ZoomMath.TryParseCanvasDimension("abc", out _));
+            Check("TryParseCanvasDimension rejects non-positive", !ZoomMath.TryParseCanvasDimension("-50", out _));
+
             var fitSel = ZoomMath.FitRectView(400, 200, 200, 100, 800, 600, 1280, 800, 0.1, 8.0);
             Check("FitRectView zooms element to ~80% of viewport", Math.Abs(fitSel.Zoom - 3.2) < 0.01);
             Check("FitRectView centers element horizontally", Math.Abs(fitSel.OffsetX - (500 * 3.2 - 400)) < 1.0);
