@@ -353,6 +353,23 @@ describe('applyFieldChange — nested Properties round-trip (#131)', () => {
         assert.equal((readded.match(/xmlns:uap13=/g) || []).length, 1, 'declares uap13 once');
         assert.ok(!readded.includes('windows/10/13'));
     });
+
+    it('migrates a single-quoted legacy uap13 declaration on remove and re-add', () => {
+        const legacy = BASE_MANIFEST
+            .replace('<Package\n', `<Package\n  xmlns:uap13='http://schemas.microsoft.com/appx/manifest/uap/windows/10/13'\n`)
+            .replace('</Properties>', '  <uap13:AutoUpdate>\n      <uap13:AppInstaller Uri="Old.appinstaller" />\n    </uap13:AutoUpdate>\n  </Properties>');
+        const readded = applyFieldChange(applyFieldChange(legacy, 'properties', 'autoUpdateUri', ''), 'properties', 'autoUpdateUri', 'Again.appinstaller');
+        assert.equal(read(readded, 'autoUpdateUri'), 'Again.appinstaller');
+        assert.equal((readded.match(/xmlns:uap13=/g) || []).length, 1);
+    });
+
+    it('adds nested fields inside a Properties element written on one line', () => {
+        const oneLine = BASE_MANIFEST.replace(/<Properties>[\s\S]*?<\/Properties>/, '<Properties><DisplayName>TestApp</DisplayName><PublisherDisplayName>Test</PublisherDisplayName><Logo>a.png</Logo></Properties>');
+        for (const c of cases) {
+            const result = applyFieldChange(oneLine, 'properties', c.field, c.first);
+            assert.equal(read(result, c.field), c.first, c.field);
+        }
+    });
 });
 
 // ─── 5. applyFieldChange — Dependencies Section ────────────────────────────

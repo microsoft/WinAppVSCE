@@ -351,6 +351,12 @@ describe('manifest completion logic', () => {
         });
     }
 
+    it('does not offer an attribute already set through a hyphenated prefix', () => {
+        const text = makeManifest('', ` xmlns:uap-10="${MANIFEST_NAMESPACES['uap10']}"`);
+        const items = getAttributeCompletions(model, 'Application', undefined, ['Id', 'uap-10:TrustLevel'], text);
+        assert.ok(!items.some(item => item.label.endsWith(':TrustLevel')));
+    });
+
     it('does not rebind a canonical prefix the document already uses for another namespace (#133)', () => {
         const items = getChildCompletions(
             model,

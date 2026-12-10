@@ -101,6 +101,10 @@ export function insertChildBeforeClose(xml: string, closeTagPos: number, childXm
     const childIndent = parentIndent + '  ';
     let lineStart = closeTagPos;
     while (lineStart > 0 && xml[lineStart - 1] !== '\n') { lineStart--; }
+    // Markup before the close tag on its line (e.g. a one-line parent): break the line instead.
+    if (xml.substring(lineStart, closeTagPos).trim() !== '') {
+        return xml.substring(0, closeTagPos) + '\n' + childIndent + childXml + '\n' + parentIndent + xml.substring(closeTagPos);
+    }
     return xml.substring(0, lineStart) + childIndent + childXml + '\n' + xml.substring(lineStart);
 }
 

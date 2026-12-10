@@ -552,7 +552,7 @@ export function extractDocumentPrefixes(text: string): Map<string, string> {
     let prev: string;
     do { prev = text; text = text.replace(/<!--[\s\S]*?-->/g, ''); } while (text !== prev);
     const prefixes = new Map<string, string>();
-    const regex = /xmlns(?::([a-zA-Z][\w]*))?\s*=\s*["']([^"']+)["']/g;
+    const regex = /xmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*["']([^"']+)["']/g;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(text)) !== null) {
         const prefix = match[1] || '';

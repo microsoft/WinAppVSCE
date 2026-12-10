@@ -359,4 +359,10 @@ describe('insertChildBeforeClose', () => {
         const closeIdx = result.indexOf('</Parent>');
         assert.ok(newIdx < closeIdx);
     });
+
+    it('keeps the child inside a parent that is written on one line', () => {
+        const xml = '<Root>\n  <Parent><Existing /></Parent>\n</Root>';
+        const result = insertChildBeforeClose(xml, xml.indexOf('</Parent>'), '<New />', '  ');
+        assert.equal(result, '<Root>\n  <Parent><Existing />\n    <New />\n  </Parent>\n</Root>');
+    });
 });
