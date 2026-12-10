@@ -1,16 +1,15 @@
 name: WinApp CLI version bump
 
 # Weekly, open a PR that moves cli-version.json to the newest stable WinApp CLI release
-# and reports whether the unit and CLI contract tests pass against it.
+# and reports whether the unit and CLI contract tests pass against it. The PR is opened by a
+# GitHub App (vars.CLI_BUMP_APP_CLIENT_ID, secrets.CLI_BUMP_APP_PRIVATE_KEY) so PR checks run.
 on:
   schedule:
     - cron: '0 15 * * 1'
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
-  actions: write  # dispatch Build and Test on the new branch
+  contents: read
 
 concurrency:
   group: cli-version-bump
@@ -22,6 +21,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Find a newer CLI release
       id: check
@@ -87,23 +88,38 @@ jobs:
         npm run test:unit 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/unit.log"
         exit $LASTEXITCODE
 
+    # Created after the tests so npm install scripts never see the token.
+    - name: Create GitHub App token
+      id: app-token
+      if: steps.check.outputs.tag
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        client-id: ${{ vars.CLI_BUMP_APP_CLIENT_ID }}
+        private-key: ${{ secrets.CLI_BUMP_APP_PRIVATE_KEY }}
+        permission-contents: write
+        permission-pull-requests: write
+
     - name: Open the PR
       if: steps.check.outputs.tag
       shell: pwsh
       env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         TAG: ${{ steps.check.outputs.tag }}
         PINNED: ${{ steps.check.outputs.pinned }}
         BRANCH: ${{ steps.check.outputs.branch }}
         TESTS: ${{ steps.tests.outcome }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
-        git config user.name "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        $botId = gh api "/users/$env:APP_SLUG%5Bbot%5D" --jq .id
+        if ($LASTEXITCODE -ne 0) { throw "Could not look up the $env:APP_SLUG[bot] user." }
+        git config user.name "$env:APP_SLUG[bot]"
+        git config user.email "$botId+$env:APP_SLUG[bot]@users.noreply.github.com"
         git switch -c $env:BRANCH
         git add cli-version.json
         git commit -m "Bump WinApp CLI to $env:TAG"
-        git push origin $env:BRANCH
+        git push "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git" $env:BRANCH
+        if ($LASTEXITCODE -ne 0) { throw "Failed to push $env:BRANCH." }
 
         $result = if ($env:TESTS -eq 'success') {
           'Unit and CLI contract tests passed against the new CLI.'
@@ -116,8 +132,6 @@ jobs:
           "Release notes: https://github.com/microsoft/winappcli/releases/tag/$env:TAG"
           ""
           $result
-          ""
-          "PRs opened by GitHub Actions don't start ``pull_request`` workflows, so this run dispatched **Build and Test** on the branch. Close and reopen the PR to run the other PR checks."
         ) -join "`n"
         gh pr create --base main --head $env:BRANCH --title "Bump WinApp CLI to $env:TAG" --body $body
-        gh workflow run build.yml --ref $env:BRANCH
+        if ($LASTEXITCODE -ne 0) { throw "Failed to open the PR." }
