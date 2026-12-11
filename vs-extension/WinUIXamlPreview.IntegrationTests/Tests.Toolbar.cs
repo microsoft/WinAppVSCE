@@ -11,7 +11,7 @@ namespace WinUIXamlPreview.IntegrationTests
         /// <summary>Margin toolbar: theme/size menus, sample-data + select toggles, persistence, Window, Reload, overflow.</summary>
         private static void Group_Toolbar()
         {
-            Run("Toolbar: theme menu switches the preview theme on a fresh surface", () =>
+            Run("Toolbar: theme menu switches the preview theme in place without restarting the surface", () =>
             {
                 Fresh();
                 var s = OpenRendered(_fx.MainPage);
@@ -20,12 +20,13 @@ namespace WinUIXamlPreview.IntegrationTests
                 s = WaitFor("Dark applied", x => Label(x, _fx.MainPage, "themeLabel") == "Dark"
                                                && (string?)Opt(x)["theme"] == "Dark"
                                                && (string?)Preview(x, _fx.MainPage)!["activeTheme"] == "Dark"
-                                               && (int?)Preview(x, _fx.MainPage)!["clientPid"] != pid
-                                               && Rendered(Preview(x, _fx.MainPage)), 60_000);
+                                               && (int?)Preview(x, _fx.MainPage)!["clientPid"] == pid
+                                               && Rendered(Preview(x, _fx.MainPage)), 15_000);
                 Call("menu", new { path = _fx.MainPage, button = "PreviewThemeButton", item = "PreviewThemeLight" });
                 WaitFor("Light restored", x => Label(x, _fx.MainPage, "themeLabel") == "Light"
                                              && (string?)Preview(x, _fx.MainPage)!["activeTheme"] == "Light"
-                                             && Rendered(Preview(x, _fx.MainPage)), 60_000);
+                                             && (int?)Preview(x, _fx.MainPage)!["clientPid"] == pid
+                                             && Rendered(Preview(x, _fx.MainPage)), 15_000);
             });
 
             Run("Toolbar: size menu sets the canvas size; Auto clears it", () =>

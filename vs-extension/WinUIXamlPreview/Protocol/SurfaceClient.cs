@@ -35,7 +35,6 @@ namespace WinUIXamlPreview.Protocol
         private readonly string? _userDll;
         private readonly string? _userAppXaml;
         private readonly string? _userPri;
-        private readonly string? _theme;
         private readonly Action<string> _log;
 
         private Process? _proc;
@@ -103,7 +102,7 @@ namespace WinUIXamlPreview.Protocol
             _userDll = userDll;
             _userAppXaml = userAppXaml;
             _userPri = userPri;
-            _theme = theme;
+            _ = theme; // preview theme is applied live in-process via SetTheme
             _log = log ?? (_ => { });
             _decoder.OversizedLine = len => _log($"Dropped an oversized message from the surface ({len:N0} bytes; limit {LineDecoder.DefaultMaxLineBytes:N0}).");
         }
@@ -275,14 +274,11 @@ namespace WinUIXamlPreview.Protocol
                 StandardErrorEncoding = Encoding.UTF8,
             };
 
-            // Theme preview is likewise a launch-time decision: the surface reads SURFACE_THEME once at
-            // startup and sets the app-global Application.RequestedTheme (the only mechanism that re-resolves
-            // {ThemeResource} in a code-only host — a runtime flip does not; plan §47). "Light"/"Dark" force
-            // that theme; anything else (incl. "Default"/empty) follows the system theme. Set explicitly so an
-            // inherited value can never leak in.
-            psi.EnvironmentVariables["SURFACE_THEME"] =
-                string.Equals(_theme, "Dark", StringComparison.OrdinalIgnoreCase) ? "Dark" :
-                string.Equals(_theme, "Light", StringComparison.OrdinalIgnoreCase) ? "Light" : "Default";
+            // Leave Application.RequestedTheme on the Windows OS theme ("Default") so switching to
+            // ElementTheme.Default ("Default (Windows)") at runtime genuinely follows Windows; Light/Dark
+            // preview themes are applied live in-process via SetTheme on the preview canvas host.
+            // Set explicitly so an inherited environment value can never leak in.
+            psi.EnvironmentVariables["SURFACE_THEME"] = "Default";
             // Only the process holding this secret can drive the surface; it's in the environment, not the
             // command line, so other users can't read it from the process list.
             psi.EnvironmentVariables["SURFACE_AUTH_TOKEN"] = _authToken;
@@ -893,6 +889,14 @@ namespace WinUIXamlPreview.Protocol
         /// </summary>
         public bool SetCanvasSize(double width, double height)
             => Send(new SetCanvasSizeMsg { Width = width, Height = height });
+
+        /// <summary>
+        /// Switch the preview theme (<c>"Light"</c>, <c>"Dark"</c>, or <c>"Default"</c>) live in-process without
+        /// relaunching the surface. In native mode the mounted canvas updates immediately; in image mode the
+        /// surface re-renders the current document.
+        /// </summary>
+        public bool SetTheme(string theme)
+            => Send(new SetThemeMsg { Theme = theme });
 
         // No shared protocol version: fault permanently (the flag tells callers not to auto-restart).
         private void ProtocolMismatch(string reason)

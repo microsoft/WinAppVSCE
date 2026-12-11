@@ -98,16 +98,14 @@ internal sealed class RenderHost
         return false;
     }
 
-    // Size preview (user-requested) + the image-path theme baseline. _currentTheme is baked into the
-    // IMAGE path's host Grid (RenderElementAsync) and stays Light so the streamed-image (VS Code) preview
-    // renders Light regardless of the app-global theme. The NATIVE (VS) path ignores this and inherits the
-    // per-process Application.RequestedTheme (set at startup from the SURFACE_THEME env — see App.ctor),
-    // because a runtime RequestedTheme flip cannot re-resolve {ThemeResource} in a code-only Application.
+    // Preview theme (Light / Dark / Default) applied to the preview canvas host Grid on both the image
+    // and native paths, and updated live when SetTheme arrives without relaunching the process.
     // _sizeOverride pins the preview canvas to a device preset (null = auto: the page's own size / default
     // canvas). _designCanvasHost is the host Grid of the mounted surface.
-    private ElementTheme _currentTheme = ElementTheme.Light;
+    private ElementTheme _currentTheme = ParseTheme(Environment.GetEnvironmentVariable("SURFACE_THEME"));
     private (double w, double h)? _sizeOverride;
-    private FrameworkElement? _designCanvasHost;
+    private Grid? _designCanvasHost;
+    private bool _designCanvasUsesLiteralFallback;
     // Persistent native-mode content root: successive preview surfaces are cross-swapped inside it so a live
     // edit never shows an empty/unfitted frame (see HostLiveAsync).
     private Grid? _liveStage;
@@ -900,16 +898,16 @@ internal sealed class RenderHost
         // requested legacy brush first, then the modern WinUI 3 opaque page brush, then a literal neutral.
         string source = "ApplicationPageBackgroundThemeBrush";
         Grid? host = TryBuildThemedCanvas(source, theme);
+        bool literalFallback = false;
         if (host is null) { source = "SolidBackgroundFillColorBaseBrush"; host = TryBuildThemedCanvas(source, theme); }
         if (host is null)
         {
+            literalFallback = true;
             source = "neutral (literal fallback)";
             host = new Grid
             {
                 RequestedTheme = theme,
-                Background = new SolidColorBrush(theme == ElementTheme.Dark
-                    ? Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20)
-                    : Microsoft.UI.Colors.WhiteSmoke),
+                Background = BuildLiteralFallbackBrush(theme),
             };
         }
 
@@ -920,6 +918,10 @@ internal sealed class RenderHost
         }
 
         host.RequestedTheme = theme;
+        if (literalFallback)
+        {
+            host.Tag = LiteralFallbackCanvasTag;
+        }
         host.Width = width;
         host.Height = height;
         // Anchor the fixed-size canvas top-left. In the image path the window is sized exactly to the
@@ -1099,6 +1101,48 @@ internal sealed class RenderHost
         }
     }
 
+    private const string LiteralFallbackCanvasTag = "WinUIXamlPreview.LiteralFallbackCanvas";
+
+    private static SolidColorBrush BuildLiteralFallbackBrush(ElementTheme theme)
+    {
+        bool dark = theme == ElementTheme.Dark
+            || (theme == ElementTheme.Default && Application.Current?.RequestedTheme == ApplicationTheme.Dark);
+        return new SolidColorBrush(dark
+            ? Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20)
+            : Microsoft.UI.Colors.WhiteSmoke);
+    }
+
+    internal static ElementTheme ParseTheme(string? theme)
+    {
+        if (string.Equals(theme, "Dark", StringComparison.OrdinalIgnoreCase))
+        {
+            return ElementTheme.Dark;
+        }
+        if (string.Equals(theme, "Default", StringComparison.OrdinalIgnoreCase))
+        {
+            return ElementTheme.Default;
+        }
+        return ElementTheme.Light;
+    }
+
+    /// <summary>
+    /// Update the preview theme in-process. Applies immediately to the mounted native canvas host so
+    /// <c>{ThemeResource}</c> brushes and theme dictionaries re-resolve without relaunching the process.
+    /// UI thread only.
+    /// </summary>
+    internal void SetTheme(ElementTheme theme)
+    {
+        _currentTheme = theme;
+        if (_designCanvasHost is not null)
+        {
+            _designCanvasHost.RequestedTheme = theme;
+            if (_designCanvasUsesLiteralFallback)
+            {
+                _designCanvasHost.Background = BuildLiteralFallbackBrush(theme);
+            }
+        }
+    }
+
     /// <summary>
     /// Pin the preview canvas to a device-size preset (or <c>null</c> to restore auto — the page's own size /
     /// default canvas). Stored for the next (re)host; the caller re-hosts so the preview surface re-fits the
@@ -1175,12 +1219,9 @@ internal sealed class RenderHost
         {
             var window = _renderWindow;
             var (canvasW, canvasH) = ResolveCanvasSize(root);
-            // Build the native preview canvas at the app-default (neutral) theme; the preview theme is applied
-            // as a post-mount CHANGE on the artboard below (see the theme flip after PumpFramesAsync) so
-            // {ThemeResource} brushes actually re-resolve. Baking a non-default theme here would leave the
-            // content at the default anyway (RequestedTheme set before tree entry doesn't re-resolve).
-            var host = BuildPreviewCanvas(root, canvasW, canvasH, ElementTheme.Default);
+            var host = BuildPreviewCanvas(root, canvasW, canvasH, _currentTheme);
             _designCanvasHost = host;
+            _designCanvasUsesLiteralFallback = ReferenceEquals(host.Tag, LiteralFallbackCanvasTag);
 
             // Size the window client area to the preview canvas at surface DPI. The client sizes the
             // child to match (pixelWidth/pixelHeight below) so native pixels map 1:1.

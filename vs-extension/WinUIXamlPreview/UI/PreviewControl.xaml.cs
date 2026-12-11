@@ -103,11 +103,8 @@ namespace WinUIXamlPreview.UI
         private ProjectOutputWatcher? _outputWatcher;
         private string? _outputWatchedPath;
         private SurfaceHangWatchdog? _hangWatchdog;
-        // P6: a theme change warms a spare in the new theme (same exe/pri) while the old frame stays on screen,
-        // then promotes it (see PreviewSessionState.ThemeSwapPendingFor).
-        private System.Diagnostics.Stopwatch? _themeSwapSw;
         // Latest zoom/scroll reported by the active native surface (socket thread writes, UI thread reads), and
-        // whether the next spare promotion is the same document (theme swap) and should restore it.
+        // whether the next spare promotion is the same document and should restore it.
         private volatile ViewMsg? _lastView;
         private bool _carryViewOnPromote;
         private bool _suspended; // released in favour of the preview tool window (Suspend/Resume)
@@ -920,10 +917,12 @@ namespace WinUIXamlPreview.UI
                 _nativeSupported = ready.Caps != null && ready.Caps.Contains("native-hwnd");
                 var (w, h, scale) = await GetViewportAsync();
 
-                // Push the design/interact mode BEFORE the first render: the surface reads it when it builds
-                // the preview surface artboard in HostLiveAsync, and the single ordered TCP stream guarantees
-                // SetMode is processed before EnterNative/LoadXaml (plan §41).
+                // Push the design/interact mode and preview theme BEFORE the first render: the single ordered
+                // TCP stream guarantees both are processed before EnterNative/LoadXaml.
                 client.SetMode(PreviewOptions.DesignMode);
+                var theme = PreviewOptions.Theme;
+                _activeTheme = theme;
+                client.SetTheme(theme);
 
                 if (PreferNative && _nativeSupported)
                 {
@@ -1127,14 +1126,9 @@ namespace WinUIXamlPreview.UI
         }
 
         /// <summary>
-        /// Preview the mounted page under a different theme (<c>Light</c>/<c>Dark</c>/<c>Default</c>). Because
-        /// the surface is a code-only WinUI <c>Application</c> (no App.xaml — required to own the metadata-
-        /// provider chain), a runtime <c>RequestedTheme</c> flip does NOT re-resolve <c>{ThemeResource}</c>
-        /// brushes (plan §47). The only reliable mechanism is the app-global <c>Application.RequestedTheme</c>,
-        /// which is immutable after the first window content — so a theme change is a per-process decision baked
-        /// at launch via the <c>SURFACE_THEME</c> env. We persist the preference and, when a surface is running,
-        /// warm a spare in the new theme on the SAME host (bundled or version-matched) and swap to it, keeping
-        /// the old frame on screen meanwhile (P6). Otherwise we relaunch the surface. UI thread only.
+        /// Preview the mounted page under a different theme (<c>Light</c>/<c>Dark</c>/<c>Default</c>). Persists
+        /// the preference and applies it live in-process via <see cref="SurfaceClient.SetTheme"/> without
+        /// relaunching the surface. UI thread only.
         /// </summary>
         public void SetTheme(string theme)
         {
@@ -1146,7 +1140,7 @@ namespace WinUIXamlPreview.UI
             if (string.Equals(PreviewOptions.Theme, theme, StringComparison.Ordinal)
                 && (_activeTheme == null || string.Equals(_activeTheme, theme, StringComparison.Ordinal)))
             {
-                return; // no change — avoid a needless relaunch
+                return;
             }
 
             PreviewOptions.Theme = theme;
@@ -1155,96 +1149,18 @@ namespace WinUIXamlPreview.UI
 
         private void ApplyTheme(string theme)
         {
-            if (TryBeginThemeSwap(theme))
-            {
-                return;
-            }
-
-            RestartForTheme(theme);
-        }
-
-        /// <summary>
-        /// P6: start a warm swap to <paramref name="theme"/>: drop the old-theme spare, warm a new-theme spare
-        /// on the active host, and promote it once Ready (see <see cref="WarmSpare"/>). Returns false when there
-        /// is nothing to swap from or a fidelity upgrade is still in flight (it would promote the old theme).
-        /// </summary>
-        private bool TryBeginThemeSwap(string theme)
-        {
-            if (!_session.CanThemeSwap(_client != null, _currentPath != null, !string.IsNullOrEmpty(_activeSurfaceExe)))
-            {
-                return false;
-            }
-
             _activeTheme = theme;
-            _session.BeginThemeSwap(); // the old-theme spare (ready or warming) is now stale
-            if (_spareClient != null)
+            Log.Write($"Preview theme set to {theme} (in-process).");
+            try
             {
-                _spareClient.Closed -= _spareClosedSub;
-                try { _spareClient.Dispose(); } catch { }
-                _spareClient = null;
-                _spareReady = false;
+                if (_client != null && !_suspended)
+                {
+                    _client.SetTheme(theme);
+                }
             }
-
-            _themeSwapSw = System.Diagnostics.Stopwatch.StartNew();
-            WarmSpare();
-            if (!_session.SpareWarming)
-            {
-                _session.ClearThemeSwap();
-                _themeSwapSw = null;
-                return false;
-            }
-
-            Log.Write($"Preview theme set to {theme} — warming a {theme} surface; the current frame stays until it swaps in.");
-            return true;
-        }
-
-        /// <summary>The ready spare is in the new theme: render the latest text on it and swap it in.</summary>
-        private void CompleteThemeSwap()
-        {
-            _session.ClearThemeSwap();
-            var sw = _themeSwapSw;
-            _themeSwapSw = null;
-            string xaml;
-            try { xaml = ReadDocumentText(_currentPath ?? string.Empty); }
             catch (Exception ex)
             {
-                Log.Write("Theme swap: could not read the document (" + ex.Message + "); restarting instead.");
-                RestartForTheme(PreviewOptions.Theme);
-                return;
-            }
-
-            Log.Write($"PERF theme.spare ms={sw?.ElapsedMilliseconds ?? 0}");
-            _carryViewOnPromote = true;
-            if (TryPromoteSpare(xaml))
-            {
-                PerfBegin("theme.swap");
-            }
-            else
-            {
-                _carryViewOnPromote = false;
-                RestartForTheme(PreviewOptions.Theme);
-            }
-        }
-
-        /// <summary>The cold path: tear down and relaunch the surface with the new <c>SURFACE_THEME</c>.</summary>
-        private void RestartForTheme(string theme)
-        {
-            _session.ClearThemeSwap();
-            _themeSwapSw = null;
-            Log.Write($"Preview theme set to {theme} — restarting preview (per-process app theme).");
-
-            var path = _pinnedPath ?? _currentPath;
-            if (string.IsNullOrEmpty(path))
-            {
-                path = PreviewPackageState.GetActiveXamlPath();
-            }
-
-            _currentPath = null; // force a full restart so the surface relaunches with the new SURFACE_THEME env
-            if (!string.IsNullOrEmpty(path))
-            {
-                _perfNextOpenLabel = "theme";
-                _carryViewOnPromote = true; // same document: the cold-started surface restores the current zoom
-                ShowDocument(path);
+                Log.Write("SetTheme send failed: " + ex.Message);
             }
         }
 
@@ -1278,10 +1194,9 @@ namespace WinUIXamlPreview.UI
 
         /// <summary>
         /// Send the sticky canvas-size preference to a new surface process BEFORE its <c>EnterNative</c>, so it
-        /// survives file switches / restarts / theme swaps. Outside native mode the surface only stores the
-        /// override, so the first live host is already at the right size (sending it after the first host made
-        /// a visible re-host from the default size). Theme is NOT sent — it is baked at launch via the
-        /// <c>SURFACE_THEME</c> env (plan §47). UI thread only.
+        /// survives file switches and restarts. Outside native mode the surface only stores the override, so the
+        /// first live host is already at the right size (sending it after the first host made a visible re-host
+        /// from the default size). UI thread only.
         /// </summary>
         private void SendStickyCanvasSize(SurfaceClient client)
         {
@@ -1608,11 +1523,7 @@ namespace WinUIXamlPreview.UI
                     {
                         var action = _session.OnSpareStartFailed(gen);
                         try { dead?.Dispose(); } catch { }
-                        if (action == SpareFailedAction.RestartForTheme)
-                        {
-                            RestartForTheme(PreviewOptions.Theme);
-                        }
-                        else if (action == SpareFailedAction.RenderHeldEditInPlace)
+                        if (action == SpareFailedAction.RenderHeldEditInPlace)
                         {
                             RenderAwaitedEditInPlace("the spare failed to start");
                         }
@@ -1637,11 +1548,7 @@ namespace WinUIXamlPreview.UI
                     _spareClosedSub = spareSub;
                     ready!.Closed += spareSub;
                     Log.Write("Warm spare ready.");
-                    if (action == SpareReadyAction.CompleteThemeSwap)
-                    {
-                        CompleteThemeSwap(); // also satisfies any held edit (renders the latest text)
-                    }
-                    else if (action == SpareReadyAction.DrainHeldEdit)
+                    if (action == SpareReadyAction.DrainHeldEdit)
                     {
                         DrainAwaitedEdit();
                     }
@@ -1831,8 +1738,11 @@ namespace WinUIXamlPreview.UI
 
             try
             {
-                // Match the design/interact mode before the spare's first (and only) render.
+                // Match the design/interact mode and preview theme before the spare's first render.
                 spare.SetMode(PreviewOptions.DesignMode);
+                var theme = PreviewOptions.Theme;
+                _activeTheme = theme;
+                spare.SetTheme(theme);
                 // Same document in a new process (theme swap): keep the user's zoom/scroll. Otherwise (file
                 // switch) the new page starts zoom-to-fit.
                 var carryView = _carryViewOnPromote ? _lastView : null;
@@ -3036,7 +2946,6 @@ namespace WinUIXamlPreview.UI
                 && string.Equals(c.UserDll, userDll, StringComparison.OrdinalIgnoreCase)
                 && c.UserDllWriteTime == ParkedSurface.DllStamp(userDll)
                 && string.Equals(c.UserAppXaml, userAppXaml, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(c.Theme, theme, StringComparison.Ordinal)
                 && c.SampleData == sample && c.DesignMode == design
                 && c.CanvasWidth == cw && c.CanvasHeight == ch
                 && Math.Abs(c.DpiScale - dpi) < 0.01
@@ -3056,7 +2965,7 @@ namespace WinUIXamlPreview.UI
                 _activeUserDllArch = HostArch.MismatchedArch(p.UserDll);
                 _activeUserAppXaml = p.UserAppXaml;
                 _activeProject = p.Project;
-                _activeTheme = p.Theme;
+                _activeTheme = theme;
                 _activeUserPri = p.UserPri;
                 _session.OnNewDocument();
                 _heldError = null;
@@ -3064,6 +2973,10 @@ namespace WinUIXamlPreview.UI
                 AttachClient(client);
                 _client = client;
                 _session.OnNewActiveClient();
+                if (!string.Equals(p.Theme, theme, StringComparison.Ordinal))
+                {
+                    client.SetTheme(theme);
+                }
                 _nativeSupported = true;
                 _lastView = p.View;
                 _contentPropMap = p.ContentPropMap;

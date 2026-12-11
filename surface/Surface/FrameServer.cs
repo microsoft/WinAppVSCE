@@ -596,15 +596,28 @@ internal sealed class FrameServer
 
             case "SetTheme":
             {
-                // Theme preview is a PER-PROCESS concern. Because the surface is a code-only Application
-                // (no App.xaml — required to own the IXamlMetadataProvider chain), a runtime RequestedTheme
-                // flip does NOT re-resolve {ThemeResource} brushes (WinUI only propagates theme changes for
-                // XamlControlsResources when merged via App.xaml markup). The reliable mechanism is the
-                // app-global Application.RequestedTheme, set once at startup from the SURFACE_THEME env var.
-                // So the client changes theme by RELAUNCHING the surface with a new SURFACE_THEME — this live
-                // message is retained only for protocol compatibility and does nothing but log.
                 string themeStr = GetString(root, "theme") ?? "Light";
-                App.Log($"<- SetTheme {themeStr} (no-op; theme is applied per-process via SURFACE_THEME at launch)");
+                var theme = RenderHost.ParseTheme(themeStr);
+                App.Log($"<- SetTheme {theme}");
+                // Apply on the UI thread before returning so a following LoadXaml / EnterNative sees the
+                // updated theme and a mounted native surface flips theme live without relaunching.
+                var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (_uiDispatcher.TryEnqueue(() =>
+                {
+                    try { _host.SetTheme(theme); }
+                    finally { tcs.TrySetResult(true); }
+                }))
+                {
+                    tcs.Task.GetAwaiter().GetResult();
+                }
+                else
+                {
+                    App.Log("SetTheme: UI dispatcher rejected the request.");
+                }
+                if (!_nativeMode && _lastXaml != null)
+                {
+                    RenderAndReply();
+                }
                 break;
             }
 

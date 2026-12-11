@@ -419,13 +419,9 @@ public partial class App : Application, IXamlMetadataProvider
     public App()
     {
         Program.Boot("App.ctor: enter");
-        // Per-process preview theme (user-requested theme preview). Because our host is a code-only
-        // Application (no App.xaml — required so we can own the IXamlMetadataProvider chain), a runtime
-        // RequestedTheme flip on the content root does NOT re-resolve {ThemeResource} brushes (WinUI only
-        // propagates theme-change notifications for XamlControlsResources when merged via App.xaml markup).
-        // The reliable path in a code-only host is the app-global Application.RequestedTheme, set ONCE here
-        // before any window content exists. Theme switching is therefore a per-process concern: the client
-        // relaunches the surface with a new SURFACE_THEME to change themes.
+        // Initial Application.RequestedTheme from SURFACE_THEME when explicitly set ("Light"/"Dark");
+        // leaving it unset or "Default" follows the Windows OS theme. Runtime theme switches are applied
+        // in-process via SetTheme on the preview canvas host without relaunching the process.
         var startupTheme = Environment.GetEnvironmentVariable("SURFACE_THEME");
         if (string.Equals(startupTheme, "Dark", StringComparison.OrdinalIgnoreCase))
         {
