@@ -32,7 +32,7 @@ import {
     ReactorWriteResult,
 } from './protocol';
 import { copySourcePath, openSourceLocation, revealSourceLocation } from './source-navigation';
-import { authoredUnavailableNote } from './source-resolver';
+import { authoredUnavailableNote, enclosingDataTemplate, isAbsoluteLocalPath, sourceCandidates } from './source-resolver';
 import { annotateReactorTree, mergeReactorFacts, reactorAnnotationsOf, reactorComponentView, reactorEditProblem } from './reactor';
 import { brokenBindings, diagnoseBinding, resolveResource, restoreBinding } from './binding-handlers';
 import { highlightTarget, NO_HIGHLIGHT } from './overlay';
@@ -58,6 +58,20 @@ const MAX_HEALTH_CHECKS = 12;
 
 /** The engine only emits `Property.changed` for DevTools writes, so app-driven changes are polled. */
 const PROPERTY_POLL_MS = 1000;
+
+/** The engine's message without a trailing "(FormatException: ...)", which repeats it in .NET terms. */
+export function withoutException(message: string): string {
+    return message.replace(/\s*\((?:[\w.]*Exception)(?::[^)]*)?\)/g, '');
+}
+
+/** The engine's count of the whole tree being shown: authored elements, or every element. */
+export function treeTotal(result: VisualTreeEnumerateResult | undefined, authored: boolean): number | undefined {
+    if (!result || Array.isArray(result)) { return undefined; }
+    const total = authored ? result.authoredNodes : result.censusNodes;
+    return typeof total === 'number' && total > 0 ? total : undefined;
+}
+/** Webview messages that change the running app; the last one is named if the app then crashes. */
+const LIVE_EDITS = new Set(['setProperty', 'clearProperty', 'assignResource', 'installBinding', 'writeSource']);
 
 /** Engine error code for a handle that no longer resolves (token `not-found`). */
 const ENGINE_NOT_FOUND = -32009;
@@ -163,6 +177,7 @@ export class DevToolsPanel {
     private static readonly commentPanels = new Map<string, DevToolsPanel>();
     /** Source roots of apps a panel was opened for, so a closed panel reopens on the same project. */
     private static readonly sourceRoots = new Map<number, string>();
+    private static readonly lastEdits = new Map<number, { name: string; at: number }>();
     /** Apps this window launched with DevTools, so Show DevTools Panel needs no picker. */
     private static readonly launched = new Set<number>();
     /** Connections kept after the user closed a panel, so the app's Open in DevTools still reaches VS Code. */
@@ -198,6 +213,10 @@ export class DevToolsPanel {
     private rawFallback = false;
     /** The full tree, read to find the element from the app's XAML above a focused template part. */
     private fullTreeForFocus: { revision: number; nodes: VisualNode[]; authored: Set<string> } | undefined;
+    /** Template notes by handle and declaration; a new tree may reuse a handle, so it clears them. */
+    private readonly templateNotes = new Map<string, string | undefined>();
+    /** The whole tree's size as the engine counts it, so the header doesn't change as rows load. */
+    private treeTotal: number | undefined;
     private focusGeneration = 0;
     /** Whether the app uses Microsoft.UI.Reactor; unknown until the first tree read. */
     private reactorPresent: boolean | undefined;
@@ -315,6 +334,7 @@ export class DevToolsPanel {
             return idle;
         }
 
+        await DevToolsPanel.closeDeadTabs();
         const panel = vscode.window.createWebviewPanel(
             DevToolsPanel.viewType,
             'WinUI DevTools',
@@ -419,6 +439,13 @@ export class DevToolsPanel {
         DevToolsPanel.open.get(processId)?.dispose();
     }
 
+    /** The last live edit sent to this app, so a crash right after it can name it. */
+    static lastEditFor(processId: number): { name: string; secondsAgo: number } | undefined {
+        const edit = DevToolsPanel.lastEdits.get(processId);
+        DevToolsPanel.lastEdits.delete(processId);
+        return edit ? { name: edit.name, secondsAgo: Math.round((Date.now() - edit.at) / 1000) } : undefined;
+    }
+
     /** The panel's pick shortcut; a contributed keybinding so it never also opens VS Code UI. */
     static togglePickInActive(): void {
         for (const instance of DevToolsPanel.open.values()) {
@@ -441,6 +468,7 @@ export class DevToolsPanel {
             await existing.comments.refresh();
             return existing;
         }
+        await DevToolsPanel.closeDeadTabs();
         const panel = vscode.window.createWebviewPanel(
             DevToolsPanel.viewType, 'WinUI DevTools',
             { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
@@ -449,6 +477,17 @@ export class DevToolsPanel {
         const instance = new DevToolsPanel(panel, undefined, extensionUri, sourceRoot);
         DevToolsPanel.commentPanels.set(key, instance);
         return instance;
+    }
+
+    /**
+     * After Restart Extension Host the old host's tabs stay open but can never answer again, and this host owns
+     * none of them; close them so the new panel isn't a second "WinUI DevTools" tab next to a dead one.
+     */
+    private static async closeDeadTabs(): Promise<void> {
+        if (DevToolsPanel.open.size || DevToolsPanel.commentPanels.size || !vscode.window.tabGroups) { return; }
+        const dead = vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab =>
+            tab.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith(DevToolsPanel.viewType));
+        if (dead.length) { await vscode.window.tabGroups.close(dead, true); }
     }
 
     static disposeAll(): void {
@@ -730,6 +769,7 @@ export class DevToolsPanel {
                 authored: this.authoredOnly,
                 notice: this.rawFallback ? RAW_TREE_NOTICE : undefined,
                 reactor: this.reactorPresent === true,
+                total: this.treeTotal,
             },
         });
     }
@@ -882,6 +922,7 @@ export class DevToolsPanel {
     private scheduleTreeRefresh(): void {
         // A focus change can arrive before the refresh does, so it must not trust the tree it saw before.
         this.fullTreeForFocus = undefined;
+        this.templateNotes.clear();
         if (this.refreshTimer) { clearTimeout(this.refreshTimer); }
         this.refreshTimer = setTimeout(() => {
             this.refreshTimer = undefined;
@@ -921,6 +962,7 @@ export class DevToolsPanel {
             annotateReactorTree(nodes, annotations);
             this.rawFallback = rawFallback;
             this.lastTree = nodes;
+            this.treeTotal = treeTotal(result, this.authoredOnly && !rawFallback);
             this.postTree();
             const selected = this.selectedHandle;
             if (selected && !findTreeNode(nodes, selected)) {
@@ -950,9 +992,8 @@ export class DevToolsPanel {
         void this.loadProperties(focus.handle);
     }
 
-    private async followFocusToAuthored(
-        client: DevToolsClient, focus: { handle: string; type?: string; name?: string }, generation: number,
-    ): Promise<void> {
+    /** The whole raw tree and the engine's app-authored set, read once per tree revision. */
+    private async fullRawTree(client: DevToolsClient): Promise<{ revision: number; nodes: VisualNode[]; authored: Set<string> }> {
         if (this.fullTreeForFocus?.revision !== this.treeRevision) {
             const revision = this.treeRevision;
             const [result, authored] = await Promise.all([
@@ -963,8 +1004,33 @@ export class DevToolsPanel {
             ]);
             this.fullTreeForFocus = { revision, nodes: normalizeEnumerateResult(result), authored: new Set(authored?.appAuthored ?? []) };
         }
+        return this.fullTreeForFocus;
+    }
+
+    /** Counts full-tree elements a filter matches, the way the webview matches type and #name. */
+    private async countHiddenMatches(client: DevToolsClient, query: string): Promise<void> {
+        let count = 0;
+        if (this.authoredOnly && !this.rawFallback && query) {
+            const { nodes } = await this.fullRawTree(client);
+            const nameOnly = query.startsWith('#');
+            const needle = nameOnly ? query.slice(1) : query;
+            const visit = (list: VisualNode[]) => {
+                for (const node of list) {
+                    const name = (node.name ?? '').toLowerCase();
+                    if (nameOnly ? name.includes(needle) : (node.type ?? '').toLowerCase().includes(needle) || name.includes(needle)) { count++; }
+                    visit(node.children ?? []);
+                }
+            };
+            visit(nodes);
+        }
+        this.post({ type: 'hiddenMatches', query, count });
+    }
+
+    private async followFocusToAuthored(
+        client: DevToolsClient, focus: { handle: string; type?: string; name?: string }, generation: number,
+    ): Promise<void> {
+        const { nodes, authored } = await this.fullRawTree(client);
         if (generation !== this.focusGeneration || !this.focusTracking || this.disposed) { return; }
-        const { nodes, authored } = this.fullTreeForFocus;
         const path = pathTo(nodes, focus.handle);
         // Not in the tree at all (a popup the tree doesn't list): select it as is, as the native window does.
         if (!path) { this.showFocused(focus); return; }
@@ -1024,15 +1090,28 @@ export class DevToolsPanel {
             }
         } catch (err) {
             const detail = err instanceof DevToolsError ? err.message : String(err);
-            this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });
             // A refused path is explained in the binding editor, next to the path, as the window does.
             if (method === 'Binding.install' && err instanceof DevToolsError) {
+                this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });
                 this.post({ type: 'bindingRefused', handle: message.handle, name: message.name, path: String(params.path ?? ''), message: detail });
+            } else if (method === 'Resource.assign') {
+                // Shown under the key box, like a refused literal, instead of a toast.
+                const text = await this.resourceRefusal(client, message.handle, message.name, String(params.key ?? ''), detail);
+                this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name, message: text });
             } else {
+                this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });
                 void vscode.window.showWarningMessage(`Could not change ${message.name}: ${detail}`);
             }
         }
         await this.reloadIfSelected(message.handle);
+    }
+
+    /** The engine says "not found or wrong type" for both; its per-property key list (filtered by type) tells which. */
+    private async resourceRefusal(client: DevToolsClient, handle: string, name: string, key: string, detail: string): Promise<string> {
+        const listed = await client.trySend<ResourceListResult>('Resource.list', { handle, prop: name });
+        const keys = Array.isArray(listed?.keys) ? listed.keys : undefined;
+        if (!keys || listed?.partial || keys.includes(key)) { return detail; }
+        return `No resource named "${key}" can be used for ${name} here, so the value was not changed. Pick a key from the list.`;
     }
 
     /**
@@ -1045,7 +1124,8 @@ export class DevToolsPanel {
             this.post({ type: 'sourceWritten', handle, name, target: result?.sourceTarget, before: result?.sourceBefore });
         } catch (err) {
             const detail = err instanceof DevToolsError ? err.message : String(err);
-            void vscode.window.showWarningMessage(`Could not write ${name} to its source: ${detail}`);
+            // Shown under the test value, as other refusals are; the .NET exception adds nothing a reader can act on.
+            this.post({ type: 'sourceWriteFailed', handle, name, message: withoutException(detail) });
         }
         await this.reloadIfSelected(handle);
     }
@@ -1094,6 +1174,7 @@ export class DevToolsPanel {
                 source,
                 authoredNote: result?.props?.length
                     ? authoredUnavailableNote(result.authoredState, source?.file, treeReportsSource(this.lastTree)) : undefined,
+                templateNote: await this.templateNote(handle, source),
                 canEdit: client.canMutate && client.supports('HotReload.setProperty'),
                 references,
                 reactor: this.reactorPresent ? {
@@ -1101,6 +1182,7 @@ export class DevToolsPanel {
                     canEdit: client.canMutate,
                 } : undefined,
             };
+            if (this.selectedHandle !== handle || !this.connected) { return; }
             this.post({ type: 'properties', properties: payload });
             void this.checkBindingHealth(client, handle, payload.props);
         } catch (err) {
@@ -1131,6 +1213,42 @@ export class DevToolsPanel {
     }
 
     /** Asks the engine where an element was declared, preferring authored coordinates. */
+    /** The note for an element made from a DataTemplate; read from the XAML once per element. */
+    private async templateNote(handle: string, source: SourceLocation | undefined): Promise<string | undefined> {
+        if (!source?.line || source.csharp || source.stale) { return undefined; }
+        const key = `${handle}\n${source.file}:${source.line}`;
+        if (!this.templateNotes.has(key)) {
+            let note: string | undefined;
+            const text = await this.readSourceText(source.file).catch(() => undefined);
+            const template = text === undefined ? undefined : enclosingDataTemplate(text, source.line, source.column);
+            if (template) {
+                const kind = template.replace(/^.*[:.]/, '');
+                note = `This element comes from a ${kind}, which the app uses to make one element like it for each item. `
+                    + `A live edit changes only this one; to change them all, edit the ${kind} in XAML.`;
+            }
+            this.templateNotes.set(key, note);
+        }
+        return this.templateNotes.get(key);
+    }
+
+    /** A XAML file's text, found the way Go to source finds it but never by asking the user to pick. */
+    private async readSourceText(reference: string): Promise<string | undefined> {
+        const read = async (uri: vscode.Uri) => {
+            try { return Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8'); } catch { return undefined; }
+        };
+        if (isAbsoluteLocalPath(reference)) {
+            const direct = await read(vscode.Uri.file(reference));
+            if (direct !== undefined) { return direct; }
+        }
+        for (const candidate of sourceCandidates(reference)) {
+            const pattern = new vscode.RelativePattern(vscode.Uri.file(this.sourceRoot), `**/${candidate.replace(/\\/g, '/')}`);
+            const matches = await vscode.workspace.findFiles(pattern, '**/{bin,obj,node_modules}/**', 2);
+            if (matches.length === 1) { return read(matches[0]); }
+            if (matches.length > 1) { return undefined; }
+        }
+        return undefined;
+    }
+
     private async resolveSource(handle: string): Promise<SourceLocation | undefined> {
         const client = this.client;
         if (!client) { return undefined; }
@@ -1159,6 +1277,9 @@ export class DevToolsPanel {
     private async dispatchMessage(message: WebviewToExtensionMessage): Promise<void> {
         const client = this.client;
         if (PanelComments.handles(message)) { return this.comments.handleMessage(message); }
+        if (this.processId !== undefined && LIVE_EDITS.has(message.type) && 'name' in message) {
+            DevToolsPanel.lastEdits.set(this.processId, { name: message.name, at: Date.now() });
+        }
 
         switch (message.type) {
             case 'ping':
@@ -1216,6 +1337,11 @@ export class DevToolsPanel {
                 if (this.fullTree) { return; }
                 this.fullTree = true;
                 await this.refreshTree();
+                return;
+
+            case 'countHiddenMatches':
+                if (!client) { return; }
+                await this.countHiddenMatches(client, message.query.trim().toLowerCase());
                 return;
 
             case 'hoverNode':

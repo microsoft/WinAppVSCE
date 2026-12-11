@@ -126,8 +126,10 @@ export function registerDevToolsCommands(context: vscode.ExtensionContext): void
             .filter(app => app.attached && (launched.length === 0 || launched.includes(app.processId)));
         if (!apps.length) {
             const attach = 'Attach to Running App';
-            const choice = await vscode.window.showInformationMessage('No running app has DevTools attached.', attach);
+            const start = 'Start Debugging';
+            const choice = await vscode.window.showInformationMessage('No running app has DevTools attached.', start, attach);
             if (choice === attach) { await vscode.commands.executeCommand('winapp.attachDevTools'); }
+            if (choice === start) { await vscode.commands.executeCommand('workbench.action.debug.start'); }
             return;
         }
         const app = apps.length === 1 ? apps[0] : (await vscode.window.showQuickPick(apps.map(entry => ({

@@ -461,14 +461,15 @@ test('assigning a resource key changes the app, and Restore original puts it bac
     await expect.poll(() => readLiveProperty('FixtureResourceLabel', 'Foreground'), { timeout: 30_000 }).toContain('#FF0078D4');
 });
 
-test('an unknown resource key is refused and leaves the value alone @winui-app', async () => {
+test('an unknown resource key is refused under the key box and leaves the value alone @winui-app', async () => {
     const frame = await devToolsFrame();
     const row = await openProperty(frame, 'FixtureResourceLabel', 'Foreground');
     await chooseKind(row, 'Foreground', '{StaticResource}');
     const key = row.getByRole('combobox', { name: 'Foreground resource key' });
     await key.fill('NoSuchFixtureKey');
     await key.press('Enter');
-    await expect(ctx!.page.locator('.notification-toast', { hasText: 'NoSuchFixtureKey' })).toBeVisible({ timeout: 30_000 });
+    await expect(row.locator('.perror')).toContainText('No resource named "NoSuchFixtureKey" can be used for Foreground here', { timeout: 30_000 });
+    await expect(ctx!.page.locator('.notification-toast', { hasText: 'NoSuchFixtureKey' })).toHaveCount(0);
     expect(readLiveProperty('FixtureResourceLabel', 'Foreground')).toContain('#FF0078D4');
     await expect(row.getByRole('button', { name: 'Restore original value of Foreground' })).toHaveCount(0);
 });
@@ -620,6 +621,153 @@ test('Size & spacing starts collapsed and shows the box model when opened @winui
     await head.click();
     await expect(frame.locator('#props-header .lay-box')).toContainText('Desired', { timeout: 30_000 });
     await head.click();
+});
+
+// The checks below follow up the Dec 10 user study: each drives the fix against the running fixture app.
+
+test('Size & spacing does not call layout rounding clipping @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    // At 150% the engine reports 22.67 desired and 22.08 actual for this TextBlock: rounding, not clipping.
+    await selectRow(frame, 'FixtureBoundLabel');
+    const head = frame.locator('#props-header .lay-head');
+    await head.click();
+    await expect(frame.locator('#props-header .lay-box')).toContainText('Desired', { timeout: 30_000 });
+    await expect(frame.locator('#props-header .lay-box')).not.toContainText('so it is clipped');
+    await head.click();
+});
+
+test('a gradient set by a style can be replaced with a colour, and Restore original brings the gradient back @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureGradientCard', 'Background');
+    const box = row.locator('input.pfield[aria-label="Background"]');
+    await expect(box).toHaveAttribute('placeholder', /LinearGradientBrush/);
+    await box.fill('#FF0078D4');
+    await box.press('Enter');
+    await expect.poll(() => liveValue('FixtureGradientCard', 'Background'), { timeout: 30_000 }).toBe('#FF0078D4');
+    await row.getByRole('button', { name: 'Restore original value of Background' }).click();
+    await expect.poll(() => liveValue('FixtureGradientCard', 'Background'), { timeout: 30_000 }).toContain('LinearGradientBrush');
+});
+
+test('an icon glyph reads as U+E721 and takes the &#x...; form XAML uses @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureGlyph', 'Glyph');
+    await expect(row.locator('.pvalue')).toHaveAttribute('aria-label', 'Glyph: U+E721');
+    const box = row.locator('input[aria-label="Glyph"]');
+    await expect(box).toHaveValue('&#xE721;');
+    await box.fill('&#xE8BB;');
+    await box.press('Enter');
+    await expect.poll(() => liveValue('FixtureGlyph', 'Glyph'), { timeout: 30_000 }).toBe('\uE8BB');
+    await row.getByRole('button', { name: 'Restore original value of Glyph' }).click();
+    await expect.poll(() => liveValue('FixtureGlyph', 'Glyph'), { timeout: 30_000 }).toBe('\uE721');
+});
+
+test('an element made from a DataTemplate says a live edit changes only that one @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    await frame.locator('#filter').fill('Audio');
+    const chip = frame.locator('.tree-row', { hasText: 'Audio' }).first();
+    await expect(chip).toBeVisible({ timeout: 30_000 });
+    await chip.click();
+    await expect(frame.locator('#props-header')).toContainText('This element comes from a DataTemplate', { timeout: 30_000 });
+    await selectRow(frame, 'FixtureHeading');
+    await expect(frame.locator('#props-header')).not.toContainText('comes from a DataTemplate');
+});
+
+test('a Boolean binding takes its test value from a checkbox and writes True to its source @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureToggle', 'IsOn');
+    const box = row.getByRole('checkbox', { name: 'IsOn test value' });
+    await box.check();
+    await row.getByRole('button', { name: 'Write IsOn to its source' }).click();
+    await expect.poll(() => liveValue('FixtureToggle', 'IsOn'), { timeout: 30_000 }).toBe('True');
+    await box.uncheck();
+    await row.getByRole('button', { name: 'Write IsOn to its source' }).click();
+    await expect.poll(() => liveValue('FixtureToggle', 'IsOn'), { timeout: 30_000 }).toBe('False');
+});
+
+test('Restore original of a swapped theme resource reconnects it without a false warning @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureThemeLabel', 'Foreground');
+    const original = liveValue('FixtureThemeLabel', 'Foreground');
+    await chooseKind(row, 'Foreground', '{ThemeResource}');
+    const key = row.getByRole('combobox', { name: 'Foreground resource key' });
+    await key.fill('TextFillColorPrimaryBrush');
+    await key.press('Enter');
+    await expect.poll(() => liveValue('FixtureThemeLabel', 'Foreground'), { timeout: 30_000 }).not.toBe(original);
+    await row.getByRole('button', { name: 'Restore original value of Foreground' }).click();
+    await expect.poll(() => liveValue('FixtureThemeLabel', 'Foreground'), { timeout: 30_000 }).toBe(original);
+    await expect(row.locator('.pdot')).toBeHidden({ timeout: 15_000 });
+    await expect(row.locator('.pexpand')).not.toContainText('cannot reconnect the resource');
+});
+
+test('a whole Thickness typed into one Margin field is applied as XAML reads it @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixturePanel', 'Margin');
+    const left = row.locator('input[aria-label="Margin Left"]');
+    await left.fill('10,20');
+    await left.press('Enter');
+    await expect.poll(() => liveValue('FixturePanel', 'Margin'), { timeout: 30_000 }).toBe('10,20,10,20');
+    await row.getByRole('button', { name: 'Restore original value of Margin' }).click();
+    await expect.poll(() => liveValue('FixturePanel', 'Margin'), { timeout: 30_000 }).toBe('24,24,24,24');
+});
+
+test('a working binding shows its value without the engine\u2019s caveat paragraph @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureBoundLabel', 'Text');
+    await expect(row.locator('.pbind-grid')).toContainText('Bound fixture', { timeout: 30_000 });
+    await expect(row.locator('.pexpand')).not.toContainText('Forward path');
+});
+
+test('a property filter kept for the next element says it is applied @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    await openProperty(frame, 'FixtureHeading', 'FontSize');
+    await selectRow(frame, 'FixtureButton');
+    await expect(frame.locator('#prop-count')).toHaveText(/^1 of \d+ properties match \u201CFontSize\u201D$/, { timeout: 30_000 });
+    await frame.locator('#prop-filter').fill('');
+});
+
+test('the tree header counts the whole tree, and a filter Just my XAML empties says what it hides @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    await frame.locator('#filter').fill('');
+    const counted = spawnSync(devToolsCliPath(), ['devtools', 'call', 'VisualTree.enumerate', 'authored:=true', 'depth:=1', '-a', 'SmokeFixture', '--json'],
+        { encoding: 'utf-8', timeout: 60_000 });
+    const total = JSON.parse(counted.stdout).result.authoredNodes as number;
+    await expect(frame.locator('#tree-header')).toHaveText(`VISUAL TREE \u00B7 ${total} NODES`, { timeout: 30_000 });
+    await frame.locator('#filter').fill('ScrollContentPresenter');
+    await expect(frame.locator('#filter-status')).toContainText(/\d+ match(es are| is) hidden by Just my XAML/, { timeout: 30_000 });
+    await frame.locator('#filter').fill('');
+});
+
+test('a narrow tree keeps element names readable before file locations @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    await selectRow(frame, 'FixtureHeading');
+    await frame.locator('#filter').fill('');
+    // Squeeze the tree to a phone-width column, as a split editor does.
+    const { overlap, squeezed } = await frame.locator('#tree-viewport').evaluate(viewport => {
+        (viewport as HTMLElement).style.width = '220px';
+        const truncated = (el: Element | null) => !!el && (el as HTMLElement).scrollWidth > (el as HTMLElement).clientWidth + 1;
+        const rows = [...viewport.querySelectorAll('.tree-row')];
+        return {
+            overlap: rows.filter(row => {
+                const file = row.querySelector('.node-file') as HTMLElement | null;
+                return (truncated(row.querySelector('.node-type')) || truncated(row.querySelector('.node-name'))) && !!file && file.clientWidth > 2;
+            }).length,
+            squeezed: rows.filter(row => truncated(row.querySelector('.node-file'))).length,
+        };
+    });
+    expect(squeezed, 'the narrow column cut some file labels').toBeGreaterThan(0);
+    expect(overlap, 'a row cut its type or name while still showing its file').toBe(0);
+    await frame.locator('#tree-viewport').evaluate(viewport => { (viewport as HTMLElement).style.width = ''; });
 });
 
 test('navigating away from the selected element deselects it without an error @winui-app', async () => {

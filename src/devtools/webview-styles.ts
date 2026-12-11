@@ -366,11 +366,12 @@ body { display: flex; flex-direction: column; }
 /* Rows never scroll sideways, so every caption part has to be able to shrink;
    without min-width:0 a flex item refuses to go below its text width.
    Colours mirror the native tree (accent type, secondary italic text) through theme tokens. */
+/* When the row is narrow, the file shrinks first, then the caption, then the name; the type is the last to go. */
 .node-type { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--vscode-symbolIcon-interfaceForeground, var(--vscode-foreground)); }
-.node-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; color: var(--vscode-descriptionForeground); }
+.node-name { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; color: var(--vscode-descriptionForeground); }
 /* The element's own text, which is usually how a human recognizes the row. */
-.node-preview { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 8px; font-style: italic; color: var(--vscode-descriptionForeground); }
-.node-file { flex: 0 0 auto; margin-left: 8px; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+.node-preview { flex: 1 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 8px; font-style: italic; color: var(--vscode-descriptionForeground); }
+.node-file { flex: 0 10000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 8px; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
 /* A Reactor list item's key, as the native tree shows it. */
 .node-key { flex: 0 0 auto; margin-left: 6px; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
 
@@ -423,10 +424,16 @@ body { display: flex; flex-direction: column; }
     color: var(--vscode-inputOption-activeForeground);
 }
 
-.prop-filter { flex: 1 1 auto; min-width: 0; }
+.prop-filter { flex: 1 1 auto; min-width: 8em; }
+
+/* An icon glyph's own picture, beside its U+ code. */
+.pglyph { margin-left: 6px; font-family: 'Segoe Fluent Icons', 'Segoe MDL2 Assets'; font-style: normal; }
 
 .prop-count {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 11px;
     color: var(--vscode-descriptionForeground);
     white-space: nowrap;
@@ -673,13 +680,6 @@ select.pfield { font-family: var(--vscode-font-family); }
 .pbind-bad { color: var(--vscode-errorForeground); }
 .ppath-verdict { margin-top: 3px; }
 .ppath-verdict.bad { color: var(--vscode-editorWarning-foreground); }
-.pwalk {
-    margin-top: 4px;
-    padding: 3px 0 3px 7px;
-    border-left: 1px solid var(--vscode-panel-border);
-    font-size: 11px;
-}
-
 /* Provenance witnesses. Each is a leading hairline, matching the native
    "the app's source" / "DevTools, this session" / precedence-chain blocks. */
 .pwit {

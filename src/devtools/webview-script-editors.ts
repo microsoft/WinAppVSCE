@@ -172,12 +172,14 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             : liveProp;
 
         // A brush row edits as a whole colour; its sub-properties cannot be written over the RPC.
+        // As in the native window, a value the engine can't show (a gradient, null) still takes a new one of writeType.
+        const writableWhenMissing = !!prop.writeType && valueIsMissing(prop);
         const editable = payload.canEdit
             && state.caps.canEdit
             && !prop.redacted
             && !prop.parent
-            && !READONLY_EDIT_KINDS.has(prop.editKind || '')
-            && (!(prop.children && prop.children.length) || prop.editKind === 'color');
+            && (!READONLY_EDIT_KINDS.has(prop.editKind || '') || writableWhenMissing)
+            && (!(prop.children && prop.children.length) || prop.editKind === 'color' || writableWhenMissing);
 
         if (editable) {
             const kind = activeKind(prop);
@@ -232,8 +234,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 const was = document.createElement('div');
                 was.className = 'pwit-text';
                 was.textContent = record.wasSet
-                    ? 'was ' + record.value
-                    : 'was ' + record.value + ' (not set on this element)';
+                    ? 'was ' + (glyphLabel(record.value) || record.value)
+                    : 'was ' + (glyphLabel(record.value) || record.value) + ' (not set on this element)';
                 card.appendChild(was);
                 if (record.engine && record.undoable === false) {
                     card.appendChild(note('Restore original is not available: '
@@ -241,7 +243,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 }
             }
 
-            if (prop.valueSource === 'DevTools' && isResourceAuthored(prop)) {
+            // Only a literal over the resource loses it; a live key (or the restored authored one) still follows the theme.
+            if (prop.valueSource === 'DevTools' && isResourceAuthored(prop) && !prop.liveResourceKey) {
                 card.appendChild(note('A live value replaced ' + (prop.authored || 'the resource reference')
                     + '. Restore original writes the old value back but cannot reconnect the resource; restart the app for that.'));
             }
@@ -306,7 +309,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             const line = document.createElement('div');
             line.className = 'pwit-text' + (entry.winner ? ' winner' : '');
             // A bare handle number means nothing to a reader; name the type instead.
-            const value = /^\\d{10,}$/.test(entry.value || '') ? shortTypeName(prop.valueType || '') : entry.value;
+            const value = /^\\d{10,}$/.test(entry.value || '') ? shortTypeName(prop.valueType || '') : (glyphLabel(entry.value) || entry.value);
             let text = (entry.winner ? '\\u25B8 ' : '   ') + entry.source + '  ' + value;
             if (entry.winner && entry.source === 'Local' && edited) {
                 text += '   set by DevTools';
@@ -469,21 +472,10 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         if (info.reason) { addPair(grid, 'Reason', info.reason, info.ok === false); }
         addPair(grid, 'Source', info.source || '(none)', false);
         addPair(grid, 'Path \\u00B7 Mode', (info.path || '') + ' \\u00B7 ' + (info.mode || ''), false);
-        addPair(grid, 'Value', info.value === undefined ? '' : String(info.value), false);
+        // As the native window shows it: a broken binding produced nothing, a working one an empty string.
+        const value = info.value === undefined || info.value === null ? '' : String(info.value);
+        addPair(grid, 'Value', value || (info.ok === false ? '(none)' : '(empty)'), false);
         host.appendChild(grid);
-        if (info.note) { host.appendChild(note(info.note)); }
-
-        if (info.walk && info.walk.length) {
-            const walk = document.createElement('div');
-            walk.className = 'pwalk';
-            for (const step of info.walk) {
-                const row = document.createElement('div');
-                row.className = 'pwit-text';
-                row.textContent = step;
-                walk.appendChild(row);
-            }
-            host.appendChild(walk);
-        }
     }
 
     function addPair(grid, key, value, bad) {
@@ -518,7 +510,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
 
     function textEditor(prop, payload) {
         // An unset, null or unreadable value is a state, not text to edit; the box starts empty and says so.
-        const seed = valueIsMissing(prop) ? '' : String(prop.value ?? '');
+        // An icon glyph is seeded as XAML writes it (&#xE721;), since the character itself can't be drawn here.
+        const seed = valueIsMissing(prop) ? '' : (glyphMarkup(prop.value) || String(prop.value ?? ''));
         // A single-line box keeps only the first line, so a multi-line value gets a multi-line editor.
         const multiline = /[\\r\\n]/.test(seed);
         const input = document.createElement(multiline ? 'textarea' : 'input');
@@ -606,7 +599,10 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const text = document.createElement('input');
         text.type = 'text';
         text.className = 'pfield';
-        text.value = prop.value;
+        // A gradient or null has no colour text; the box starts empty and says so, as the text editor does.
+        text.value = valueIsMissing(prop) ? '' : prop.value;
+        const placeholder = missingValuePlaceholder(prop);
+        if (placeholder) { text.placeholder = placeholder; }
         text.setAttribute('aria-label', prop.name);
         text.dataset.draft = prop.name;
         host.appendChild(text);
@@ -703,14 +699,24 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             host.appendChild(input);
         }
 
+        // XAML writes a Thickness as 10, 10,20 or 1,2,3,4; one field holding that is the whole value, not one side.
+        function joined() {
+            const values = inputs.map(function (field) { return field.value.trim(); });
+            const whole = values.find(function (v) { return /[,\\s]/.test(v); });
+            if (whole === undefined) { return values.join(','); }
+            const typed = whole.split(/[\\s,]+/).filter(Boolean);
+            if (typed.length === 1) { return names.map(function () { return typed[0]; }).join(','); }
+            if (typed.length === 2 && names[0] === 'Left') { return [typed[0], typed[1], typed[0], typed[1]].join(','); }
+            return typed.join(',');
+        }
         function send() {
-            commit(payload.handle, prop, inputs.map(function (i) { return i.value.trim(); }).join(','));
+            commit(payload.handle, prop, joined());
         }
         for (const input of inputs) {
             input.addEventListener('input', function () {
                 inputs.forEach(function (field) { delete field.dataset.committed; });
                 if (state.staged[prop.name]) {
-                    state.staged[prop.name].value = inputs.map(function (field) { return field.value.trim(); }).join(',');
+                    state.staged[prop.name].value = joined();
                 }
             });
             input.addEventListener('keydown', function (event) {
@@ -739,6 +745,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const key = editKey(handle, prop.name);
         if (state.editsInFlight[key]) { return; }
         state.editsInFlight[key] = { assigned: previousAssigned };
+        delete state.editErrors[key];
         const firstEdit = recordOriginal(handle, prop, true);
         if (firstEdit) { state.edited[editKey(handle, prop.name)].pending = true; }
         noteOwnWrite(handle, prop);
@@ -943,33 +950,41 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         if (live) {
             const twoWay = bindingModeOf(prop) === 'TwoWay';
             host.appendChild(caption('WRITE A TEST VALUE', true));
+            // A Boolean target takes True or False, so it gets the checkbox the literal editor uses, not free text.
+            const isBool = /boolean/i.test(prop.valueType || prop.writeType || '');
             const testValue = document.createElement('input');
-            testValue.type = 'text';
-            testValue.className = 'pfield';
-            testValue.value = prop.value;
+            testValue.type = isBool ? 'checkbox' : 'text';
+            testValue.className = isBool ? '' : 'pfield';
+            if (isBool) { testValue.checked = /^true$/i.test(String(prop.value)); } else { testValue.value = prop.value; }
             testValue.disabled = !twoWay;
             testValue.setAttribute('aria-label', prop.name + ' test value');
-            testValue.dataset.draft = prop.name + '/test';
+            if (!isBool) { testValue.dataset.draft = prop.name + '/test'; }
             host.appendChild(testValue);
             const writeActions = document.createElement('div');
             writeActions.className = 'prow-actions';
             const write = document.createElement('button');
             write.type = 'button';
             write.className = 'pbtn';
-            write.textContent = twoWay ? 'Write to source' : 'OneWay';
+            write.textContent = twoWay ? 'Write to source' : 'OneWay: can\\u2019t write';
             write.disabled = !twoWay;
             write.setAttribute('aria-label', twoWay
                 ? 'Write ' + prop.name + ' to its source'
                 : 'Write ' + prop.name + ' to its source - OneWay, the source cannot be written');
             write.addEventListener('click', function () {
                 // Not an undoable edit: the binding may point at another record by the time an undo would run.
-                vscode.postMessage({ type: 'writeSource', handle: payload.handle, name: prop.name, value: testValue.value });
+                vscode.postMessage({ type: 'writeSource', handle: payload.handle, name: prop.name,
+                    value: isBool ? (testValue.checked ? 'True' : 'False') : testValue.value });
             });
             writeActions.appendChild(write);
             host.appendChild(writeActions);
 
             const written = state.sourceWrites[verdictKey];
-            if (written) {
+            if (written && written.error) {
+                const refused = note(written.error);
+                refused.classList.add('perror');
+                refused.setAttribute('role', 'alert');
+                host.appendChild(refused);
+            } else if (written) {
                 const where = written.target ? 'Wrote to ' + written.target + '.' : 'Wrote to the source.';
                 const was = written.before === null || written.before === undefined
                     ? ' The old value has no text form or is too long to show, so it cannot be written back from here.'
@@ -1023,6 +1038,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
     }
 
     function commit(handle, prop, value, opts) {
+        // A string is written as XAML would read it: &#xE8BB; is one character, not eight.
+        if (!(opts && opts.restore) && (/^string$/i.test(prop.writeType || '') || prop.name === 'Glyph')) { value = decodeTypedText(prop, value); }
         const staged = state.properties && state.properties.handle === handle && state.staged[prop.name];
         if (staged && !(opts && opts.apply)) {
             staged.value = String(value);

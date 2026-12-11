@@ -35,6 +35,7 @@ export const MESSAGES_FRAGMENT = `
                 if (status.state === 'connecting') {
                     setStatus('Connecting to the app…', 'info');
                 } else if (status.state === 'connected') {
+                    state.appOffline = false;
                     const note = status.experimental
                         ? 'Connected to process ' + status.processId +
                           ' · protocol ' + status.protocolVersion + ' (experimental)'
@@ -44,6 +45,7 @@ export const MESSAGES_FRAGMENT = `
                     setTimeout(function () { setStatus(''); }, 4000);
                 } else if (status.state === 'disconnected') {
                     setStatus(status.message || 'Disconnected.', 'warn');
+                    state.appOffline = true;
                     state.caps = { canEdit: false, canPick: false, canHighlight: false };
                     state.picking = false;
                     state.focusTracking = false;
@@ -99,6 +101,9 @@ export const MESSAGES_FRAGMENT = `
                 const modeChanged = state.treeAuthored !== undefined && state.treeAuthored !== message.tree.authored;
                 state.treeAuthored = message.tree.authored;
                 state.roots = message.tree.nodes || [];
+                state.treeTotal = message.tree.total;
+                // Counts of what Just my XAML hides belong to the tree they were taken from.
+                state.hiddenMatches = null;
                 el.treeNotice.textContent = message.tree.notice || '';
                 el.treeNotice.classList.toggle('hidden', !message.tree.notice || state.view !== 'tree');
                 // A Reactor app's own elements are C#, so the toggle names what it keeps the way the CLI does.
@@ -126,6 +131,12 @@ export const MESSAGES_FRAGMENT = `
 
             case 'refreshCaptions':
                 refreshLiveCaptions();
+                break;
+
+            case 'hiddenMatches':
+                if (!state.hiddenMatches || state.hiddenMatches.query !== message.query) { break; }
+                state.hiddenMatches.count = message.count;
+                updateFilterStatus(!!state.filter.trim());
                 break;
 
             case 'previews': {
@@ -169,6 +180,7 @@ export const MESSAGES_FRAGMENT = `
                     props: message.properties.props,
                     source: message.properties.source,
                     authoredNote: message.properties.authoredNote,
+                    templateNote: message.properties.templateNote,
                     canEdit: message.properties.canEdit,
                     references: message.properties.references,
                     reactor: message.properties.reactor,
@@ -237,6 +249,11 @@ export const MESSAGES_FRAGMENT = `
 
             case 'sourceWritten':
                 state.sourceWrites[editKey(message.handle, message.name)] = { target: message.target, before: message.before };
+                renderProperties();
+                break;
+
+            case 'sourceWriteFailed':
+                state.sourceWrites[editKey(message.handle, message.name)] = { error: message.message };
                 renderProperties();
                 break;
 

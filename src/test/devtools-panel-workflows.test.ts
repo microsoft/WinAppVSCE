@@ -46,6 +46,7 @@ const stub = {
     ProgressLocation: { Notification: 15 },
     Uri: { file: uri, joinPath: (base: { fsPath: string }, ...parts: string[]) => uri(path.join(base.fsPath, ...parts)) },
     RelativePattern: class { constructor(readonly base: unknown, readonly pattern: string) {} },
+    TabInputWebview: class { constructor(readonly viewType: string) {} },
     Range: class { constructor(readonly startLine: number, readonly startColumn: number, readonly endLine: number, readonly endColumn: number) {} },
     workspace: {
         workspaceFolders: [], isTrusted: true, fs: { stat: async () => ({}) },
@@ -93,7 +94,7 @@ try {
 } finally {
     loader._load = originalLoad;
 }
-const { DevToolsPanel } = panelModule;
+const { DevToolsPanel, treeTotal, withoutException } = panelModule;
 const extensionUri = uri(process.cwd()) as vscode.Uri;
 // The panel enriches live comments from the CLI; tests that care mock these per test.
 DevToolsCli.prototype.comments = async () => [];
@@ -364,6 +365,41 @@ test('a resource key that may have reached the app\'s data says so', async t => 
     assert.ok(panel.messages.some(m => m.type === 'editApplied' && m.undoable));
 });
 
+test('a resource key the app refuses is explained under the key box, not in a toast', async t => {
+    const pid = 826700 + process.pid;
+    const refuse = (key: string) => () => { throw Object.assign(new Error(`Resource '${key}' was not found or could not be assigned to Foreground. DevTools put the previous value back. Check the key and resource type.`), { code: -32009 }); };
+    let key = 'NoSuchBrush';
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS, 'Resource.list'],
+        handlers: {
+            'Resource.assign': () => refuse(key)(),
+            'Resource.list': () => ({ prop: 'Foreground', valueType: 'Microsoft.UI.Xaml.Media.SolidColorBrush', keys: ['AccentBrush', 'BrokenBrush'], partial: false }),
+        },
+    });
+    const warnings: string[] = [];
+    const original = stub.window.showWarningMessage;
+    (stub.window as Record<string, unknown>).showWarningMessage = async (text: string) => { warnings.push(text); return undefined; };
+    t.after(async () => { stub.window.showWarningMessage = original; DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    const failures = () => panel.messages.filter(m => m.type === 'setPropertyFailed');
+
+    panel.receive({ type: 'assignResource', handle: 'h-title', name: 'Foreground', key, theme: true, firstEdit: true });
+    await until(() => failures().length === 1);
+    const unknown = failures()[0];
+    assert.match(unknown.type === 'setPropertyFailed' ? unknown.message ?? '' : '', /^No resource named "NoSuchBrush" can be used for Foreground here/);
+
+    // A key that fits but still fails keeps the engine's own reason.
+    key = 'BrokenBrush';
+    panel.receive({ type: 'assignResource', handle: 'h-title', name: 'Foreground', key, theme: true, firstEdit: true });
+    await until(() => failures().length === 2);
+    const listed = failures()[1];
+    assert.match(listed.type === 'setPropertyFailed' ? listed.message ?? '' : '', /^Resource 'BrokenBrush' was not found/);
+    assert.deepEqual(warnings, []);
+});
+
 test('a source write the app refuses is reported and not shown as written', async t => {
     const pid = 824000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {
@@ -381,9 +417,17 @@ test('a source write the app refuses is reported and not shown as written', asyn
     panel.receive({ type: 'ready' });
     await until(() => panel.messages.some(m => m.type === 'comments'));
     panel.receive({ type: 'writeSource', handle: 'h-title', name: 'Text', value: 'Test' });
-    await until(() => warnings.length > 0);
-    assert.match(warnings[0], /not bound to a runtime \{Binding\}/);
+    await until(() => panel.messages.some(m => m.type === 'sourceWriteFailed'));
+    const failed = panel.messages.find(m => m.type === 'sourceWriteFailed');
+    assert.match(failed?.type === 'sourceWriteFailed' ? failed.message : '', /not bound to a runtime \{Binding\}/);
+    assert.deepEqual(warnings, [], 'shown under the test value, not in a toast');
     assert.ok(!panel.messages.some(m => m.type === 'sourceWritten'));
+});
+
+test('a refused test value is explained without the .NET exception', () => {
+    assert.equal(withoutException("The source was not written: 'maybe' is not a Boolean (FormatException: String 'maybe' was not recognized as a valid Boolean.). Nothing was changed."),
+        "The source was not written: 'maybe' is not a Boolean. Nothing was changed.");
+    assert.equal(withoutException('Plain reason (see the docs).'), 'Plain reason (see the docs).');
 });
 
 test('a Reactor app is detected once, its tree labelled, and a refused state edit explained', async t => {
@@ -680,6 +724,17 @@ test('Show DevTools Panel opens the app this window launched without asking', as
     assert.equal(panels.length, before + 1);
     assert.equal(quickPicks.length, 0, 'no app picker');
     assert.equal(run.mock.callCount(), 0, 'no app discovery');
+});
+
+test('Show DevTools Panel with no app offers to start debugging, not only to attach', async t => {
+    t.mock.method(DevToolsCli.prototype, 'run', async () => ({ apps: [] }));
+    const offered: string[][] = [];
+    t.mock.method(stub.window, 'showInformationMessage', async (_message: string, ...items: string[]) => { offered.push(items); return 'Start Debugging'; });
+    commandsModule.registerDevToolsCommands({ extensionPath: process.cwd(), extensionUri, subscriptions: [] } as never);
+    executed.length = 0;
+    await registered.get('winapp.showDevTools')!();
+    assert.deepEqual(offered, [['Start Debugging', 'Attach to Running App']]);
+    assert.deepEqual(executed, ['workbench.action.debug.start']);
 });
 
 /** A git repo with an app in src/App, laid out the way the CLI decides where comments live. */
@@ -1563,8 +1618,7 @@ test('a literal write waits for the pending binding capture', async t => {
         methods: [...USED_METHODS],
         handlers: {
             'Binding.diagnose': () => ({ state: 'evaluated' }),
-            'Binding.walk': async () => { await held; return { segments: [] }; },
-            'Binding.capture': () => ({}),
+            'Binding.capture': async () => { await held; return {}; },
         },
     });
     t.after(async () => { release(); DevToolsPanel.disposeAll(); await engine.stop(); });
@@ -1573,7 +1627,7 @@ test('a literal write waits for the pending binding capture', async t => {
     panel.receive({ type: 'ready' });
     await until(() => panel.messages.some(m => m.type === 'comments'));
     panel.receive({ type: 'diagnoseBinding', handle: 'h-title', name: 'Text' });
-    await until(() => engine.received.some(m => m.method === 'Binding.walk'));
+    await until(() => engine.received.some(m => m.method === 'Binding.capture'));
     panel.receive({ type: 'setProperty', handle: 'h-title', name: 'Text', value: 'literal', writeType: 'String' });
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.ok(!engine.received.some(m => m.method === 'HotReload.setProperty'));
@@ -1591,8 +1645,7 @@ test('Restore binding clicked right after Apply waits for the capture and the li
         methods: [...USED_METHODS],
         handlers: {
             'Binding.diagnose': () => ({ state: 'evaluated' }),
-            'Binding.walk': async () => { await held; return { segments: [] }; },
-            'Binding.capture': () => ({ state: 'captured', restoreKind: 'binding' }),
+            'Binding.capture': async () => { await held; return { state: 'captured', restoreKind: 'binding' }; },
             'Binding.restore': () => ({ state: 'restored' }),
         },
     });
@@ -1602,7 +1655,7 @@ test('Restore binding clicked right after Apply waits for the capture and the li
     panel.receive({ type: 'ready' });
     await until(() => panel.messages.some(m => m.type === 'comments'));
     panel.receive({ type: 'diagnoseBinding', handle: 'h-title', name: 'Text' });
-    await until(() => engine.received.some(m => m.method === 'Binding.walk'));
+    await until(() => engine.received.some(m => m.method === 'Binding.capture'));
     panel.receive({ type: 'setProperty', handle: 'h-title', name: 'Text', value: 'literal', writeType: 'String' });
     panel.receive({ type: 'restoreBinding', handle: 'h-title', name: 'Text', confirm: false });
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -1669,4 +1722,68 @@ test('when the inspected window closes, the picker drops it and the tree stops s
     await until(() => panel.messages.some(m => m.type === 'surfaces' && m.surfaces.length === 1));
     await until(() => roots().length > seen);
     assert.ok(!('window' in roots().at(-1)!.params), JSON.stringify(roots().at(-1)!.params));
+});
+
+test('a filter Just my XAML leaves empty is counted over the whole tree, by type and #name', async t => {
+    const pid = 851700 + process.pid;
+    const node = (handle: string, type: string, children: unknown[] = [], name = '') => ({ handle, type, name, childCount: children.length, children });
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'VisualTree.enumerate': params => ({ nodes: params.authored === false
+            ? [node('root', 'Grid', [node('sv', 'Microsoft.UI.Xaml.Controls.ScrollViewer', [
+                node('scp1', 'Microsoft.UI.Xaml.Controls.ScrollContentPresenter'), node('scp2', 'Microsoft.UI.Xaml.Controls.ScrollContentPresenter', [], 'Inner')])])]
+            : [node('root', 'Grid')] }),
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'tree'));
+    const answer = (query: string) => panel.messages.flatMap(m => m.type === 'hiddenMatches' && m.query === query ? [m.count] : [])[0];
+    panel.receive({ type: 'countHiddenMatches', query: 'ScrollContentPresenter' });
+    panel.receive({ type: 'countHiddenMatches', query: '#inner' });
+    await until(() => answer('scrollcontentpresenter') !== undefined && answer('#inner') !== undefined);
+    assert.equal(answer('scrollcontentpresenter'), 2);
+    assert.equal(answer('#inner'), 1);
+});
+
+test('the last live edit is remembered for the app, so a crash right after it can name it', async t => {
+    const pid = 851900 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    assert.equal(DevToolsPanel.lastEditFor(pid), undefined);
+    panel.receive({ type: 'setProperty', handle: 'h-title', name: 'MinWidth', value: 'Infinity', writeType: 'Double' });
+    await until(() => engine.received.some(m => m.method === 'HotReload.setProperty'));
+    assert.deepEqual(DevToolsPanel.lastEditFor(pid), { name: 'MinWidth', secondsAgo: 0 });
+    assert.equal(DevToolsPanel.lastEditFor(pid), undefined, 'read once, by the run that ended');
+});
+
+test('the tree total is the engine\'s count for the tree shown', () => {
+    const result = { nodes: [], authored: true, authoredNodes: 29, censusNodes: 216 };
+    assert.equal(treeTotal(result, true), 29);
+    assert.equal(treeTotal(result, false), 216);
+    assert.equal(treeTotal([], false), undefined, 'a raw array carries no count');
+});
+
+test('after an extension host restart, the old host\'s dead DevTools tabs close before a new panel opens', async t => {
+    const pid = 852100 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    const TabInputWebview = stub.TabInputWebview;
+    const dead = { input: new TabInputWebview('mainThreadWebview-winapp.devToolsPanel') };
+    const other = { input: new TabInputWebview('mainThreadWebview-markdown.preview') };
+    const closed: unknown[][] = [];
+    (stub.window as Record<string, unknown>).tabGroups = { all: [{ tabs: [dead, other] }], close: async (tabs: unknown[]) => { closed.push(tabs); return true; } };
+    t.after(async () => {
+        delete (stub.window as Record<string, unknown>).tabGroups;
+        DevToolsPanel.disposeAll(); await engine.stop();
+    });
+    DevToolsPanel.disposeAll();
+    await DevToolsPanel.show(pid, extensionUri);
+    assert.deepEqual(closed, [[dead]]);
+    // While this host owns a panel, a DevTools tab may be its own; nothing else is closed.
+    await DevToolsPanel.showComments(extensionUri, path.join(os.tmpdir(), 'other-project'));
+    assert.equal(closed.length, 1);
 });

@@ -80,7 +80,11 @@ function placementDiagnostic(row: Record<string, unknown>, anchor: Record<string
             : 'Not linked to source, and no source candidates were found.';
     }
     if (row.requiresConfirmation === true) {
-        return CONFIRMATION_NOTE;
+        // The CLI found where it is probably declared but can't be sure; template and style parts often land here.
+        return hitCount > 0
+            ? 'DevTools found where this element is probably declared but can\u2019t confirm it is the same one, '
+                + 'often because it comes from a template or style. Run the app to see the comment on the element.'
+            : CONFIRMATION_NOTE;
     }
     if (hitCount === 0) {
         return 'No current source match. The source may be unavailable, or the element was renamed or removed.';

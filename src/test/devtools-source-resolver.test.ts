@@ -3,6 +3,7 @@ import * as assert from 'node:assert';
 import * as path from 'node:path';
 import {
     authoredUnavailableNote,
+    enclosingDataTemplate,
     stripSourceScheme,
     isAbsoluteLocalPath,
     sourceCandidates,
@@ -69,4 +70,25 @@ test('an element whose authored values can\'t be shown says why, as the native w
         'when other elements report a source, the build and launch are not blamed');
     assert.match(authoredUnavailableNote('noSourceInfo', 'ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml', true) ?? '',
         /^generic\.xaml is framework XAML/);
+});
+
+test('an element inside an ItemTemplate is found to come from a DataTemplate; one beside it is not', () => {
+    const xaml = [
+        '<StackPanel>',                                              // 1
+        '    <!-- <DataTemplate> in a comment does not count -->',   // 2
+        '    <TextBlock Text="a > b" />',                            // 3
+        '    <ItemsControl>',                                        // 4
+        '        <ItemsControl.ItemTemplate>',                       // 5
+        '            <DataTemplate x:DataType="x:String">',          // 6
+        '                <TextBlock Text="{Binding}" />',            // 7
+        '            </DataTemplate>',                               // 8
+        '        </ItemsControl.ItemTemplate>',                      // 9
+        '    </ItemsControl>',                                       // 10
+        '    <Button />',                                            // 11
+        '</StackPanel>',                                             // 12
+    ].join('\r\n');
+    assert.strictEqual(enclosingDataTemplate(xaml, 7, 17), 'DataTemplate');
+    assert.strictEqual(enclosingDataTemplate(xaml, 3, 5), undefined);
+    assert.strictEqual(enclosingDataTemplate(xaml, 11, 5), undefined);
+    assert.strictEqual(enclosingDataTemplate(xaml, 40), undefined);
 });

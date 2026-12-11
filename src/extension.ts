@@ -39,7 +39,7 @@ import {
 import { getWorkspaceRoots, NO_WORKSPACE_MESSAGE } from './workspace';
 import { launchRunProcess } from './run-launch';
 import { endRun } from './process-tree';
-import { DebugLaunchCancelled, WinAppRunFailure, claimRunSession, endsRun } from './run-exit';
+import { DebugLaunchCancelled, WinAppRunFailure, claimRunSession, endsRun, unexpectedExitMessage } from './run-exit';
 import { resolveProjectDirectory as resolveProjectDirectoryCore } from './project-resolver';
 import { ManifestEditorProvider } from './manifest-editor/manifest-editor-provider';
 import { activateXaml, deactivateXaml } from './xaml/xamlLanguageService';
@@ -1555,9 +1555,17 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 				}
 			});
 
-			// When the winapp run process exits (app closed), stop the debug session
-			runProcess.on('close', () => {
+			// When the winapp run process exits (app closed), stop the debug session. It exits with the app's
+			// own code, so a failure code nobody asked for (no Stop) is a crash worth saying out loud.
+			runProcess.on('close', (code: number | null) => {
+				const crashed = !teardownRequested ? unexpectedExitMessage(code, DevToolsPanel.lastEditFor(processId)) : undefined;
 				teardown();
+				if (crashed) {
+					outputChannel.appendLine(crashed);
+					void vscode.window.showErrorMessage(crashed, 'Show Output').then(choice => {
+						if (choice === 'Show Output') { outputChannel.show(true); }
+					});
+				}
 			});
 
 			// The real debug session runs as a child. startDebugging resolves false when the debugger can't

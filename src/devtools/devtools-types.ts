@@ -17,6 +17,8 @@ export interface TreePayload {
     notice?: string;
     /** The app uses Microsoft.UI.Reactor, so rows carry C# components and call sites. */
     reactor?: boolean;
+    /** How many elements the whole tree has, loaded or not, when the engine says. */
+    total?: number;
 }
 
 export interface SourceLocation {
@@ -37,6 +39,8 @@ export interface PropertiesPayload {
     source?: SourceLocation;
     /** Why the element's authored values ({x:Bind}, {ThemeResource}) can't be shown, when they can't. */
     authoredNote?: string;
+    /** Says the element was made from a DataTemplate, so a live edit changes this one item only. */
+    templateNote?: string;
     /** False when the engine refuses mutations, so editors render read-only. */
     canEdit: boolean;
     /** Accessibility and XY focus links to or from the element, as the window's References section lists them. */
@@ -91,15 +95,12 @@ export interface BindingPayload {
     ok?: boolean;
     /** Why the binding is not healthy, as the native window words it. */
     reason?: string;
-    /** What the diagnosis did not check, shown as a plain note. */
-    note?: string;
     /** The engine saved this binding, so Restore can put it back after a literal replaces it. */
     captured?: boolean;
     source?: string;
     path?: string;
     mode?: string;
     value?: string;
-    walk?: string[];
     /** True for Native AOT and C++ apps, where no managed agent can attach. */
     unavailable?: boolean;
     message?: string;
@@ -156,6 +157,8 @@ export type ExtensionToWebviewMessage =
     | { type: 'editApplied'; handle: string; name: string; undoable: boolean; undoReason?: string }
     /** A test value reached the binding's source. There is no undo: the binding may point at another record by then. */
     | { type: 'sourceWritten'; handle: string; name: string; target?: string; before?: string | null }
+    /** The app refused a test value; shown under it. */
+    | { type: 'sourceWriteFailed'; handle: string; name: string; message: string }
     /** The app refused a binding install, such as a path that reads a secret; shown under the path. */
     | { type: 'bindingRefused'; handle: string; name: string; path: string; message: string }
     | { type: 'resourceKeys'; handle: string; name: string; keys: string[]; partial: boolean }
@@ -171,6 +174,8 @@ export type ExtensionToWebviewMessage =
     | { type: 'previews'; previews: PreviewPayload[] }
     /** Captions are live text with no change event, so the host asks for them to be re-read. */
     | { type: 'refreshCaptions' }
+    /** How many elements of the full tree match a filter that Just my XAML left with none. */
+    | { type: 'hiddenMatches'; query: string; count: number }
     | { type: 'commentError'; message: string; requestId?: number }
     | { type: 'binding'; handle: string; name: string; binding: BindingPayload }
     | { type: 'bindingRestoreConfirm'; handle: string; name: string; scope?: string; disclosure?: string }
@@ -197,6 +202,7 @@ export type WebviewToExtensionMessage =
     | { type: 'expandNode'; handle: string }
     | { type: 'revealElement'; handle: string; keepView?: boolean }
     | { type: 'loadFullTree' }
+    | { type: 'countHiddenMatches'; query: string }
     | { type: 'requestPreviews'; handles: string[] }
     | { type: 'togglePick'; armed: boolean }
     | { type: 'toggleFocusTracking'; armed: boolean }

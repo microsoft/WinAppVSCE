@@ -69,7 +69,7 @@ export const COMMENTS_FRAGMENT = `
         if (list.childNodes.length) { el.commentsHost.appendChild(list); }
 
         const offscreen = open.filter(function (c) { return !c.handle && c.anchored !== false; }).length;
-        if (offscreen) {
+        if (offscreen && !state.appOffline) {
             const note = document.createElement('div');
             note.className = 'comments-offscreen';
             note.textContent = offscreen === 1
@@ -109,9 +109,10 @@ export const COMMENTS_FRAGMENT = `
         return button;
     }
 
-    /** Why an open comment has no marker, in the window's words. */
+    /** Why an open comment has no marker, in the window's words; with no app running there is no screen at all. */
     function absentLabel(comment) {
-        return comment.anchored === false ? 'not linked to source' : 'not on this screen';
+        if (comment.anchored === false) { return 'not linked to source'; }
+        return state.appOffline ? 'app not running' : 'not on this screen';
     }
 
     function commentWhere(comment) {

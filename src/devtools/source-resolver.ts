@@ -139,3 +139,27 @@ export function authoredUnavailableNote(state: string | undefined, sourceFile: s
             return 'Authored values ({x:Bind}, {ThemeResource}) can\'t be shown for this element.';
     }
 }
+
+/**
+ * The data template a 1-based XAML position sits in, if any. The app makes one element from it per item,
+ * so a live edit there changes one instance, not the template.
+ */
+export function enclosingDataTemplate(xaml: string, line: number, column = 1): string | undefined {
+    const lines = xaml.split(/\r?\n/);
+    if (line < 1 || line > lines.length) { return undefined; }
+    let offset = column - 1;
+    for (let i = 0; i < line - 1; i++) { offset += lines[i].length + 1; }
+    // Comments may hold markup; blank them out without moving offsets.
+    const text = xaml.replace(/\r\n/g, '\n').slice(0, offset).replace(/<!--[\s\S]*?(-->|$)/g, c => ' '.repeat(c.length));
+    const open: string[] = [];
+    const tag = /<(\/?)([\w:.]+)(?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*(\/?)>/g;
+    for (let match = tag.exec(text); match; match = tag.exec(text)) {
+        if (match[1]) {
+            const at = open.lastIndexOf(match[2]);
+            if (at !== -1) { open.length = at; }
+        } else if (!match[3]) {
+            open.push(match[2]);
+        }
+    }
+    return [...open].reverse().find(name => /(^|[:.])(Hierarchical)?DataTemplate$/.test(name));
+}

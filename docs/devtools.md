@@ -47,7 +47,9 @@ With `devTools` set to `on` (or omitted), a small toolbar sits in a corner of th
 | **Select element** | Click an element in the app to select it in the VS Code panel. Picking then turns off, so your next click reaches the app. Press **Esc** before clicking to cancel. This is the same as the panel's **Pick element**. |
 | **Comments** | Click an element to open a comment box next to it in the app, showing where the element is declared. Saved comments appear in the panel's **Comments** tab right away. |
 | **Comment markers** | Saved comments show as markers on their elements. The arrow beside **Comments** lists them and hides or shows the markers. |
-| **Open in DevTools** | Opens the VS Code panel. VS Code takes over as the app's inspector, so the toolbar never opens a separate DevTools window while the panel is attached. |
+| **Layout adorners** | Draws the margin, padding and size of the element selected in the panel over the app. |
+| **Switch app theme** | Switches the running app between light and dark, to check your theme resources. It changes only the app, not Windows, and it's gone when the app restarts. |
+| **Open DevTools window** | Opens the VS Code panel. VS Code takes over as the app's inspector, so the toolbar never opens a separate DevTools window while the panel is attached. |
 | **⋯ menu** | Hide the toolbar, keep it open, or set what happens when the app starts. This changes the same default as `winapp config set run.devtools`. |
 
 - **Ctrl+Shift+F12** brings back a hidden toolbar, including with `devTools` set to `headless`.
@@ -74,7 +76,7 @@ Select an element to see its properties. The header names the element and its an
 
 - **Computed** shows every property's resolved value. **Set** shows only what was authored, grouped by where it came from.
 - Expand a property to see **DERIVED FROM**: what your source says, and every value competing for the property, with the winner marked.
-- **Size & spacing** (collapsed until you open it) draws the element's margin, padding and content as a box model, with its desired and actual size, its parent, and why it is clipped or smaller than it asked for. To draw the adorners over the app, turn on the in-app toolbar's layout button; they appear around the selected element.
+- **Size & spacing** (collapsed until you open it) draws the element's margin, padding and content as a box model, with its desired and actual size, its parent, and why it is clipped or smaller than it asked for. To draw the adorners over the app, turn on the toolbar's **Layout adorners**; they appear around the selected element.
 - **References** lists the element's links to and from other elements, such as `AutomationProperties.LabeledBy` and XY focus targets.
 - **Passwords stay hidden.** A property whose name ends in `Password` shows **(value hidden)** and can't be edited, a Reactor prop or hook holding a password shows `<redacted>`, and a binding path that reads a password is refused. See the CLI's [password rules](https://github.com/microsoft/winappCli/blob/main/docs/guides/devtools.md#find-and-inspect-an-element) for the full list.
 
@@ -143,7 +145,7 @@ The winapp CLI guides cover more than this page: running DevTools without VS Cod
 
 ## Good to know
 
-- **The panel closes with the app.** Closing the panel yourself keeps VS Code as the app's inspector, so the toolbar's **Open in DevTools** brings the panel back. Launching a project whose comments are open turns that tab into the live panel.
+- **The panel closes with the app.** Closing the panel yourself keeps VS Code as the app's inspector, so the toolbar's **Open DevTools window** brings the panel back. Launching a project whose comments are open turns that tab into the live panel.
 - **Packaged apps** need **App execution aliases** turned on in Windows Settings for DevTools to attach.
 
 ## Troubleshooting

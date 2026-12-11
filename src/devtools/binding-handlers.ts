@@ -43,24 +43,23 @@ const WORKING_STATES = new Set(['evaluated', 'ok', 'silent']);
 /** Engine states for a live binding that resolved badly; still worth capturing. */
 const BROKEN_STATES = new Set(['bad-segment', 'null-link', 'no-datacontext', 'threw']);
 /** The native window's binding summary: a status, whether it is healthy, and why (DevToolsBindingRow.cpp). */
-export function bindingVerdict(result: BindingDiagnoseResult): { status: string; ok?: boolean; reason?: string; note?: string } {
+export function bindingVerdict(result: BindingDiagnoseResult): { status: string; ok?: boolean; reason?: string } {
     const state = result.state ?? '';
     const step = result.segment || result.path || '';
     switch (state) {
         case 'none': return { status: 'Not bound' };
         case 'evaluated': case 'ok':
-            return { status: 'Works', ok: true, note: result.reason || 'Target freshness and change notifications were not checked.' };
+            // Once the summary is known the native window shows no caveat paragraph, just the labelled lines.
+            return { status: 'Works', ok: true };
         case 'silent':
             if (result.resolvedType && result.targetType && result.resolvedType !== result.targetType) {
                 return { status: 'Wrong type', ok: false,
                     reason: `resolves to ${result.resolvedType}, ${result.targetProperty ?? 'the property'} expects ${result.targetType}` };
             }
             return { status: 'Works', ok: true };
-        case 'bad-segment': {
-            const on = (result.reason ?? '').lastIndexOf(' on ');
-            return { status: `Broken at ${step}`, ok: false,
-                reason: on >= 0 ? 'not found on ' + (result.reason ?? '').slice(on + 4) : 'not found on the source' };
-        }
+        case 'bad-segment':
+            // The engine's own reason names the member and the type ("no public property or field 'X' on Vm").
+            return { status: `Broken at ${step}`, ok: false, reason: result.reason || 'not found on the source' };
         case 'null-link': return { status: `Broken at ${step}`, ok: false, reason: 'the value before it is null' };
         case 'no-datacontext': return { status: 'No DataContext', ok: false, reason: 'nothing to bind to' };
         case 'threw': return { status: `${step} threw`, ok: false, reason: 'its getter threw an exception' };
@@ -103,11 +102,6 @@ export async function diagnoseBinding(
         };
     }
 
-    const walk = await client.trySend('Binding.walk', {
-        handle,
-        prop: name,
-    }) as BindingWalkResult | undefined;
-
     const state = result.state ?? '';
     // As the native window does, save a live binding so Restore binding has
     // something to put back after a literal edit replaces it.
@@ -130,8 +124,6 @@ export async function diagnoseBinding(
             mode: result.mode,
             // A broken binding resolved nothing; the target's text is not its value.
             value: BROKEN_STATES.has(state) ? result.resolvedValue : result.resolvedValue ?? result.targetValue,
-            walk: (walk?.segments ?? []).map((segment) =>
-                segment.path + (segment.value === undefined ? '' : ' = ' + segment.value)),
         },
     };
 }

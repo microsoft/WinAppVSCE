@@ -158,3 +158,17 @@ test('the source-root picker lists WinUI projects first and each folder once', (
     assert.deepEqual(choices.map(c => c.label), ['App.csproj', 'Lib.csproj', 'ws']);
     assert.match(choices[1].description, /not a WinUI project/);
 });
+
+test('an unconfirmed saved comment with a likely match is not said to be removed', () => {
+    const root = path.resolve('repo');
+    const [probable] = parseSavedComments({
+        app: { storePath: path.join(root, '.winapp', 'ui-comments.json') },
+        comments: [{
+            id: 'part', text: 'a', status: 'resolved', requiresConfirmation: true,
+            hits: [{ file: path.join('Styles', 'NavigationView.xaml'), line: 120, confidence: 'weak' }],
+            anchor: { sourceFile: path.join('Styles', 'NavigationView.xaml'), line: 118, identity: { type: 'Grid', name: 'AutoSuggestArea' } },
+        }],
+    }, root);
+    assert.doesNotMatch(probable.diagnostic!, /removed/);
+    assert.match(probable.diagnostic!, /probably declared.*template or style/);
+});

@@ -122,6 +122,8 @@ export const CORE_FRAGMENT = `
         editorChoice: Object.create(null),
         /** Resource.list answers, keyed by handle|name. */
         resourceKeys: Object.create(null),
+        /** Full-tree matches for a filter Just my XAML left empty: { query, count }. */
+        hiddenMatches: null,
         /** The last Binding.walk verdict for a typed path, keyed by handle|name. */
         pathVerdict: Object.create(null),
         /** Pending path check, so typing restarts the wait instead of queuing checks. */

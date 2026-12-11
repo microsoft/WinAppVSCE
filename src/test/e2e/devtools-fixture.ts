@@ -149,7 +149,7 @@ export function ensureFixtureAppBuilt(): string {
  * Creates a throwaway workspace whose launch.json points at the built fixture. It is not the fixture
  * directory, since writing .vscode/launch.json there would dirty the repo; `input` is absolute.
  */
-export function createDevToolsWorkspace(input: string, options: { headless?: boolean; args?: string } = {}): string {
+export function createDevToolsWorkspace(input: string, options: { headless?: boolean; args?: string; unregisterOnExit?: boolean } = {}): string {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'devtools-e2e-'));
     const vscodeDir = path.join(tmpDir, '.vscode');
     fs.mkdirSync(vscodeDir, { recursive: true });
@@ -169,7 +169,7 @@ export function createDevToolsWorkspace(input: string, options: { headless?: boo
                     noDebug: true,
                     devTools: options.headless ? 'headless' : 'on',
                     args: options.args ?? '--devtools-page',
-                    unregisterOnExit: true,
+                    unregisterOnExit: options.unregisterOnExit ?? true,
                 },
             ],
         }, null, 2),

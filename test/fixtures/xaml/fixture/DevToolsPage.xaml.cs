@@ -18,6 +18,16 @@ public sealed partial class DevToolsPage : Page, INotifyPropertyChanged
     /// <summary>A secret DevTools must refuse to bind to.</summary>
     public string Password { get; } = "fixture-secret";
 
+    public string[] Chips { get; } = ["Text", "Image", "Audio"];
+
+    private bool _isCompact;
+
+    public bool IsCompact
+    {
+        get => _isCompact;
+        set { _isCompact = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsCompact))); }
+    }
+
     public string Editable
     {
         get => _editable;

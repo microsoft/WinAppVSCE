@@ -89,10 +89,33 @@ export const TREE_FRAGMENT = `    // ──────────────�
     /** Says when nothing matches, even while the pinned selection keeps rows on screen; announced politely. */
     function updateFilterStatus(filtering) {
         const none = filtering && state.filterMatches === 0;
-        const text = none
-            ? 'No elements match \u201C' + state.filter.trim() + '\u201D.' + (state.rows.length ? ' Showing the selected element.' : '')
-            : '';
-        if (el.filterStatus.textContent !== text) { el.filterStatus.textContent = text; }
+        const needle = state.filter.trim().toLowerCase();
+        // Just my XAML hides template parts and code-made items; say how many it hid instead of "nothing".
+        const counting = none && state.treeAuthored && treeFullyLoaded();
+        const hidden = counting && state.hiddenMatches && state.hiddenMatches.query === needle
+            ? state.hiddenMatches.count : 0;
+        if (counting && (!state.hiddenMatches || state.hiddenMatches.query !== needle)) {
+            state.hiddenMatches = { query: needle, count: 0 };
+            vscode.postMessage({ type: 'countHiddenMatches', query: needle });
+        }
+        const scope = el.jmx.getAttribute('aria-label') || 'Just my XAML';
+        const text = !none ? ''
+            : hidden > 0
+                ? 'No elements in your ' + (scope === 'Just my code' ? 'code' : 'XAML') + ' match \u201C' + state.filter.trim() + '\u201D. '
+                    + hidden + (hidden === 1 ? ' match is' : ' matches are') + ' hidden by ' + scope + '. '
+                : 'No elements match \u201C' + state.filter.trim() + '\u201D.' + (state.rows.length ? ' Showing the selected element.' : '');
+        if (el.filterStatus.dataset.text !== text) {
+            el.filterStatus.dataset.text = text;
+            el.filterStatus.textContent = text;
+            if (hidden > 0) {
+                const show = document.createElement('button');
+                show.type = 'button';
+                show.className = 'plink';
+                show.textContent = 'Show them';
+                show.addEventListener('click', function () { if (state.authored) { el.jmx.click(); } });
+                el.filterStatus.appendChild(show);
+            }
+        }
         el.filterStatus.classList.toggle('hidden', !none || state.view !== 'tree');
     }
 
@@ -120,7 +143,10 @@ export const TREE_FRAGMENT = `    // ──────────────�
     function renderTree() {
         const total = state.rows.length;
         el.treeSizer.style.height = (total * ROW_HEIGHT) + 'px';
-        el.treeHeader.textContent = 'VISUAL TREE \\u00B7 ' + countNodes(state.roots) + ' NODES';
+        // The whole tree's size, as the native window shows it; a count of loaded rows would change on every expand.
+        el.treeHeader.textContent = state.treeTotal
+            ? 'VISUAL TREE \\u00B7 ' + state.treeTotal + ' NODES'
+            : 'VISUAL TREE \\u00B7 ' + countNodes(state.roots) + (treeFullyLoaded() ? ' NODES' : ' LOADED');
         if (total === 0) {
             el.treeSizer.textContent = '';
             if (!state.filter.trim()) {
@@ -259,6 +285,7 @@ export const TREE_FRAGMENT = `    // ──────────────�
         if (preview && preview.text) { label += '  \\u201C' + preview.text + '\\u201D'; }
         if (node.reactor && node.reactor.key) { label += '  key=' + node.reactor.key; }
         if (node.reactor && node.reactor.site) { label += '  ' + node.reactor.site; }
+        else if (node.file) { label += '  ' + fileLabel(node.file) + (preview && preview.line ? ':' + preview.line : ''); }
         return label;
     }
 
@@ -401,18 +428,20 @@ export const TREE_FRAGMENT = `    // ──────────────�
 
     /** A filter only searches loaded nodes, so ask once for the levels not yet fetched. */
     function requestFullTreeIfFiltering() {
-        if (state.fullTreeRequested || !state.filter.trim()) { return; }
+        if (state.fullTreeRequested || !state.filter.trim() || treeFullyLoaded()) { return; }
+        state.fullTreeRequested = true;
+        vscode.postMessage({ type: 'loadFullTree' });
+    }
+
+    function treeFullyLoaded() {
         const pending = [].concat(state.roots);
         while (pending.length) {
             const node = pending.pop();
             const kids = node.children || [];
-            if ((node.childCount || 0) > 0 && !kids.length) {
-                state.fullTreeRequested = true;
-                vscode.postMessage({ type: 'loadFullTree' });
-                return;
-            }
+            if ((node.childCount || 0) > 0 && !kids.length) { return false; }
             for (const kid of kids) { pending.push(kid); }
         }
+        return true;
     }
 
     function toggleExpand(handle, force) {

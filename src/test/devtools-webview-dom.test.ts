@@ -166,7 +166,7 @@ test('a password row shows the value as hidden and offers no editor', async t =>
     assert.equal(h.doc.querySelector('#props-viewport input[aria-label="Password"], #props-viewport textarea[aria-label="Password"]'), null);
 });
 
-test('a working binding says what was not checked, and a restore confirmation says what is not undone', async t => {
+test('a working binding shows its labelled lines only, and a restore confirmation says what is not undone', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
@@ -176,8 +176,8 @@ test('a working binding says what was not checked, and a restore confirmation sa
     h.send(text({ valueSource: 'Binding', binding: '{Binding Title}' }));
     h.expandAllProps();
     h.send({ type: 'binding', handle: LIVE_PROPS.handle, name: 'Text', binding: {
-        status: 'Works', ok: true, captured: true, note: 'Target freshness and change notifications were not checked.' } } as ExtensionToWebviewMessage);
-    assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /freshness and change notifications were not checked/);
+        status: 'Works', ok: true, captured: true } } as ExtensionToWebviewMessage);
+    assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /Value\(empty\)/);
     assert.equal(h.doc.querySelector('#props-viewport .pbind-bad'), null);
 
     h.pickDrop('Kind of value for Text', 'literal');
@@ -2366,7 +2366,7 @@ test('a binding path and mode install a new {Binding}; OneWay cannot write its s
     assert.strictEqual(h.dropValue('Kind of value for Text'), 'binding');
     assert.strictEqual(h.dropValue('Text binding mode'), 'OneWay', 'mode is parsed out of the authored markup');
 
-    const write = [...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'OneWay') as HTMLButtonElement;
+    const write = [...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'OneWay: can\u2019t write') as HTMLButtonElement;
     assert.ok(write?.disabled, 'a OneWay binding has no source to write');
 
     const path = h.doc.querySelector('#props-viewport input[aria-label="Text binding path"]') as HTMLInputElement;
@@ -2726,7 +2726,7 @@ test('the property filter matches the name and the value', async () => {
     filter.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 220));
     assert.ok(
-        (h.doc.getElementById('props-viewport')?.textContent ?? '').includes('No property matches'),
+        (h.doc.getElementById('props-viewport')?.textContent ?? '').includes('No property of this element matches'),
         'an empty filter result needs an explanation, not a blank pane',
     );
 });
@@ -3531,4 +3531,252 @@ test('the comments view says when there are no comments, and when every comment 
     ] });
     assert.match(host(), /No open comments \(2 resolved\)\. See them all with \u2018winapp devtools comments list --all\u2019\./);
     assert.doesNotMatch(host(), /No comments for this app yet/);
+});
+
+// Captured from the fixture's style-set gradient (winapp devtools call Property.get).
+const GRADIENT_BACKGROUND = {
+    name: 'Background', value: '{LinearGradientBrush}', valueType: 'Microsoft.UI.Xaml.Media.LinearGradientBrush',
+    valueSource: 'Style', editKind: 'none', writeType: 'SolidColorBrush', valueState: 'unresolved', origin: 'Style',
+    chain: [
+        { source: 'Style', value: '{LinearGradientBrush}', winner: true, file: 'ms-appx:///DevToolsPage.xaml', line: 14 },
+        { source: 'Default', value: '', winner: false },
+    ],
+};
+
+test('a gradient set by a style can still be replaced, as in the native window', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [GRADIENT_BACKGROUND] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    assert.ok(h.drop('Kind of value for Background'), 'KIND is offered');
+    const box = h.doc.querySelector('#props-viewport input.pfield[aria-label="Background"]') as HTMLInputElement;
+    assert.ok(box, 'a value box is offered');
+    assert.equal(box.value, '', 'the gradient is not offered as text to write back');
+    assert.match(box.placeholder, /LinearGradientBrush.*type a value/);
+    h.posted.length = 0;
+    box.value = '#FF0078D4';
+    box.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.deepEqual(h.posted.find(m => m.type === 'setProperty'),
+        { type: 'setProperty', handle: LIVE_PROPS.handle, name: 'Background', value: '#FF0078D4', writeType: 'SolidColorBrush' });
+});
+
+test('a narrow tree row gives up its file label before the element name, and the tooltip keeps both', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    const row = h.doc.querySelector('#tree-viewport [role="treeitem"]') as HTMLElement;
+    assert.match(row.title, /^Grid {2}MainWindow\.xaml/);
+    const shrink = (selector: string) => Number(h.dom.window.getComputedStyle(h.doc.querySelector(selector) ?? h.doc.body).flexShrink);
+    const named = h.doc.querySelector('#tree-viewport .node-name') as HTMLElement;
+    const file = h.doc.querySelector('#tree-viewport .node-file') as HTMLElement;
+    assert.ok(named && file);
+    assert.ok(shrink('#tree-viewport .node-file') > shrink('#tree-viewport .node-name'));
+    assert.ok(shrink('#tree-viewport .node-name') > shrink('#tree-viewport .node-type'));
+    assert.equal(h.dom.window.getComputedStyle(file).textOverflow, 'ellipsis');
+});
+
+test('a property filter kept from the last element says so, and can be cleared from an empty result', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'properties', properties: LIVE_PROPS } as unknown as ExtensionToWebviewMessage);
+    const filter = h.doc.getElementById('prop-filter') as HTMLInputElement;
+    filter.value = 'Opacity';
+    filter.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 220));
+    assert.equal(h.doc.getElementById('prop-count')?.textContent, '1 of 2 properties match \u201COpacity\u201D');
+
+    // The next element has no such property: the pane says the filter is why, and offers a way out.
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, handle: '134218229', props: [LIVE_PROPS.props[1]] } } as unknown as ExtensionToWebviewMessage);
+    assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /No property of this element matches \u201COpacity\u201D/);
+    const clear = [...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Clear the filter') as HTMLElement;
+    clear.click();
+    assert.equal(filter.value, '');
+    assert.doesNotMatch(h.doc.getElementById('prop-count')?.textContent ?? '', /match/);
+});
+
+test('a filter Just my XAML leaves empty says how many matches it hides, and Show them turns it off', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    const filter = h.doc.getElementById('filter') as HTMLInputElement;
+    filter.value = 'ScrollContentPresenter';
+    filter.dispatchEvent(new h.dom.window.Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.ok(h.posted.some(m => m.type === 'countHiddenMatches' && m.query === 'scrollcontentpresenter'));
+    h.send({ type: 'hiddenMatches', query: 'scrollcontentpresenter', count: 3 } as ExtensionToWebviewMessage);
+    const status = h.doc.getElementById('filter-status')!;
+    assert.match(status.textContent ?? '', /No elements in your XAML match \u201CScrollContentPresenter\u201D\. 3 matches are hidden by Just my XAML\./);
+    h.posted.length = 0;
+    ([...status.querySelectorAll('button')].find(b => b.textContent === 'Show them') as HTMLElement).click();
+    assert.ok(h.posted.some(m => m.type === 'refreshTree' && m.authored === false));
+});
+
+test('an icon glyph reads as U+E721 with a preview, and takes XAML\'s &#x...; and U+ forms', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    const glyph = (value: string, valueSource = 'Local') => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Glyph', value, valueType: 'Windows.Foundation.String', valueSource, editKind: 'text', writeType: 'String',
+        authored: '&#xE721;', authoredKind: 'literal' }] } }) as unknown as ExtensionToWebviewMessage;
+    h.send(glyph('\uE721'));
+    const cell = h.doc.querySelector('#props-viewport .pvalue') as HTMLElement;
+    assert.equal(cell.getAttribute('aria-label'), 'Glyph: U+E721');
+    assert.equal(cell.querySelector('.pglyph')?.textContent, '\uE721');
+    h.expandAllProps();
+    const box = () => h.doc.querySelector('#props-viewport input[aria-label="Glyph"]') as HTMLInputElement;
+    assert.equal(box().value, '&#xE721;');
+    h.posted.length = 0;
+    box().focus();
+    box().blur();
+    assert.ok(!h.posted.some(m => m.type === 'setProperty'), 'looking at the glyph writes nothing');
+
+    box().value = '&#xE8BB;';
+    box().dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    h.send(glyph('\uE8BB', 'DevTools'));
+    box().value = 'U+E713';
+    box().dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.deepEqual(h.posted.filter(m => m.type === 'setProperty').map(m => m.value), ['\uE8BB', '\uE713']);
+});
+
+test('an element made from a DataTemplate says a live edit changes this one only', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    const note = 'This element comes from a DataTemplate, which the app uses to make one element like it for each item. '
+        + 'A live edit changes only this one; to change them all, edit the DataTemplate in XAML.';
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, templateNote: note } } as unknown as ExtensionToWebviewMessage);
+    assert.ok((h.doc.getElementById('props-header')?.textContent ?? '').includes(note));
+});
+
+test('after Restore puts a theme resource back, the row is not marked edited or said to have lost the resource', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    // Captured from the fixture after Resource.assign and its undo step: the engine reports DevTools with the authored key live again.
+    const foreground = (liveResourceKey: string | undefined, value = '#C5FFFFFF') => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Foreground', value, valueType: 'Microsoft.UI.Xaml.Media.SolidColorBrush', valueSource: 'DevTools', editKind: 'color',
+        writeType: 'SolidColorBrush', authored: '{ThemeResource TextFillColorSecondaryBrush}', authoredKind: 'themeResource',
+        authoredKey: 'TextFillColorSecondaryBrush', liveResourceKey, liveResourceKind: liveResourceKey ? 'themeResource' : undefined,
+        chain: [{ source: 'DevTools', value, winner: true }, { source: 'Default', value: '#FFFFFFFF', winner: false }] }] } }) as unknown as ExtensionToWebviewMessage;
+    const text = () => h.doc.getElementById('props-viewport')?.textContent ?? '';
+    const dotShown = () => !h.doc.querySelector('#props-viewport .pdot')?.classList.contains('hidden');
+
+    h.send(foreground('TextFillColorSecondaryBrush'));
+    h.expandAllProps();
+    assert.equal(dotShown(), false);
+    assert.doesNotMatch(text(), /cannot reconnect the resource/);
+
+    // A literal over the resource still warns that it no longer follows the theme.
+    h.send(foreground(undefined, '#FFE81123'));
+    assert.equal(dotShown(), true);
+    assert.match(text(), /cannot reconnect the resource/);
+});
+
+test('a broken binding shows (none) for its value, the full reason, and a OneWay write button that says why it is off', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Text', value: '', valueType: 'System.String', editKind: 'text', writeType: 'String', valueSource: 'Binding',
+        binding: '{Binding FilterTxt}', authored: '{Binding FilterTxt}', authoredKind: 'binding' }] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    h.send({ type: 'binding', handle: LIVE_PROPS.handle, name: 'Text', binding: {
+        status: 'Broken at FilterTxt', ok: false, reason: "no public property or field 'FilterTxt' on HomeDashboardViewModel",
+        source: 'DataContext=HomeDashboardViewModel', path: 'FilterTxt', mode: 'OneWay' } } as ExtensionToWebviewMessage);
+    const text = h.doc.getElementById('props-viewport')?.textContent ?? '';
+    assert.match(text, /Value\(none\)/);
+    assert.match(text, /no public property or field 'FilterTxt' on HomeDashboardViewModel/);
+    const write = [...h.doc.querySelectorAll('#props-viewport button')].find(b => /can\u2019t write/.test(b.textContent ?? '')) as HTMLButtonElement;
+    assert.ok(write?.disabled);
+});
+
+test('Size & spacing does not call layout rounding or a margin clipping, but still reports real clipping', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    const handle = '134218229';
+    h.send({ type: 'selectHandle', handle } as ExtensionToWebviewMessage);
+    const show = (margin: string, desired: { w: number; h: number }, actual: { w: number; h: number }) => {
+        h.send({ type: 'properties', properties: { handle, canEdit: true, props: [{ name: 'Margin', value: margin, valueType: 'Microsoft.UI.Xaml.Thickness' }] } } as unknown as ExtensionToWebviewMessage);
+        h.send({ type: 'layout', layout: { handle, desired, render: actual, actual, offset: { x: 0, y: 0 },
+            inParent: { x: 0, y: 0 }, parent: { type: 'Microsoft.UI.Xaml.Controls.StackPanel', w: 800, h: 600, childIndex: 0, childCount: 1 } },
+        } as unknown as ExtensionToWebviewMessage);
+        return h.doc.querySelector('#props-header .lay-why')?.textContent ?? '';
+    };
+    h.send({ type: 'properties', properties: { handle, canEdit: true, props: [] } } as unknown as ExtensionToWebviewMessage);
+    (h.doc.querySelector('#props-header .lay-head') as HTMLElement).click();
+    // Seen on AI Dev Gallery at 150%: 22.67 asked, 22.08 given.
+    assert.strictEqual(show('0,0,0,0', { w: 100, h: 22.67 }, { w: 100, h: 22.08 }), '');
+    assert.strictEqual(show('0,8,0,8', { w: 100, h: 38 }, { w: 100, h: 22 }), '', 'the margin is not part of the element');
+    assert.match(show('0,0,0,0', { w: 100, h: 40 }, { w: 100, h: 22 }), /^Its content wants 40 tall but only gets 22, so it is clipped/);
+});
+
+test('the tree header counts the whole tree, not the rows loaded so far', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    const header = () => h.doc.getElementById('tree-header')?.textContent;
+    await h.sendAndFlush({ type: 'tree', tree: { ...LIVE_TREE, total: 487 } } as ExtensionToWebviewMessage);
+    assert.equal(header(), 'VISUAL TREE \u00B7 487 NODES');
+    // Without the engine's count, a partly loaded tree says what it counted.
+    await h.sendAndFlush({ type: 'tree', tree: { authored: false, nodes: [{ handle: 'r', type: 'Grid', name: '', childCount: 3, children: [] }] } } as ExtensionToWebviewMessage);
+    assert.equal(header(), 'VISUAL TREE \u00B7 1 LOADED');
+});
+
+test('a whole Thickness typed into one field is read as XAML reads it, not glued to the other sides', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Margin', value: '24,0,24,24', valueType: 'Microsoft.UI.Xaml.Thickness', valueSource: 'Local',
+        editKind: 'fields', writeType: 'Thickness', fields: ['Left', 'Top', 'Right', 'Bottom'] }] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const fields = [...h.doc.querySelectorAll('#props-viewport input.pfield')] as HTMLInputElement[];
+    assert.equal(fields.length, 4);
+    const type = (value: string) => {
+        fields[0].value = value;
+        fields[0].dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    };
+    type('10,20');
+    type('1 2 3 4');
+    type('8');
+    assert.deepEqual(h.posted.filter(m => m.type === 'setProperty').map(m => m.value), ['10,20,10,20', '1,2,3,4', '8,0,24,24']);
+});
+
+test('a Boolean binding takes its test value from a checkbox, and a refusal is shown under it', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'IsOn', value: 'False', valueType: 'Windows.Foundation.Boolean', editKind: 'bool', writeType: 'Boolean', valueSource: 'Binding',
+        binding: '{Binding IsCompact, Mode=TwoWay}', authored: '{Binding IsCompact, Mode=TwoWay}', authoredKind: 'binding' }] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const box = h.doc.querySelector('#props-viewport input[aria-label="IsOn test value"]') as HTMLInputElement;
+    assert.equal(box.type, 'checkbox');
+    box.checked = true;
+    h.posted.length = 0;
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Write to source') as HTMLElement).click();
+    assert.deepEqual(h.posted.find(m => m.type === 'writeSource'), { type: 'writeSource', handle: LIVE_PROPS.handle, name: 'IsOn', value: 'True' });
+    h.send({ type: 'sourceWriteFailed', handle: LIVE_PROPS.handle, name: 'IsOn', message: 'The source was not written: the setter threw.' } as ExtensionToWebviewMessage);
+    assert.equal(h.doc.querySelector('#props-viewport .perror[role="alert"]')?.textContent, 'The source was not written: the setter threw.');
+});
+
+test('with no app running, comments say so instead of "not on this screen"', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    h.send({ type: 'status', status: { state: 'disconnected', message: 'Saved workspace comments - no running app required.' } } as ExtensionToWebviewMessage);
+    h.send({ type: 'showComments' });
+    h.send({ type: 'comments', comments: [
+        { id: 'off', text: 'Go button', status: 'open', anchored: true, element: 'Button #GoButton', file: 'C:\\app\\SmokePage.xaml', line: 61 },
+    ] } as unknown as ExtensionToWebviewMessage);
+    const host = h.doc.getElementById('comments-host')!;
+    assert.equal(host.querySelector('.comment-absent')?.textContent, 'app not running');
+    assert.equal(host.querySelector('.comments-offscreen'), null);
 });

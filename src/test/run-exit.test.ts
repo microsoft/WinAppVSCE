@@ -1,6 +1,6 @@
-import { describe, it } from 'node:test';
+import { describe, it, test } from 'node:test';
 import * as assert from 'node:assert';
-import { classifyRunExit, claimRunSession, DebugLaunchCancelled, endsRun, parseBuildError, WinAppRunFailure } from '../run-exit';
+import { classifyRunExit, claimRunSession, DebugLaunchCancelled, endsRun, parseBuildError, unexpectedExitMessage, WinAppRunFailure } from '../run-exit';
 
 /**
  * These three outcomes decide whether a user sees a red "Failed to launch and
@@ -103,4 +103,14 @@ describe('build failure message', () => {
 		assert.ok(error instanceof WinAppRunFailure);
 		assert.strictEqual(error.message, "Build failed (exit code 1). Page.xaml.cs(37,35): error CS1525: Invalid expression term ';'");
 	});
+});
+
+test('a crash is reported with its exit code, naming a DevTools edit made just before it', () => {
+	assert.strictEqual(unexpectedExitMessage(0), undefined);
+	assert.strictEqual(unexpectedExitMessage(null), undefined);
+	assert.strictEqual(unexpectedExitMessage(-1073741189), 'The app exited unexpectedly (exit code 0xC000027B).');
+	assert.strictEqual(unexpectedExitMessage(3), 'The app exited unexpectedly (exit code 3).');
+	assert.strictEqual(unexpectedExitMessage(-1073741189, { name: 'MinWidth', secondsAgo: 4 }),
+		'The app exited unexpectedly (exit code 0xC000027B), 4 s after a DevTools edit to MinWidth.');
+	assert.strictEqual(unexpectedExitMessage(1, { name: 'MinWidth', secondsAgo: 300 }), 'The app exited unexpectedly (exit code 1).');
 });

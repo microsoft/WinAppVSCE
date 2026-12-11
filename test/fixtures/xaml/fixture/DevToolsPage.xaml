@@ -7,6 +7,14 @@
     <Page.Resources>
         <SolidColorBrush x:Key="FixtureAccentBrush" Color="#FF0078D4" />
         <SolidColorBrush x:Key="FixtureAltBrush" Color="#FF107C10" />
+        <LinearGradientBrush x:Key="FixtureGradientBrush" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#FF0078D4" Offset="0" />
+            <GradientStop Color="#FF107C10" Offset="1" />
+        </LinearGradientBrush>
+        <Style x:Key="FixtureGradientStyle" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource FixtureGradientBrush}" />
+            <Setter Property="Height" Value="16" />
+        </Style>
     </Page.Resources>
 
     <!-- Read by the DevTools E2E specs: renaming an element or changing a value fails them. -->
@@ -20,6 +28,22 @@
             <TextBlock x:Name="FixtureEditableEcho" Text="{Binding Editable, Mode=OneWay}" />
             <TextBlock x:Name="FixtureXBindLabel" Text="{x:Bind Title, Mode=OneWay}" />
             <PasswordBox x:Name="FixturePassword" Password="fixture-secret" />
+            <Border x:Name="FixtureGradientCard" Style="{StaticResource FixtureGradientStyle}" />
+            <FontIcon x:Name="FixtureGlyph" Glyph="&#xE721;" />
+            <ToggleSwitch x:Name="FixtureToggle" IsOn="{Binding IsCompact, Mode=TwoWay}" />
+            <TextBlock x:Name="FixtureThemeLabel" Text="Theme label" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <ItemsControl x:Name="FixtureChips" ItemsSource="{x:Bind Chips}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="8" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
         </StackPanel>
     </Grid>
 </Page>

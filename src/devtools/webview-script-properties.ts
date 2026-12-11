@@ -24,7 +24,33 @@ export const PROPERTIES_FRAGMENT = `
         if (prop.valueState === 'unset') { return 'Auto'; }
         if (prop.valueState === 'null') { return '(null)'; }
         if (prop.valueState === 'unresolved') { return shortType(prop.value || prop.valueType); }
-        return String(prop.value ?? '');
+        return glyphLabel(prop.value) || String(prop.value ?? '');
+    }
+
+    /** Icon-font text (Private Use Area) can't be drawn here; name it U+E721 as the native tree does. */
+    function glyphLabel(value) {
+        const text = String(value ?? '');
+        if (!text || !/^[\\uE000-\\uF8FF]+$/.test(text)) { return ''; }
+        return Array.from(text).map(function (c) { return 'U+' + c.charCodeAt(0).toString(16).toUpperCase(); }).join(' ');
+    }
+
+    /** A glyph is edited the way XAML writes it, &#xE721;. */
+    function glyphMarkup(value) {
+        if (!glyphLabel(value)) { return ''; }
+        return Array.from(String(value)).map(function (c) { return '&#x' + c.charCodeAt(0).toString(16).toUpperCase() + ';'; }).join('');
+    }
+
+    /** XAML's character references become characters, as they would in markup; U+E8BB too for a glyph. */
+    function decodeTypedText(prop, value) {
+        let text = String(value).replace(/&#(x[0-9a-f]+|[0-9]+);/gi, function (all, code) {
+            const n = code[0].toLowerCase() === 'x' ? parseInt(code.slice(1), 16) : parseInt(code, 10);
+            return n > 0 && n <= 0x10FFFF ? String.fromCodePoint(n) : all;
+        });
+        const glyph = prop.name === 'Glyph' || !!glyphLabel(prop.value);
+        if (glyph && /^\\s*(U\\+[0-9a-f]{4,6}\\s*)+$/i.test(text)) {
+            text = text.trim().split(/\\s+/).map(function (code) { return String.fromCodePoint(parseInt(code.slice(2), 16)); }).join('');
+        }
+        return text;
     }
 
     function missingValuePlaceholder(prop) {
@@ -43,6 +69,12 @@ export const PROPERTIES_FRAGMENT = `
 
     function isAuthored(prop) {
         return !!(prop.authoredKind && String(prop.authoredKind).length > 0);
+    }
+
+    /** DevTools wrote the value, but it is the authored resource again (Restore original reconnected it). */
+    function resourceRestored(prop) {
+        return prop.valueSource === 'DevTools' && !!prop.liveResourceKey && prop.liveResourceKey === prop.authoredKey
+            && prop.liveResourceKind === prop.authoredKind;
     }
 
     /** Native OnlySetKeeps: a no-op outside the Set view. */
@@ -204,6 +236,11 @@ export const PROPERTIES_FRAGMENT = `
             authored.classList.add('authored-note');
             el.propsHeader.appendChild(authored);
         }
+        if (payload.templateNote) {
+            const template = note(payload.templateNote);
+            template.classList.add('authored-note');
+            el.propsHeader.appendChild(template);
+        }
 
         const comment = buildCommentBlock(payload.handle);
         if (comment) { el.propsHeader.appendChild(comment); }
@@ -245,13 +282,33 @@ export const PROPERTIES_FRAGMENT = `
             const empty = document.createElement('div');
             empty.className = 'props-empty';
             empty.textContent = state.propFilter
-                ? 'No property matches this filter.'
+                ? 'No property of this element matches \\u201C' + el.propFilter.value.trim() + '\\u201D. '
                 : 'Nothing is set on this element.';
+            if (state.propFilter) {
+                const clear = document.createElement('button');
+                clear.type = 'button';
+                clear.className = 'plink';
+                clear.textContent = 'Clear the filter';
+                clear.addEventListener('click', clearPropFilter);
+                empty.appendChild(clear);
+            }
             el.propsViewport.appendChild(empty);
         }
 
-        el.propCount.textContent = shown + (shown === 1 ? ' property' : ' properties');
+        // A filter typed for one element stays for the next, so the count says it is still applied.
+        el.propCount.textContent = state.propFilter
+            ? shown + ' of ' + all.length + (all.length === 1 ? ' property matches ' : ' properties match ')
+                + '\\u201C' + el.propFilter.value.trim() + '\\u201D'
+            : shown + (shown === 1 ? ' property' : ' properties');
+        el.propCount.title = el.propCount.textContent;
         el.propsViewport.appendChild(buildShowAllLink(all.length));
+    }
+
+    function clearPropFilter() {
+        el.propFilter.value = '';
+        state.propFilter = '';
+        renderProperties();
+        el.propFilter.focus();
     }
 
     /** A collapsible group header plus its rows. */
@@ -459,6 +516,19 @@ export const PROPERTIES_FRAGMENT = `
         return isFinite(value) ? value : NaN;
     }
 
+    /** Layout rounding snaps to physical pixels, up to 1 DIP at 100% scaling; less than that is not clipping. */
+    const LAYOUT_ROUNDING = 1;
+
+    /** DesiredSize includes Margin and the actual size doesn't; compare like with like, as the native window does. */
+    function marginOn(payload, key) {
+        const prop = ((payload && payload.props) || []).find(function (p) { return p.name === 'Margin'; });
+        let parts = prop ? String(prop.value).split(',').map(Number) : [];
+        if (parts.length === 1) { parts = [parts[0], parts[0], parts[0], parts[0]]; }
+        if (parts.length === 2) { parts = [parts[0], parts[1], parts[0], parts[1]]; }
+        if (parts.length !== 4 || !parts.every(isFinite)) { return 0; }
+        return Math.max(0, key === 'w' ? parts[0] + parts[2] : parts[1] + parts[3]);
+    }
+
     /** Plain-language reason the element is not the size it asked for, as the native adorner explains it. */
     function layoutExplanation(layout, payload) {
         const actual = layout.actual || layout.render;
@@ -485,8 +555,8 @@ export const PROPERTIES_FRAGMENT = `
                 lines.push('It is ' + num(got) + ' ' + axis.word + ' but its parent ' + shortTypeName(layout.parent.type)
                     + ' is only ' + num(axis.parent) + ', so the rest is clipped. Give the parent more room'
                     + (axis.key === 'w' ? ', or let the text wrap or trim.' : '.'));
-            } else if (!isFinite(asked) && isFinite(wanted) && wanted > got + 0.5) {
-                lines.push('Its content wants ' + num(wanted) + ' ' + axis.word + ' but only gets ' + num(got)
+            } else if (!isFinite(asked) && isFinite(wanted) && wanted - marginOn(payload, axis.key) > got + LAYOUT_ROUNDING) {
+                lines.push('Its content wants ' + num(wanted - marginOn(payload, axis.key)) + ' ' + axis.word + ' but only gets ' + num(got)
                     + ', so it is clipped. Give it more ' + (axis.key === 'w' ? 'width' : 'height') + ' or let the content wrap.');
             }
         }
@@ -767,7 +837,7 @@ export const PROPERTIES_FRAGMENT = `
         const leaf = !!prop.parent && !(prop.children && prop.children.length) && !(prop.chain && prop.chain.length > 1);
         const open = !leaf && state.openProps.has(rowKey(prop));
         // A live write from any client (this panel, the CLI) counts as a change, not only ours.
-        const edited = !prop.parent && (isEdited(payload.handle, prop.name) || prop.valueSource === 'DevTools');
+        const edited = !prop.parent && (isEdited(payload.handle, prop.name) || (prop.valueSource === 'DevTools' && !resourceRestored(prop)));
         const toggle = function () { togglePropExpand(prop, payload); };
 
         // Decorative: the value button below is the one keyboard stop and
@@ -815,6 +885,13 @@ export const PROPERTIES_FRAGMENT = `
         } else {
             value.textContent = shownValue(prop);
             value.title = shownValue(prop);
+            if (glyphLabel(prop.value) && prop.valueState !== 'unresolved') {
+                const icon = document.createElement('span');
+                icon.className = 'pglyph';
+                icon.textContent = prop.value;
+                icon.setAttribute('aria-hidden', 'true');
+                value.appendChild(icon);
+            }
         }
         // The focus announcement has to carry the value, not just the name.
         value.setAttribute('aria-label', prop.name + ': '

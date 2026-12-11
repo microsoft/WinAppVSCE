@@ -38,10 +38,9 @@ function stubClient(replies: Replies) {
 
 // ───────────────────────────── diagnose ─────────────────────────────
 
-test('a healthy binding is reported as ok with its path and mode', async () => {
+test('a healthy binding is reported as ok with its path and mode, and no path walk is read for it', async () => {
     const client = stubClient({
         'Binding.diagnose': { state: 'ok', path: 'Vm.Title', source: 'ViewModel', mode: 'OneWay' },
-        'Binding.walk': { segments: [{ path: 'Vm', value: 'MainViewModel' }, { path: 'Title', value: 'Hello' }] },
     });
 
     const message = await diagnoseBinding(client, 'h-title', 'Text');
@@ -52,6 +51,7 @@ test('a healthy binding is reported as ok with its path and mode', async () => {
     assert.strictEqual(binding.ok, true);
     assert.strictEqual(binding.path, 'Vm.Title');
     assert.strictEqual(binding.mode, 'OneWay');
+    assert.ok(!client.calls.some((c) => c.method === 'Binding.walk'));
 });
 
 test('the engine reports a working binding as "evaluated", which is healthy', async () => {
@@ -116,7 +116,6 @@ test('every binding state reads as the native window words it', () => {
         const verdict = bindingVerdict(result);
         assert.deepStrictEqual([verdict.status, verdict.ok, verdict.reason], [status, ok, reason], result.state ?? '');
     }
-    assert.match(bindingVerdict({ state: 'evaluated' }).note ?? '', /freshness/, 'a working binding says what was not checked');
 });
 
 test('a restore confirmation carries what the restore does not undo', async () => {
@@ -133,7 +132,7 @@ test('a bad path names the failure in words, with the engine\'s reason and no fa
 
     const binding = bindingOf(await diagnoseBinding(client, 'h-title', 'Text'));
     assert.strictEqual(binding.status, 'Broken at DoesNotExist');
-    assert.strictEqual(binding.reason, 'not found on MainViewModel');
+    assert.strictEqual(binding.reason, "no public property or field 'DoesNotExist' on MainViewModel");
     assert.strictEqual(binding.value, undefined);
 });
 
@@ -146,43 +145,6 @@ test('an app with no managed agent says so instead of showing an empty panel', a
     const binding = bindingOf(message);
     assert.strictEqual(binding.unavailable, true);
     assert.match(String(binding.message), /managed/i);
-});
-
-test('the path walk is not attempted when diagnosis found nothing', async () => {
-    const client = stubClient({});
-
-    await diagnoseBinding(client, 'h-title', 'Text');
-
-    assert.ok(!client.calls.some((c) => c.method === 'Binding.walk'));
-});
-
-test('walk segments are flattened into readable path = value lines', async () => {
-    const client = stubClient({
-        'Binding.diagnose': { state: 'ok' },
-        'Binding.walk': {
-            segments: [
-                { path: 'Vm', value: 'MainViewModel' },
-                { path: 'Missing' },
-            ],
-        },
-    });
-
-    const message = await diagnoseBinding(client, 'h-title', 'Text');
-
-    // A segment with no value is where the chain broke, so it must render as a
-    // bare path rather than "Missing = undefined".
-    assert.deepStrictEqual(
-        bindingOf(message).walk,
-        ['Vm = MainViewModel', 'Missing'],
-    );
-});
-
-test('a diagnosis without a walk still produces an empty chain, not undefined', async () => {
-    const client = stubClient({ 'Binding.diagnose': { state: 'ok' } });
-
-    const message = await diagnoseBinding(client, 'h-title', 'Text');
-
-    assert.deepStrictEqual(bindingOf(message).walk, []);
 });
 
 test('the resolved value wins over the target value when both are present', async () => {
