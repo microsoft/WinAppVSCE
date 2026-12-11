@@ -335,6 +335,7 @@ namespace WinUIXamlPreview.TestAgent
                 GetWindowThreadProcessId(hwnd, out pid);
                 GetClassName(hwnd, cls, cls.Capacity);
             }
+            var wpf = System.Windows.Input.Keyboard.FocusedElement;
             return new JObject
             {
                 ["editorFocused"] = View(path).HasAggregateFocus,
@@ -342,6 +343,8 @@ namespace WinUIXamlPreview.TestAgent
                 ["focusPid"] = (long)pid,
                 ["focusClass"] = cls.ToString(),
                 ["vsPid"] = (long)System.Diagnostics.Process.GetCurrentProcess().Id,
+                ["wpfFocused"] = wpf?.GetType().FullName,
+                ["wpfVisible"] = (wpf as System.Windows.UIElement)?.IsVisible,
             };
         }
 

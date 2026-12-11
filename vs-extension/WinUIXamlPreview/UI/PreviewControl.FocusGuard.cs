@@ -63,12 +63,16 @@ namespace WinUIXamlPreview.UI
             if (surface != IntPtr.Zero && focus != IntPtr.Zero && (focus == surface || IsChild(surface, focus)))
             {
                 Log.Write("Surface took keyboard focus without a click; returning it to the editor.");
+                if (PresentationSource.FromVisual(this) is System.Windows.Interop.HwndSource source)
+                {
+                    NativeMethods.SetFocus(source.Handle);
+                }
             }
-            else if (focus != IntPtr.Zero && FocusStrandedInPane(focus))
+            else if (focus != IntPtr.Zero && FocusStrandedInPane(focus, out var strandedTarget))
             {
                 // The surface grabbed focus and dropped it between ticks: Win32 focus fell back to the VS window that
-                // hosts this pane, but no WPF element (the editor included) has it any more.
-                Log.Write("Keyboard focus was left on no element after the surface attached; returning it to the editor.");
+                // hosts this pane, but WPF focus landed on no usable element (or stayed inside the preview).
+                Log.Write($"Keyboard focus was stranded on {strandedTarget} after the surface attached; returning it to the editor.");
             }
             else
             {
@@ -78,10 +82,65 @@ namespace WinUIXamlPreview.UI
             try { ReclaimFocus?.Invoke(); } catch (Exception ex) { Log.Write("ReclaimFocus failed: " + ex.Message); }
         }
 
-        private bool FocusStrandedInPane(IntPtr focus) =>
-            PresentationSource.FromVisual(this) is System.Windows.Interop.HwndSource source
-            && focus == source.Handle
-            && (System.Windows.Input.Keyboard.FocusedElement == null || System.Windows.Input.Keyboard.FocusedElement is SurfaceHwndHost);
+        private bool FocusStrandedInPane(IntPtr focus, out string target)
+        {
+            target = string.Empty;
+            if (PresentationSource.FromVisual(this) is not System.Windows.Interop.HwndSource source
+                || focus != source.Handle)
+            {
+                return false;
+            }
+
+            var focused = System.Windows.Input.Keyboard.FocusedElement;
+            if (focused == null)
+            {
+                target = "<null>";
+                return true;
+            }
+
+            if (focused is SurfaceHwndHost
+                || ReferenceEquals(focused, source.RootVisual)
+                || focused is Window
+                || focused is System.Windows.Controls.TabItem)
+            {
+                target = focused.GetType().Name;
+                return true;
+            }
+
+            if (focused is UIElement ui)
+            {
+                if (!ui.IsVisible)
+                {
+                    target = $"hidden {ui.GetType().Name}";
+                    return true;
+                }
+
+                if (IsVisualDescendantOf(ui, this))
+                {
+                    target = $"preview:{ui.GetType().Name}";
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsVisualDescendantOf(DependencyObject? node, DependencyObject ancestor)
+        {
+            while (node != null)
+            {
+                if (ReferenceEquals(node, ancestor))
+                {
+                    return true;
+                }
+
+                node = node is System.Windows.Media.Visual || node is System.Windows.Media.Media3D.Visual3D
+                    ? System.Windows.Media.VisualTreeHelper.GetParent(node)
+                    : null;
+            }
+
+            return false;
+        }
 
         private static bool MouseButtonPressed() =>
             (GetAsyncKeyState(VK_LBUTTON) & 0x8001) != 0 || (GetAsyncKeyState(VK_RBUTTON) & 0x8001) != 0;
