@@ -961,6 +961,23 @@ internal static class XamlSemanticFacts
         return element is null ? null : ResolveElementType(element, typeSystem);
     }
 
+    /// <summary>x:Bind resolves an x:Name in the current namescope, then in enclosing ones (a ControlTemplate inside a DataTemplate).</summary>
+    internal static XamlElement? FindBindNamedElement(
+        TextDocument document,
+        XamlNode? context,
+        string name,
+        XamlTypeSystem typeSystem) =>
+        FindElementNameBindingTarget(document, context, name, typeSystem);
+
+    internal static INamedTypeSymbol? ResolveBindNamedElementType(
+        TextDocument document,
+        XamlNode? context,
+        string name,
+        XamlTypeSystem typeSystem) =>
+        FindBindNamedElement(document, context, name, typeSystem) is { } element
+            ? ResolveElementType(element, typeSystem)
+            : null;
+
     internal static IEnumerable<IMethodSymbol> EnumerateEventHandlerMethods(
         INamedTypeSymbol type,
         string methodName,

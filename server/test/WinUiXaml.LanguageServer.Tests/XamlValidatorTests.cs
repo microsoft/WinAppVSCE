@@ -33,6 +33,7 @@ public class XamlValidatorTests
                 public ConvertibleWidth ConvertibleWidth { get; set; }
                 public Microsoft.UI.Xaml.Data.BindingMode Mode { get; set; }
                 public string Text { get; set; } = "";
+                public static string StaticTitle { get; } = "";
                 public ushort Code { get; set; }
                 private string SecretText { get; } = "";
                 private char Letter { get; } = 'A';
@@ -427,6 +428,154 @@ public class XamlValidatorTests
                 XamlValidator.InvalidBindAssignmentCode);
     }
 
+    // An attached step after a dot is a property path, not a call (WinUI ParsePath_TestPathDotAttached).
+    [Fact]
+    public void AttachedPathStep_IsNotTreatedAsAFunctionCall()
+    {
+        Assert.DoesNotContain(
+            Validate(Page("""Text="{x:Bind Child.(local:Grid.Row)}" """)),
+            d => d.Code == XamlValidator.InvalidBindFunctionCode);
+    }
+
+    // A derived static Join(a) hides only same-arity base overloads on a qualified call.
+    [Fact]
+    public void QualifiedStaticCall_KeepsInheritedOverloadsWithADifferentParameterCount()
+    {
+        const string statics = """
+            namespace TestApp
+            {
+                public class StaticBase { public static string Join(string a, string b) => a; }
+                public class StaticDerived : StaticBase { public static string Join(string a) => a; }
+            }
+            """;
+
+        Assert.DoesNotContain(
+            ValidateWithSource(Page("""Text="{x:Bind local:StaticDerived.Join(Text, Text)}" """), Types + statics),
+            d => d.Code == XamlValidator.InvalidBindFunctionCode);
+        AssertErrorSurvivesErrorsOnly(
+            ValidateWithSource(Page("""Text="{x:Bind local:StaticDerived.Join(Text, Text, Text)}" """), Types + statics),
+            XamlValidator.InvalidBindFunctionCode);
+    }
+
+    // On the page, an x:Name resolves before an inherited member of the same name (WinUI ResolveNameOnRoot).
+    [Fact]
+    public void BindPath_OnThePagePrefersTheNamedElementOverAMember()
+    {
+        Assert.DoesNotContain(
+            Validate(PageWithContent("""<Child x:Name="Text" /><Child Text="{x:Bind Text.Name}" />""")),
+            d => d.Code == XamlValidator.UnknownBindMemberCode);
+        AssertErrorSurvivesErrorsOnly(
+            Validate(PageWithContent("""<Child x:Name="Text" /><Child Text="{x:Bind Text.Nope}" />""")),
+            XamlValidator.UnknownBindMemberCode);
+    }
+
+    // A '[' inside a quoted key is part of the key, not a second indexer.
+    [Theory]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels['section[0]'].Length}" />""")]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels[&quot;section[0]&quot;].Length}" />""")]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels[&quot;a.b&quot;].Length}" />""")]
+    [InlineData("""<Child Text="{x:Bind local:StaticLabels.Labels['section[0]'].Length}" />""")]
+    [InlineData("""<Child Text="{x:Bind local:StaticLabels.Labels[&quot;section[0]&quot;].Length}" />""")]
+    public void QuotedIndexerKeys_MayContainBrackets(string content)
+    {
+        const string statics = """
+            namespace TestApp
+            {
+                public static class StaticLabels
+                {
+                    public static System.Collections.Generic.Dictionary<string, string> Labels { get; } = new();
+                }
+            }
+            """;
+
+        Assert.DoesNotContain(
+            ValidateWithSource(PageWithContent(content), Types + UnresolvedBaseTypes + statics),
+            d => d.Code == XamlValidator.UnknownBindMemberCode);
+    }
+
+    // x:Bind finds an x:Name in an enclosing template's namescope (WinUI BindTestbed outOfScopeBlock).
+    [Theory]
+    [InlineData("outer.Text", false)]
+    [InlineData("Formatter.Format(outer)", false)]
+    [InlineData("outer.Nope", true)]
+    public void BindPath_ResolvesNamesFromEnclosingTemplateScopes(string path, bool invalid)
+    {
+        var xaml = $$"""
+            <Page xmlns="using:TestApp"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:local="using:TestApp"
+                  xmlns:ui="using:Microsoft.UI.Xaml"
+                  xmlns:c="using:Microsoft.UI.Xaml.Controls"
+                  x:Class="TestApp.Page">
+              <ui:DataTemplate x:DataType="local:Child">
+                <ContentHost>
+                  <Child x:Name="outer" />
+                  <ContentHost>
+                    <c:ControlTemplate>
+                      <Child Text="{x:Bind {{path}}, Mode=OneWay}" />
+                    </c:ControlTemplate>
+                  </ContentHost>
+                </ContentHost>
+              </ui:DataTemplate>
+            </Page>
+            """;
+
+        var diagnostics = Validate(xaml);
+        if (invalid)
+        {
+            AssertErrorSurvivesErrorsOnly(diagnostics, XamlValidator.UnknownBindMemberCode);
+        }
+        else
+        {
+            Assert.DoesNotContain(diagnostics, d => d.Code is
+                XamlValidator.UnknownBindMemberCode or XamlValidator.InvalidBindFunctionCode);
+        }
+    }
+
+    // Outside a template, a named element beats a same-named page member in function arguments.
+    [Fact]
+    public void BindFunctionArgument_OnThePagePrefersTheNamedElement()
+    {
+        Assert.DoesNotContain(
+            Validate(PageWithContent("""<Child x:Name="Text" /><Child Text="{x:Bind Format(Text.Name)}" />""")),
+            d => d.Code == XamlValidator.UnknownBindMemberCode);
+    }
+
+    // Inside a template, an x:DataType member wins over a same-named element in function arguments.
+    [Fact]
+    public void BindFunctionArgument_PrefersTheTemplateDataTypeOverANamedElement()
+    {
+        const string rows = """
+            namespace TestApp
+            {
+                public class Target { public string Label { get; } = ""; }
+                public class Row
+                {
+                    public Target Target { get; } = new();
+                    public string Show(string value) => value;
+                }
+            }
+            """;
+        const string template = """
+            <Page xmlns="using:TestApp"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:local="using:TestApp"
+                  xmlns:ui="using:Microsoft.UI.Xaml"
+                  x:Class="TestApp.Page">
+              <ui:DataTemplate x:DataType="local:Row">
+                <Child x:Name="Target" Text="{x:Bind Show(Target.PATH)}" />
+              </ui:DataTemplate>
+            </Page>
+            """;
+
+        Assert.DoesNotContain(
+            ValidateWithSource(template.Replace("PATH", "Label"), Types + rows),
+            d => d.Code == XamlValidator.UnknownBindMemberCode);
+        AssertErrorSurvivesErrorsOnly(
+            ValidateWithSource(template.Replace("PATH", "Nope"), Types + rows),
+            XamlValidator.UnknownBindMemberCode);
+    }
+
     [Fact]
     public void CastPath_RejectsPrivateMembersOnTheCastType()
     {
@@ -435,14 +584,16 @@ public class XamlValidatorTests
             d => d.Code == XamlValidator.InaccessibleBindMemberCode);
     }
 
+    // A derived Hidden(string) hides only same-arity base overloads; Hidden(string, string) stays callable.
     [Fact]
-    public void BindFunction_DoesNotTreatHiddenBaseMethodsAsOverloads()
+    public void BindFunction_KeepsInheritedOverloadsWithADifferentParameterCount()
     {
-        var diagnostics = Validate(Page("""Text="{x:Bind Hidden(Child, Child)}" """));
-
-        Assert.Contains(diagnostics, d =>
-            d.Code == XamlValidator.InvalidBindFunctionCode &&
-            d.Message.Contains("2 argument(s)"));
+        Assert.DoesNotContain(
+            Validate(Page("""Text="{x:Bind Hidden(Text, Text)}" """)),
+            d => d.Code == XamlValidator.InvalidBindFunctionCode);
+        AssertErrorSurvivesErrorsOnly(
+            Validate(Page("""Text="{x:Bind Hidden(Text, Text, Text)}" """)),
+            XamlValidator.InvalidBindFunctionCode);
     }
 
     [Fact]
@@ -2779,6 +2930,156 @@ public class XamlValidatorTests
 
         var diagnostic = Assert.Single(Validate(xaml), d => d.Code == XamlValidator.InvalidResourceTypeCode);
         Assert.Contains("'Width'", diagnostic.Message);
+    }
+
+    // Compiler-rejected member lookups must be errors so errorsOnly keeps them (#355).
+    [Theory]
+    [InlineData("""Foo="1" """, XamlValidator.UnknownAttributeCode)]
+    [InlineData("""Grid.Foo="1" """, XamlValidator.UnknownAttachedPropertyCode)]
+    [InlineData("""Text="{x:Bind (Grid.Rwo)}" """, XamlValidator.UnknownAttachedPropertyCode)]
+    [InlineData("""Text="{x:Bind Nope}" """, XamlValidator.UnknownBindMemberCode)]
+    [InlineData("""Text="{x:Bind Child.Nope}" """, XamlValidator.UnknownBindMemberCode)]
+    [InlineData("""Text="{x:Bind BindStatics.Nope}" """, XamlValidator.UnknownBindMemberCode)]
+    [InlineData("""Text="{x:Bind Child.MemberwiseClone()}" """, XamlValidator.InvalidBindFunctionCode)]
+    [InlineData("""Text="{x:Bind Format(Child, Child)}" """, XamlValidator.InvalidBindFunctionCode)]
+    [InlineData("""Text="{x:Bind local:BindStatics.Nope(Child)}" """, XamlValidator.InvalidBindFunctionCode)]
+    public void UnknownMembers_AreErrorsThatSurviveErrorsOnly(string attribute, string code)
+    {
+        AssertErrorSurvivesErrorsOnly(Validate(Page(attribute)), code);
+    }
+
+    // Calls the WinUI compiler accepts must stay silent now that these codes are errors (#355).
+    [Theory]
+    [InlineData("""Text="{x:Bind ToString()}" """)]
+    [InlineData("""Text="{x:Bind GetHashCode()}" """)]
+    [InlineData("""Text="{x:Bind Equals(Child)}" """)]
+    [InlineData("""Text="{x:Bind Format(&quot;a,b&quot;)}" """)]
+    [InlineData("""Text="{x:Bind Format(&apos;a,b&apos;)}" """)]
+    [InlineData("""Text="{x:Bind Format('a^',b^'c')}" """)]
+    [InlineData("""Text="{x:Bind local:BindStatics.ReferenceEquals(Child, Child)}" """)]
+    [InlineData("""Text="{x:Bind Format(&quot;Hi!&quot;)}" """)]
+    [InlineData("""Text="{x:Bind Format(&apos;Hi!&apos;)}" """)]
+    public void ValidFunctionCalls_AreNotReported(string attribute)
+    {
+        Assert.DoesNotContain(Validate(Page(attribute)), d => d.Code is
+            XamlValidator.UnknownBindMemberCode or
+            XamlValidator.InvalidBindFunctionCode or
+            XamlValidator.InvalidBindSyntaxCode);
+    }
+
+    // WinUI resolves a cast operand and a bare static member against the bind root (#355).
+    [Theory]
+    [InlineData("""Text="{x:Bind (local:Formatter)Child.Name}" """, false)]
+    [InlineData("""Text="{x:Bind StaticTitle}" """, false)]
+    [InlineData("""Text="{x:Bind (local:Formatter)Child.Nope}" """, true)]
+    [InlineData("""Text="{x:Bind (local:Formatter)Nope}" """, true)]
+    public void CastOperandsAndStaticRootMembers_ResolveAgainstTheRoot(string attribute, bool invalid)
+    {
+        var diagnostics = Validate(Page(attribute));
+        if (invalid)
+        {
+            AssertErrorSurvivesErrorsOnly(diagnostics, XamlValidator.UnknownBindMemberCode);
+        }
+        else
+        {
+            Assert.DoesNotContain(diagnostics, d => d.Code == XamlValidator.UnknownBindMemberCode);
+        }
+    }
+
+    [Fact]
+    public void OwnerQualifiedEvent_IsNotReportedButAnOwnerQualifiedTypoIs()
+    {
+        Assert.DoesNotContain(
+            Validate(Page("""Page.Clicked="OnClick" """)),
+            d => d.Code == XamlValidator.UnknownAttachedPropertyCode);
+        AssertErrorSurvivesErrorsOnly(
+            Validate(Page("""Page.Clickd="OnClick" """)),
+            XamlValidator.UnknownAttachedPropertyCode);
+    }
+
+    [Fact]
+    public void UnknownPropertyElement_IsAnErrorThatSurvivesErrorsOnly()
+    {
+        AssertErrorSurvivesErrorsOnly(
+            Validate(PageWithContent("<Grid><Grid.Nope /></Grid>")),
+            XamlValidator.UnknownPropertyElementCode);
+    }
+
+    private const string UnresolvedBaseTypes = """
+        namespace TestApp
+        {
+            public class BrokenCard : Missing.Controls.UserControl
+            {
+                public string Title { get; set; } = "";
+                public string Format(string value) => value;
+            }
+
+            public class BrokenOwner : Missing.Controls.Panel { }
+
+            public class BrokenHost
+            {
+                public BrokenCard Card { get; } = null;
+                public Missing.Models.Model Model { get; } = null;
+                public string Format(string value) => value;
+            }
+
+            public class LabelHost
+            {
+                public System.Collections.Generic.Dictionary<string, string> Labels { get; } = new();
+            }
+        }
+        """;
+
+    // A base type that failed to load hides inherited members; reporting them as missing would be a false error.
+    [Theory]
+    [InlineData("""<BrokenCard VerticalContentAlignment="Top" />""")]
+    [InlineData("""<BrokenCard><BrokenCard.Header>Text</BrokenCard.Header></BrokenCard>""")]
+    [InlineData("""<Child BrokenOwner.Row="1" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenCard" Text="{x:Bind HorizontalContentAlignment}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Card.HorizontalContentAlignment}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Model.Name}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind (BrokenOwner.Row)}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Card.Refresh()}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Card.Format()}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Format(Model)}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenCard" Text="{x:Bind (x:String)Tag}" />""")]
+    [InlineData("""<Child x:DataType="local:BrokenCard" Text="{x:Bind (local:Formatter)DataContext.Foo}" />""")]
+    [InlineData("""<missing:SettingsCard xmlns:missing="using:Missing.Toolkit" x:Name="Card" /><Child Text="{x:Bind Card.Header}" />""")]
+    [InlineData("""<missing:SettingsCard xmlns:missing="using:Missing.Toolkit" x:Name="Card" /><Child Text="{x:Bind Format(Card)}" />""")]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels['profile.header.title']}" />""")]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels['a.b'].Length}" />""")]
+    public void UnresolvedBaseTypes_DoNotReportMissingMembers(string content)
+    {
+        var diagnostics = ValidateWithSource(PageWithContent(content), Types + UnresolvedBaseTypes);
+
+        Assert.DoesNotContain(diagnostics, d => d.Code is
+            XamlValidator.UnknownAttributeCode or
+            XamlValidator.UnknownAttachedPropertyCode or
+            XamlValidator.UnknownBindMemberCode or
+            XamlValidator.UnknownPropertyElementCode or
+            XamlValidator.InvalidBindFunctionCode);
+    }
+
+    [Theory]
+    [InlineData("""<Child Txet="x" />""", XamlValidator.UnknownAttributeCode)]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Nope}" />""", XamlValidator.UnknownBindMemberCode)]
+    [InlineData("""<Child x:DataType="local:BrokenHost" Text="{x:Bind Format(Card, Card)}" />""", XamlValidator.InvalidBindFunctionCode)]
+    [InlineData("""<Child x:DataType="local:LabelHost" Text="{x:Bind Labels['a.b'].Nope}" />""", XamlValidator.UnknownBindMemberCode)]
+    public void FullyResolvedTypes_StillReportMissingMembersBesideUnresolvedOnes(string content, string code)
+    {
+        AssertErrorSurvivesErrorsOnly(
+            ValidateWithSource(PageWithContent(content), Types + UnresolvedBaseTypes),
+            code);
+    }
+
+    private static void AssertErrorSurvivesErrorsOnly(
+        System.Collections.Generic.List<Lsp.Diagnostic> diagnostics,
+        string code)
+    {
+        Assert.Equal(1, Assert.Single(diagnostics, d => d.Code == code).Severity);
+        Assert.Contains(
+            XamlLanguageServer.FilterDiagnosticsForLevel(diagnostics, "errorsOnly"),
+            d => d.Code == code);
     }
 
     private static string PageWithContent(string content) => Page(string.Empty).Replace("/>", ">" + content + "</Page>");

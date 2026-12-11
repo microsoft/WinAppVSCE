@@ -38,7 +38,7 @@ internal static partial class XamlValidator
         int receiverSeparator = functionPath.LastIndexOf('.');
         if (receiverSeparator >= 0)
         {
-            var receiverSegments = functionPath.Substring(0, receiverSeparator).Split('.');
+            var receiverSegments = functionPath.Substring(0, receiverSeparator).SplitBindPath();
             if (staticReceiverType is null)
             {
                 ValidateMemberChain(
@@ -77,12 +77,16 @@ internal static partial class XamlValidator
                 accessWithin,
                 typeSystem)
             .ToList();
-        if (overloads.Count == 0)
+        if (IsLookupIncomplete(receiverType))
+        {
+            // Overloads inherited from an unresolved base are invisible, so no overload check is reliable.
+        }
+        else if (overloads.Count == 0)
         {
             var functionSpan = new TextSpan(
                 valueSpan.Start + parsed.Start,
                 valueSpan.Start + parsed.Open);
-            diagnostics.Add(Diag(doc, functionSpan, SeverityWarning, InvalidBindFunctionCode,
+            diagnostics.Add(Diag(doc, functionSpan, SeverityError, InvalidBindFunctionCode,
                 $"'{functionName}' is not a callable method on '{receiverType.Name}'."));
         }
         else if (!overloads.Any(m => AcceptsArgumentCount(m, parsed.ArgumentRanges.Count)))
@@ -90,7 +94,7 @@ internal static partial class XamlValidator
             var functionSpan = new TextSpan(
                 valueSpan.Start + parsed.Start,
                 valueSpan.Start + parsed.Open);
-            diagnostics.Add(Diag(doc, functionSpan, SeverityWarning, InvalidBindFunctionCode,
+            diagnostics.Add(Diag(doc, functionSpan, SeverityError, InvalidBindFunctionCode,
                 $"No overload of '{functionName}' accepts {parsed.ArgumentRanges.Count} argument(s)."));
         }
         else
@@ -113,7 +117,9 @@ internal static partial class XamlValidator
                 overloads,
                 argumentTypes,
                 typeSystem);
-            if (argumentTypes.All(type => type is not null) && applicable.Length == 0)
+            if (argumentTypes.All(type => type is not null) &&
+                !IsLookupIncomplete(argumentTypes) &&
+                applicable.Length == 0)
             {
                 var functionSpan = new TextSpan(
                     valueSpan.Start + parsed.Start,
@@ -163,18 +169,25 @@ internal static partial class XamlValidator
             {
                 if (current is '\\' or '^')
                 {
-                    index++;
+                    // Skip the escaped character, including an encoded quote such as ^&apos;.
+                    index += index + 1 < text.Length &&
+                        XamlParser.TryReadQuote(text, index + 1, text.Length, out _, out int escaped)
+                            ? escaped
+                            : 1;
                 }
-                else if (current == quote)
+                else if (XamlParser.TryReadQuote(text, index, text.Length, out char closing, out int closingLength) &&
+                         closing == quote)
                 {
                     quote = '\0';
+                    index += closingLength - 1;
                 }
                 continue;
             }
 
-            if (current is '\'' or '"')
+            if (XamlParser.TryReadQuote(text, index, text.Length, out char opening, out int openingLength))
             {
-                quote = current;
+                quote = opening;
+                index += openingLength - 1;
             }
             else if (current == target)
             {
@@ -212,6 +225,18 @@ internal static partial class XamlValidator
             return false;
         }
 
+        // An attached step (X.(Owner.Prop)) has no method name before '(' and is not a call.
+        int nameEnd = open;
+        while (nameEnd > start && char.IsWhiteSpace(path[nameEnd - 1]))
+        {
+            nameEnd--;
+        }
+
+        if (nameEnd == start || path[nameEnd - 1] == '.')
+        {
+            return false;
+        }
+
         var argumentRanges = new List<(int Start, int End)>();
         int argumentStart = open + 1;
         int parenthesisDepth = 1;
@@ -222,20 +247,27 @@ internal static partial class XamlValidator
             char current = path[index];
             if (quote != '\0')
             {
-                if (current == '\\')
+                if (current is '\\' or '^')
                 {
-                    index++;
+                    // Skip the escaped character, including an encoded quote such as ^&apos;.
+                    index += index + 1 < path.Length &&
+                        XamlParser.TryReadQuote(path, index + 1, path.Length, out _, out int escaped)
+                            ? escaped
+                            : 1;
                 }
-                else if (current == quote)
+                else if (XamlParser.TryReadQuote(path, index, path.Length, out char closing, out int closingLength) &&
+                         closing == quote)
                 {
                     quote = '\0';
+                    index += closingLength - 1;
                 }
                 continue;
             }
 
-            if (current is '\'' or '"')
+            if (XamlParser.TryReadQuote(path, index, path.Length, out char opening, out int openingLength))
             {
-                quote = current;
+                quote = opening;
+                index += openingLength - 1;
             }
             else if (current == '[')
             {
@@ -306,7 +338,7 @@ internal static partial class XamlValidator
         int receiverSeparator = functionPath.LastIndexOf('.');
         if (receiverSeparator >= 0)
         {
-            foreach (var receiverSegment in functionPath.Substring(0, receiverSeparator).Split('.'))
+            foreach (var receiverSegment in functionPath.Substring(0, receiverSeparator).SplitBindPath())
             {
                 var next = atStaticReceiverRoot
                     ? CompletionProvider.ResolveStaticBindSegmentType(
@@ -347,7 +379,7 @@ internal static partial class XamlValidator
                 receiverType,
                 includeReceiverNonPublic,
                 accessWithin)
-            : typeSystem.GetBindableStaticMembers(receiverType, accessWithin)
+            : typeSystem.GetBindableStaticMembers(receiverType, accessWithin, forOverloadLookup: true)
                 .OfType<IMethodSymbol>())
         .Where(method => string.Equals(method.Name, functionName, StringComparison.Ordinal));
 
@@ -528,9 +560,17 @@ internal static partial class XamlValidator
         ITypeSymbol current = bindRoot;
         bool atRoot = true;
         int segStart = 0;
-        var segments = arg.Split('.');
+        var segments = arg.SplitBindPath();
         int firstSegment = 0;
-        if (XamlSemanticFacts.ResolveNamedElementTypeInScope(
+        // Inside a template, an x:DataType member beats a same-named element; on the page the element wins.
+        int firstBracket = segments[0].IndexOf('[');
+        var firstName = (firstBracket < 0 ? segments[0] : segments[0].Substring(0, firstBracket)).Trim();
+        bool inTemplate = !SymbolEqualityComparer.Default.Equals(bindRoot, accessWithin);
+        bool isRootMember = inTemplate &&
+            typeSystem.GetBindableMembers(bindRoot, includeRootNonPublic, accessWithin)
+                .Any(m => string.Equals(m.Name, firstName, System.StringComparison.Ordinal));
+        if (!isRootMember &&
+            XamlSemanticFacts.ResolveBindNamedElementType(
                 doc,
                 attribute.Parent,
                 segments[0],
@@ -540,6 +580,10 @@ internal static partial class XamlValidator
             atRoot = false;
             firstSegment = 1;
             segStart = segments[0].Length + 1;
+        }
+        else if (!isRootMember && IsUnresolvedNamedElement(doc, attribute.Parent, segments[0], typeSystem))
+        {
+            return;
         }
 
         for (int i = firstSegment; i < segments.Length; i++)

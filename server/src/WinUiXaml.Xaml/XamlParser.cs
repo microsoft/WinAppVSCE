@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace WinUiXaml.Xaml
 {
@@ -106,7 +107,7 @@ namespace WinUiXaml.Xaml
 
                     // Stray end tag with no matching open element: consume and report.
                     var (_, straySpan) = ReadEndTag();
-                    AddDiagnostic(XamlDiagnosticIds.StrayEndTag, "Unexpected end tag.", straySpan, XamlDiagnosticSeverity.Warning);
+                    AddDiagnostic(XamlDiagnosticIds.StrayEndTag, "Unexpected end tag.", straySpan);
                     continue;
                 }
 
@@ -248,8 +249,7 @@ namespace WinUiXaml.Xaml
                     AddDiagnostic(
                         XamlDiagnosticIds.MissingEndTag,
                         $"Element '{matchKey}' has no matching end tag.",
-                        name?.Span ?? openTagSpan,
-                        XamlDiagnosticSeverity.Warning);
+                        name?.Span ?? openTagSpan);
                 }
             }
             else
@@ -257,8 +257,7 @@ namespace WinUiXaml.Xaml
                 AddDiagnostic(
                     XamlDiagnosticIds.MissingEndTag,
                     $"Element '{matchKey}' has no matching end tag.",
-                    name?.Span ?? openTagSpan,
-                    XamlDiagnosticSeverity.Warning);
+                    name?.Span ?? openTagSpan);
             }
 
             int elementEnd = hasEndTag ? endTagSpan!.Value.End : _pos;
@@ -302,8 +301,7 @@ namespace WinUiXaml.Xaml
                     AddDiagnostic(
                         XamlDiagnosticIds.UnexpectedCharacter,
                         $"Unexpected character '{c}'.",
-                        new TextSpan(_pos, _pos + 1),
-                        XamlDiagnosticSeverity.Warning);
+                        new TextSpan(_pos, _pos + 1));
                     _pos++; // guarantee progress
                     continue;
                 }
@@ -376,12 +374,12 @@ namespace WinUiXaml.Xaml
             int vend = _pos;
             if (vend == vstart)
             {
-                AddDiagnostic(XamlDiagnosticIds.MissingAttributeValue, "Expected an attribute value.", TextSpan.Empty(_pos), XamlDiagnosticSeverity.Warning);
+                AddDiagnostic(XamlDiagnosticIds.MissingAttributeValue, "Expected an attribute value.", TextSpan.Empty(_pos));
                 return new XamlAttributeValue(null, string.Empty, TextSpan.Empty(_pos), null, TextSpan.Empty(_pos));
             }
 
             string unquoted = _text.Substring(vstart, vend - vstart);
-            AddDiagnostic(XamlDiagnosticIds.UnquotedAttributeValue, "Attribute value should be quoted.", TextSpan.FromBounds(vstart, vend), XamlDiagnosticSeverity.Warning);
+            AddDiagnostic(XamlDiagnosticIds.UnquotedAttributeValue, "Attribute value should be quoted.", TextSpan.FromBounds(vstart, vend));
             var unquotedMarkup = TryParseMarkupExtension(unquoted, vstart);
             return new XamlAttributeValue(null, unquoted, TextSpan.FromBounds(vstart, vend), unquotedMarkup, TextSpan.FromBounds(vstart, vend));
         }
@@ -700,12 +698,15 @@ namespace WinUiXaml.Xaml
         private bool StartsWithAt(int p, int limit, string s) =>
             p + s.Length <= limit && string.CompareOrdinal(_text, p, s, 0, s.Length) == 0;
 
+        private bool TryReadQuote(int p, int limit, out char quote, out int length) =>
+            TryReadQuote(_text, p, limit, out quote, out length);
+
         /// <summary>Reads a quote written literally, as &amp;apos;/&amp;quot;, or as a decimal or hex character reference.</summary>
-        private bool TryReadQuote(int p, int limit, out char quote, out int length)
+        public static bool TryReadQuote(string text, int p, int limit, out char quote, out int length)
         {
             quote = '\0';
             length = 0;
-            char c = _text[p];
+            char c = text[p];
             if (c == '\'' || c == '"')
             {
                 quote = c;
@@ -718,20 +719,20 @@ namespace WinUiXaml.Xaml
                 return false;
             }
 
-            if (StartsWithAt(p, limit, "&apos;") || StartsWithAt(p, limit, "&quot;"))
+            if (StartsWithAt(text, p, limit, "&apos;") || StartsWithAt(text, p, limit, "&quot;"))
             {
-                quote = _text[p + 1] == 'a' ? '\'' : '"';
+                quote = text[p + 1] == 'a' ? '\'' : '"';
                 length = 6;
                 return true;
             }
 
-            if (!StartsWithAt(p, limit, "&#"))
+            if (!StartsWithAt(text, p, limit, "&#"))
             {
                 return false;
             }
 
             int i = p + 2;
-            bool hex = i < limit && (_text[i] == 'x' || _text[i] == 'X');
+            bool hex = i < limit && (text[i] == 'x' || text[i] == 'X');
             if (hex)
             {
                 i++;
@@ -739,14 +740,14 @@ namespace WinUiXaml.Xaml
 
             int digitsStart = i;
             int value = 0;
-            while (i < limit && (hex ? Uri.IsHexDigit(_text[i]) : _text[i] >= '0' && _text[i] <= '9'))
+            while (i < limit && (hex ? Uri.IsHexDigit(text[i]) : text[i] >= '0' && text[i] <= '9'))
             {
                 // Saturate so long zero-padded references stay overflow-safe without being rejected.
-                value = Math.Min((value * (hex ? 16 : 10)) + (hex ? Uri.FromHex(_text[i]) : _text[i] - '0'), 0x110000);
+                value = Math.Min((value * (hex ? 16 : 10)) + (hex ? Uri.FromHex(text[i]) : text[i] - '0'), 0x110000);
                 i++;
             }
 
-            if (i == digitsStart || i >= limit || _text[i] != ';' || (value != '\'' && value != '"'))
+            if (i == digitsStart || i >= limit || text[i] != ';' || (value != '\'' && value != '"'))
             {
                 return false;
             }
@@ -755,6 +756,9 @@ namespace WinUiXaml.Xaml
             length = i + 1 - p;
             return true;
         }
+
+        private static bool StartsWithAt(string text, int p, int limit, string s) =>
+            p + s.Length <= limit && string.CompareOrdinal(text, p, s, 0, s.Length) == 0;
 
         // ---- comments / cdata / pi --------------------------------------------------
 
@@ -1474,8 +1478,18 @@ namespace WinUiXaml.Xaml
 
         private static bool IsWhitespace(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
 
-        private static bool IsNameStartChar(char c) => char.IsLetter(c) || c == '_';
+        // XML 1.0 name characters by Unicode category; surrogates cover supplementary-plane letters.
+        private static bool IsNameStartChar(char c) =>
+            c == '_' || char.IsSurrogate(c) ||
+            CharUnicodeInfo.GetUnicodeCategory(c) is
+                UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter or
+                UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or
+                UnicodeCategory.OtherLetter or UnicodeCategory.LetterNumber;
 
-        private static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c == '_' || c == '-' || c == '.';
+        private static bool IsNameChar(char c) =>
+            IsNameStartChar(c) || c is '-' or '.' or '\u00B7' ||
+            CharUnicodeInfo.GetUnicodeCategory(c) is
+                UnicodeCategory.DecimalDigitNumber or UnicodeCategory.NonSpacingMark or
+                UnicodeCategory.SpacingCombiningMark or UnicodeCategory.ConnectorPunctuation;
     }
 }

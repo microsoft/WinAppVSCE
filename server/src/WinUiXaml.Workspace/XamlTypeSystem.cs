@@ -1107,7 +1107,8 @@ namespace WinUiXaml.Workspace
                 yield break;
             }
 
-            var seenNames = new HashSet<string>(StringComparer.Ordinal);
+            // A derived method hides inherited ones only with the same parameter count, as in C# overload resolution.
+            var seenSignatures = new HashSet<(string Name, int Arity)>();
             var yielded = new List<IMethodSymbol>();
             foreach (var t in SelfAndBases(type))
             {
@@ -1123,19 +1124,17 @@ namespace WinUiXaml.Workspace
                           (accessWithin is null ||
                            SymbolEqualityComparer.Default.Equals(type, accessWithin)) &&
                           IsSymbolAccessibleWithin(method, accessWithin ?? type, type))))
+                    .Where(method => !seenSignatures.Contains((method.Name, method.Parameters.Length)))
                     .ToArray();
                 foreach (var method in methods)
                 {
-                    if (!seenNames.Contains(method.Name))
-                    {
-                        yielded.Add(method);
-                        yield return method;
-                    }
+                    yielded.Add(method);
+                    yield return method;
                 }
 
-                foreach (var name in methods.Select(method => method.Name))
+                foreach (var method in methods)
                 {
-                    seenNames.Add(name);
+                    seenSignatures.Add((method.Name, method.Parameters.Length));
                 }
             }
 
@@ -1163,7 +1162,7 @@ namespace WinUiXaml.Workspace
             left.Parameters.Zip(right.Parameters).All(pair =>
                 SymbolEqualityComparer.Default.Equals(pair.First.Type, pair.Second.Type));
 
-        public IEnumerable<ISymbol> GetBindableStaticMembers(ITypeSymbol? type, ISymbol? accessWithin = null)
+        public IEnumerable<ISymbol> GetBindableStaticMembers(ITypeSymbol? type, ISymbol? accessWithin = null, bool forOverloadLookup = false)
         {
             if (type is null)
             {
@@ -1171,7 +1170,12 @@ namespace WinUiXaml.Workspace
             }
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var current in SelfAndBases(type))
+            var seenMethodSignatures = new HashSet<(string Name, int Arity)>();
+            // Overload lookup also reaches object's statics and inherited overloads of another arity.
+            var types = forOverloadLookup && type.TypeKind != TypeKind.Interface
+                ? SelfAndBases(type).Append(_compilation.GetSpecialType(SpecialType.System_Object))
+                : SelfAndBases(type);
+            foreach (var current in types)
             {
                 var members = current.GetMembers()
                     .Where(member =>
@@ -1181,19 +1185,33 @@ namespace WinUiXaml.Workspace
                     .ToArray();
                 foreach (var group in members.GroupBy(member => member.Name, StringComparer.Ordinal))
                 {
-                    if (!seen.Add(group.Key))
+                    bool firstSeen = seen.Add(group.Key);
+                    if (!firstSeen && !forOverloadLookup)
                     {
                         continue;
                     }
 
+                    var yielded = new List<IMethodSymbol>();
                     foreach (var member in group)
                     {
-                        if (member is IPropertySymbol { IsIndexer: false, GetMethod: not null } or
-                            IFieldSymbol or
-                            IMethodSymbol { MethodKind: MethodKind.Ordinary })
+                        if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary } method)
+                        {
+                            if (firstSeen || !seenMethodSignatures.Contains((method.Name, method.Parameters.Length)))
+                            {
+                                yielded.Add(method);
+                                yield return method;
+                            }
+                        }
+                        else if (firstSeen &&
+                                 member is IPropertySymbol { IsIndexer: false, GetMethod: not null } or IFieldSymbol)
                         {
                             yield return member;
                         }
+                    }
+
+                    foreach (var method in yielded)
+                    {
+                        seenMethodSignatures.Add((method.Name, method.Parameters.Length));
                     }
                 }
             }
@@ -1402,6 +1420,35 @@ namespace WinUiXaml.Workspace
             foreach (var t in SelfAndBases(candidate))
             {
                 if (SymbolEqualityComparer.Default.Equals(t, target))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>True when the type or anything it inherits from failed to resolve, so member lookup on it is incomplete.</summary>
+        public static bool HasUnresolvedInheritance(ITypeSymbol? type)
+        {
+            if (type is null)
+            {
+                return false;
+            }
+
+            if (type.TypeKind == TypeKind.Error)
+            {
+                return true;
+            }
+
+            if (type.TypeKind == TypeKind.Interface)
+            {
+                return type.AllInterfaces.Any(inherited => inherited.TypeKind == TypeKind.Error);
+            }
+
+            for (var t = type.BaseType; t is not null; t = t.BaseType)
+            {
+                if (t.TypeKind == TypeKind.Error)
                 {
                     return true;
                 }
