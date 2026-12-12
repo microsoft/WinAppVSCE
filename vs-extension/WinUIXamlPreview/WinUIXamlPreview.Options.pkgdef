@@ -1,0 +1,8 @@
+; Companion to the retained handcrafted CodeBase package registration.
+; Registers Tools -> Options -> WinUI XAML Preview -> General (PreviewOptionsPage).
+[$RootKey$\ToolsOptionsPages\WinUI XAML Preview]
+"Package"="{d4245f7f-5871-4a4d-97c1-84595921b383}"
+
+[$RootKey$\ToolsOptionsPages\WinUI XAML Preview\General]
+"Package"="{d4245f7f-5871-4a4d-97c1-84595921b383}"
+"Page"="{9f2b6c4a-3e81-4b57-a8c2-1d7e4f903b12}"
