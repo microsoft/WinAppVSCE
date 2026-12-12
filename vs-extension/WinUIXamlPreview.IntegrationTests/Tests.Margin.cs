@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading;
 
@@ -117,30 +118,49 @@ namespace WinUIXamlPreview.IntegrationTests
                 }
             });
 
-            Run("Margin: hide collapses to a strip and persists the choice", () =>
+            Run("Margin: hide collapses only that file to a strip and leaves other pages open", () =>
+            {
+                Fresh();
+                OpenRendered(_fx.MainPage);
+                OpenRendered(_fx.SecondPage);
+                Call("activate", new { path = _fx.MainPage });
+                Call("click", new { path = _fx.MainPage, automationId = "PreviewHideButton" });
+                var s = WaitFor("MainPage collapsed", x => Margin(x, _fx.MainPage)!["collapsedBarVisible"]!.GetValue<bool>()
+                                                        && Num(Margin(x, _fx.MainPage)!["width"]) < 40);
+                var m = Margin(s, _fx.MainPage)!;
+                Eq(false, m["contentVisible"]!.GetValue<bool>(), "MainPage content visible while collapsed");
+                Eq(false, s["options"]!["collapsed"]!.GetValue<bool>(), "global collapsed stays false");
+                var hidden = s["options"]!["hiddenFiles"]!.AsArray();
+                Assert(hidden.Any(n => string.Equals((string?)n, _fx.MainPage, StringComparison.OrdinalIgnoreCase)),
+                    $"MainPage recorded in hiddenFiles: {hidden.ToJsonString()}");
+                Eq(true, Margin(s, _fx.SecondPage)!["contentVisible"]!.GetValue<bool>(), "SecondPage stays expanded");
+                Eq(false, Margin(s, _fx.SecondPage)!["collapsedBarVisible"]!.GetValue<bool>(), "SecondPage not collapsed");
+            });
+
+            Run("Margin: a newly opened different file stays expanded; reopening a hidden file honours per-file hide", () =>
             {
                 Fresh();
                 OpenRendered(_fx.MainPage);
                 Call("click", new { path = _fx.MainPage, automationId = "PreviewHideButton" });
-                var s = WaitFor("collapsed", x => Margin(x, _fx.MainPage)!["collapsedBarVisible"]!.GetValue<bool>()
-                                                 && Num(Margin(x, _fx.MainPage)!["width"]) < 40);
-                var m = Margin(s, _fx.MainPage)!;
-                Eq(false, m["contentVisible"]!.GetValue<bool>(), "content visible while collapsed");
-                Eq(true, s["options"]!["collapsed"]!.GetValue<bool>(), "persisted collapsed");
-            });
+                WaitFor("MainPage collapsed", x => Margin(x, _fx.MainPage)!["collapsedBarVisible"]!.GetValue<bool>());
 
-            Run("Margin: a newly opened tab honours the collapsed preference", () =>
-            {
-                Fresh(collapsed: true);
-                Call("open", new { path = _fx.SecondPage });
-                var s = WaitFor("SecondPage margin collapsed", x => Margin(x, _fx.SecondPage)?["collapsedBarVisible"]?.GetValue<bool>() == true);
-                Eq(false, Margin(s, _fx.SecondPage)!["contentVisible"]!.GetValue<bool>(), "content visible");
-            });
+                // A different file opens expanded.
+                var s = OpenRendered(_fx.SecondPage);
+                Eq(true, Margin(s, _fx.SecondPage)!["contentVisible"]!.GetValue<bool>(), "SecondPage opens expanded");
 
-            Run("Margin: show expands back to the persisted width and renders", () =>
-            {
-                Fresh(collapsed: true);
+                // Closing and reopening MainPage remembers it was hidden.
+                Call("close", new { path = _fx.MainPage });
+                WaitFor("MainPage closed", x => Margin(x, _fx.MainPage) == null);
                 Call("open", new { path = _fx.MainPage });
+                s = WaitFor("MainPage reopens collapsed", x => Margin(x, _fx.MainPage)?["collapsedBarVisible"]?.GetValue<bool>() == true);
+                Eq(false, Margin(s, _fx.MainPage)!["contentVisible"]!.GetValue<bool>(), "MainPage content hidden on reopen");
+            });
+
+            Run("Margin: show expands back to the persisted width, clears per-file hide, and renders", () =>
+            {
+                Fresh();
+                OpenRendered(_fx.MainPage);
+                Call("click", new { path = _fx.MainPage, automationId = "PreviewHideButton" });
                 WaitFor("collapsed margin", x => Margin(x, _fx.MainPage)?["collapsedBarVisible"]?.GetValue<bool>() == true, 30_000);
                 Call("click", new { path = _fx.MainPage, automationId = "PreviewShowButton" });
                 var s = WaitFor("expanded", x => Margin(x, _fx.MainPage)!["contentVisible"]!.GetValue<bool>()
@@ -149,7 +169,9 @@ namespace WinUIXamlPreview.IntegrationTests
                 var expected = Fitted(Num(s["options"]!["rightWidth"]), Num(m["hostWidth"]), 200);
                 var width = Num(m["width"]);
                 Assert(Math.Abs(width - expected) < 2, $"width {width} vs persisted {Num(s["options"]!["rightWidth"])} fitted to host {Num(m["hostWidth"])} = {expected}");
-                Eq(false, s["options"]!["collapsed"]!.GetValue<bool>(), "persisted collapsed");
+                var hidden = s["options"]!["hiddenFiles"]!.AsArray();
+                Assert(!hidden.Any(n => string.Equals((string?)n, _fx.MainPage, StringComparison.OrdinalIgnoreCase)),
+                    $"MainPage cleared from hiddenFiles: {hidden.ToJsonString()}");
                 WaitFor("rendered after expand", x => Rendered(Preview(x, _fx.MainPage)), 120_000);
             });
 
@@ -194,6 +216,59 @@ namespace WinUIXamlPreview.IntegrationTests
                 WaitFor("right margin again", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Right"
                                                   && (string?)x["options"]!["location"] == "Right", 30_000);
                 WaitFor("right margin rendered", x => Rendered(Preview(x, _fx.MainPage)));
+            });
+
+            Run("Margin: swap panes flips Right <-> Left and Bottom <-> Top without overflowing", () =>
+            {
+                Fresh();
+                OpenRendered(_fx.MainPage);
+                Call("click", new { path = _fx.MainPage, automationId = "PreviewSwapPanesButton" });
+                var s = WaitFor("left margin rendered", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Left"
+                                                          && (string?)x["options"]!["location"] == "Left"
+                                                          && Rendered(Preview(x, _fx.MainPage)), 30_000);
+                var lm = Margin(s, _fx.MainPage)!;
+                Assert(lm["surfaceOverflowPx"] == null || Num(lm["surfaceOverflowPx"]) <= 1, $"left overflow: {lm["surfaceOverflowPx"]}");
+
+                Call("click", new { path = _fx.MainPage, automationId = "PreviewDockToggle" });
+                s = WaitFor("top margin rendered", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Top"
+                                                     && (string?)x["options"]!["location"] == "Top"
+                                                     && Rendered(Preview(x, _fx.MainPage)), 30_000);
+                var tm = Margin(s, _fx.MainPage)!;
+                Assert(tm["surfaceOverflowPx"] == null || Num(tm["surfaceOverflowPx"]) <= 1, $"top overflow: {tm["surfaceOverflowPx"]}");
+
+                Call("click", new { path = _fx.MainPage, automationId = "PreviewSwapPanesButton" });
+                WaitFor("bottom margin rendered", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Bottom"
+                                                    && (string?)x["options"]!["location"] == "Bottom"
+                                                    && Rendered(Preview(x, _fx.MainPage)), 30_000);
+
+                Call("click", new { path = _fx.MainPage, automationId = "PreviewDockToggle" });
+                WaitFor("right margin restored", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Right"
+                                                   && Rendered(Preview(x, _fx.MainPage)), 30_000);
+            });
+
+            Run("Margin: full preview fills the tab without overflowing and toggles back to split view", () =>
+            {
+                Fresh();
+                var split = OpenRendered(_fx.MainPage);
+                var splitWidth = Num(Margin(split, _fx.MainPage)!["width"]);
+
+                Call("click", new { path = _fx.MainPage, automationId = "PreviewFullPreviewToggle" });
+                var full = WaitFor("full preview rendered", x =>
+                    Margin(x, _fx.MainPage) is JsonObject m
+                    && m["fullPreview"]?.GetValue<bool>() == true
+                    && Rendered(Preview(x, _fx.MainPage))
+                    && Math.Abs(Num(m["width"]) - Num(m["hostWidth"])) <= 2
+                    && Num(m["height"]) >= Num(m["hostHeight"]) - 40, 30_000);
+                var fm = Margin(full, _fx.MainPage)!;
+                Assert(fm["surfaceOverflowPx"] == null || Num(fm["surfaceOverflowPx"]) <= 1, $"full preview overflow: {fm["surfaceOverflowPx"]}");
+                Assert(Num(fm["width"]) > splitWidth + 100, $"full preview width {fm["width"]} should exceed split width {splitWidth}");
+
+                Call("click", new { path = _fx.MainPage, automationId = "PreviewFullPreviewToggle" });
+                WaitFor("split view restored", x =>
+                    Margin(x, _fx.MainPage) is JsonObject m
+                    && m["fullPreview"]?.GetValue<bool>() == false
+                    && Rendered(Preview(x, _fx.MainPage))
+                    && Math.Abs(Num(m["width"]) - splitWidth) < 2, 30_000);
             });
         }
     }

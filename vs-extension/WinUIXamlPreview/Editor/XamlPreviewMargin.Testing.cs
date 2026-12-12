@@ -31,6 +31,8 @@ namespace WinUIXamlPreview.Editor
             {
                 ["path"] = _path,
                 ["location"] = _location.ToString(),
+                ["fullPreview"] = _fullPreview,
+                ["hidden"] = IsHidden,
                 ["disposed"] = _disposed,
                 ["isVisible"] = _root.IsVisible,
                 ["width"] = _root.ActualWidth,

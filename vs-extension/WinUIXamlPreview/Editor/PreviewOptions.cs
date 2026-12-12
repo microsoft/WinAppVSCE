@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using Microsoft.VisualStudio.Settings;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Settings;
@@ -27,6 +28,7 @@ namespace WinUIXamlPreview.Editor
         private const string DesignTimeDataKey = "SampleData";
         private const string DesignModeKey = "DesignMode";
         private const string CollapsedKey = "Collapsed";
+        private const string HiddenFilesKey = "HiddenFiles";
         private const string ThemeKey = "PreviewTheme";
         private const string CanvasWidthKey = "CanvasWidth";
         private const string CanvasHeightKey = "CanvasHeight";
@@ -47,7 +49,8 @@ namespace WinUIXamlPreview.Editor
         private static double _bottomHeight = DefaultHeight;
         private static bool _designTimeData; // default OFF — placeholder sample data for {x:Bind} pages (WS2-F6) is opt-in
         private static bool _designMode = true; // default ON — the previewer selects, it doesn't interact (plan §41)
-        private static bool _collapsed; // default expanded — the preview shows when a WinUI xaml opens
+        private static bool _collapsed; // legacy global collapse flag (kept for compatibility; Hide is now per-file)
+        private static readonly List<string> _hiddenFiles = new List<string>();
         private static string _theme = "Light"; // preview theme: Light (default, historical) | Dark | Default
         private static double _canvasWidth;  // 0 = auto (page's own size / default canvas)
         private static double _canvasHeight; // 0 = auto
@@ -167,6 +170,100 @@ namespace WinUIXamlPreview.Editor
                 }
 
                 _collapsed = value;
+                Save();
+            }
+        }
+
+        /// <summary>
+        /// True when the user explicitly hid the preview for <paramref name="path"/>. Per-file hiding is persisted
+        /// as a bounded LRU list so hiding a <c>ResourceDictionary</c> or a single page never hides other pages.
+        /// </summary>
+        public static bool IsFileHidden(string? path)
+        {
+            var key = PreviewSettingsParser.NormalizeFilePathKey(path);
+            if (key.Length == 0)
+            {
+                return false;
+            }
+
+            EnsureLoaded();
+            lock (Gate)
+            {
+                return _hiddenFiles.Exists(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        public static void SetFileHidden(string? path, bool hidden)
+        {
+            var key = PreviewSettingsParser.NormalizeFilePathKey(path);
+            if (key.Length == 0)
+            {
+                return;
+            }
+
+            EnsureLoaded();
+            bool changed;
+            lock (Gate)
+            {
+                var idx = _hiddenFiles.FindIndex(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
+                if (hidden)
+                {
+                    if (idx >= 0)
+                    {
+                        if (idx == _hiddenFiles.Count - 1)
+                        {
+                            return;
+                        }
+                        _hiddenFiles.RemoveAt(idx);
+                    }
+                    _hiddenFiles.Add(key);
+                    if (_hiddenFiles.Count > PreviewSettingsParser.MaxHiddenFiles)
+                    {
+                        _hiddenFiles.RemoveRange(0, _hiddenFiles.Count - PreviewSettingsParser.MaxHiddenFiles);
+                    }
+                    changed = true;
+                }
+                else
+                {
+                    if (idx < 0)
+                    {
+                        return;
+                    }
+                    _hiddenFiles.RemoveAt(idx);
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                Save();
+            }
+        }
+
+        public static IReadOnlyList<string> HiddenFiles
+        {
+            get
+            {
+                EnsureLoaded();
+                lock (Gate)
+                {
+                    return _hiddenFiles.ToArray();
+                }
+            }
+        }
+
+        public static void ClearHiddenFiles()
+        {
+            EnsureLoaded();
+            bool changed;
+            lock (Gate)
+            {
+                changed = _hiddenFiles.Count > 0;
+                _hiddenFiles.Clear();
+            }
+
+            if (changed)
+            {
                 Save();
             }
         }
@@ -344,6 +441,12 @@ namespace WinUIXamlPreview.Editor
                         _collapsed = PreviewSettingsParser.ParseFlag(store.GetString(Collection, CollapsedKey));
                     }
 
+                    if (store.PropertyExists(Collection, HiddenFilesKey))
+                    {
+                        _hiddenFiles.Clear();
+                        _hiddenFiles.AddRange(PreviewSettingsParser.ParseHiddenFiles(store.GetString(Collection, HiddenFilesKey)));
+                    }
+
                     if (store.PropertyExists(Collection, ThemeKey))
                     {
                         _theme = PreviewSettingsParser.NormalizeTheme(store.GetString(Collection, ThemeKey));
@@ -392,6 +495,12 @@ namespace WinUIXamlPreview.Editor
                 store.SetString(Collection, DesignTimeDataKey, PreviewSettingsParser.FormatFlag(_designTimeData));
                 store.SetString(Collection, DesignModeKey, PreviewSettingsParser.FormatFlag(_designMode));
                 store.SetString(Collection, CollapsedKey, PreviewSettingsParser.FormatFlag(_collapsed));
+                string hiddenFilesSerialized;
+                lock (Gate)
+                {
+                    hiddenFilesSerialized = PreviewSettingsParser.FormatHiddenFiles(_hiddenFiles);
+                }
+                store.SetString(Collection, HiddenFilesKey, hiddenFilesSerialized);
                 store.SetString(Collection, ThemeKey, _theme);
                 store.SetString(Collection, CanvasWidthKey, PreviewSettingsParser.FormatDouble(_canvasWidth));
                 store.SetString(Collection, CanvasHeightKey, PreviewSettingsParser.FormatDouble(_canvasHeight));

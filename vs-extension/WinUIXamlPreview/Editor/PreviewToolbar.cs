@@ -107,7 +107,7 @@ namespace WinUIXamlPreview.Editor
         }
 
         // BB-047: Select/Interact overflows last, so even a very narrow pane keeps "⋯" and Hide on screen.
-        private const int MaxOverflowRank = 6;
+        private const int MaxOverflowRank = 8;
 
         private FrameworkElement BuildToolbar(Func<PreviewToolbar, List<ToolbarItem>>? hostGroup)
         {
@@ -128,16 +128,16 @@ namespace WinUIXamlPreview.Editor
 
             _toolbarGroups.Add(new List<ToolbarItem>
             {
-                new ToolbarItem(modeSwitch, 6, () => MakeOverflowSubmenu(SelectMoniker(), "Mode: " + SelectLabel(), BuildModeMenu(), "PreviewOverflowSelect")),
-                new ToolbarItem(properties, 4, () => MakeOverflowCommand(KnownMonikers.Property, "Properties", OnPropertiesClick, "PreviewOverflowProperties")),
+                new ToolbarItem(modeSwitch, 8, () => MakeOverflowSubmenu(SelectMoniker(), "Mode: " + SelectLabel(), BuildModeMenu(), "PreviewOverflowSelect")),
+                new ToolbarItem(properties, 6, () => MakeOverflowCommand(KnownMonikers.Property, "Properties", OnPropertiesClick, "PreviewOverflowProperties")),
             });
             _toolbarGroups.Add(new List<ToolbarItem>
             {
-                new ToolbarItem(_themeButton, 5, () => MakeOverflowSubmenu(KnownMonikers.DarkTheme, "Theme: " + ThemeLabel(), BuildThemeMenu(), "PreviewOverflowTheme")),
+                new ToolbarItem(_themeButton, 7, () => MakeOverflowSubmenu(KnownMonikers.DarkTheme, "Theme: " + ThemeLabel(), BuildThemeMenu(), "PreviewOverflowTheme")),
             });
             _toolbarGroups.Add(new List<ToolbarItem>
             {
-                new ToolbarItem(_dtdButton, 3, () => MakeOverflowCommand(DtdMoniker(), DtdLabel(), OnToggleDtdClick, "PreviewOverflowDtd")),
+                new ToolbarItem(_dtdButton, 5, () => MakeOverflowCommand(DtdMoniker(), DtdLabel(), OnToggleDtdClick, "PreviewOverflowDtd")),
             });
             var host = hostGroup?.Invoke(this);
             if (host != null && host.Count > 0)

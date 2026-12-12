@@ -30,11 +30,11 @@ namespace WinUIXamlPreview.Editor
     // "native VS Design" feel. It attaches to VS's built-in XAML editor via MEF and adds nothing to the
     // text buffer, so the XAML language service / IntelliSense are untouched by construction.
     //
-    // Two providers, one per dock container (Right vertical split / Bottom horizontal split), each return a
-    // slot of the SAME per-view preview, which is cached so a single Surface.exe backs each tab even if
-    // CreateMargin is re-entered (e.g. Open With). The panel lives in the slot matching PreviewOptions.Location;
-    // the other slot is empty. Dock Right/Bottom moves the panel between slots in every open tab, without
-    // reopening the document (BB-001: the reopen prompted to save and "Don't Save" lost the edits).
+    // Five providers cover the four split dock containers (Right / Left / Bottom / Top) plus a full-tab slot
+    // at the top of the Bottom container (which spans all 3 columns of WpfTextViewHost). Each returns a slot of
+    // the SAME per-view preview, cached so a single Surface.exe backs each tab even if CreateMargin is re-entered
+    // (e.g. Open With). The panel lives in the active slot; all other slots are empty and collapsed. Moving
+    // between slots (Dock, Swap Panes, Full Preview) never reopens the document (BB-001).
 
     [Export(typeof(IWpfTextViewMarginProvider))]
     [Name("WinUIXamlPreviewMargin.Right")]
@@ -54,7 +54,29 @@ namespace WinUIXamlPreview.Editor
         }
 
         public IWpfTextViewMargin? CreateMargin(IWpfTextViewHost wpfTextViewHost, IWpfTextViewMargin marginContainer)
-            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, PreviewLocation.Right);
+            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Right);
+    }
+
+    [Export(typeof(IWpfTextViewMarginProvider))]
+    [Name("WinUIXamlPreviewMargin.Left")]
+    [Order(Before = PredefinedMarginNames.LeftSelection)]
+    [Order(Before = PredefinedMarginNames.Glyph)]
+    [MarginContainer(PredefinedMarginNames.Left)]
+    [ContentType("XAML")]
+    [ContentType("XML")]
+    [TextViewRole(PredefinedTextViewRoles.Document)]
+    internal sealed class XamlPreviewLeftMarginProvider : IWpfTextViewMarginProvider
+    {
+        private readonly ITextDocumentFactoryService _docFactory;
+
+        [ImportingConstructor]
+        public XamlPreviewLeftMarginProvider(ITextDocumentFactoryService docFactory)
+        {
+            _docFactory = docFactory;
+        }
+
+        public IWpfTextViewMargin? CreateMargin(IWpfTextViewHost wpfTextViewHost, IWpfTextViewMargin marginContainer)
+            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Left);
     }
 
     [Export(typeof(IWpfTextViewMarginProvider))]
@@ -75,24 +97,80 @@ namespace WinUIXamlPreview.Editor
         }
 
         public IWpfTextViewMargin? CreateMargin(IWpfTextViewHost wpfTextViewHost, IWpfTextViewMargin marginContainer)
-            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, PreviewLocation.Bottom);
+            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Bottom);
+    }
+
+    [Export(typeof(IWpfTextViewMarginProvider))]
+    [Name("WinUIXamlPreviewMargin.Top")]
+    [Order(Before = PredefinedMarginNames.OuterTextViewTopBoundaryMargin)]
+    [MarginContainer(PredefinedMarginNames.Top)]
+    [ContentType("XAML")]
+    [ContentType("XML")]
+    [TextViewRole(PredefinedTextViewRoles.Document)]
+    internal sealed class XamlPreviewTopMarginProvider : IWpfTextViewMarginProvider
+    {
+        private readonly ITextDocumentFactoryService _docFactory;
+
+        [ImportingConstructor]
+        public XamlPreviewTopMarginProvider(ITextDocumentFactoryService docFactory)
+        {
+            _docFactory = docFactory;
+        }
+
+        public IWpfTextViewMargin? CreateMargin(IWpfTextViewHost wpfTextViewHost, IWpfTextViewMargin marginContainer)
+            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Top);
+    }
+
+    [Export(typeof(IWpfTextViewMarginProvider))]
+    [Name("WinUIXamlPreviewMargin.Full")]
+    [Order(Before = PredefinedMarginNames.HorizontalScrollBarContainer)]
+    [Order(Before = PredefinedMarginNames.HorizontalScrollBar)]
+    [Order(Before = PredefinedMarginNames.BottomControl)]
+    [MarginContainer(PredefinedMarginNames.Bottom)]
+    [ContentType("XAML")]
+    [ContentType("XML")]
+    [TextViewRole(PredefinedTextViewRoles.Document)]
+    internal sealed class XamlPreviewFullMarginProvider : IWpfTextViewMarginProvider
+    {
+        private readonly ITextDocumentFactoryService _docFactory;
+
+        [ImportingConstructor]
+        public XamlPreviewFullMarginProvider(ITextDocumentFactoryService docFactory)
+        {
+            _docFactory = docFactory;
+        }
+
+        public IWpfTextViewMargin? CreateMargin(IWpfTextViewHost wpfTextViewHost, IWpfTextViewMargin marginContainer)
+            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Full);
     }
 
     /// <summary>
     /// The docked panel that hosts a <see cref="PreviewControl"/> pinned to this tab's .xaml file, with a
-    /// draggable resize grip, a themed in-tab toolbar, and a Right/Bottom layout toggle.
+    /// draggable resize grip, a themed in-tab toolbar, split dock / swap panes, and in-tab Full Preview.
     /// </summary>
     internal sealed partial class XamlPreviewMargin : IDisposable
     {
+        internal enum MarginSlotKind
+        {
+            Right,
+            Bottom,
+            Left,
+            Top,
+            Full,
+        }
+
         public const string MarginName = "WinUIXamlPreviewMargin";
 
         // DifferenceViewerRoles.DiffTextViewRole, without referencing the differencing assembly.
         private const string DiffTextViewRole = "DIFF";
 
+        private readonly IWpfTextViewHost _textViewHost;
         private readonly IWpfTextView _textView;
         private readonly FrameworkElement? _hostControl;
         private PreviewLocation _location;
-        private readonly Dictionary<PreviewLocation, MarginSlot> _slots = new Dictionary<PreviewLocation, MarginSlot>();
+        private bool _fullPreview;
+        private MarginSlotKind? _hostedSlot;
+        private readonly Dictionary<MarginSlotKind, MarginSlot> _slots = new Dictionary<MarginSlotKind, MarginSlot>();
         private readonly Grid _root;
         private readonly PreviewControl _preview;
         private readonly DockPanel _content;
@@ -100,6 +178,8 @@ namespace WinUIXamlPreview.Editor
         private readonly FrameworkElement _collapsedBar;
         private TextBlock _collapsedLabel = null!;
         private Button _dockButton = null!;
+        private Button _swapButton = null!;
+        private Button _fullPreviewButton = null!;
         private PreviewToolbar _toolbar = null!;
         private string? _path;
         private ITextDocument? _textDocument;
@@ -134,11 +214,11 @@ namespace WinUIXamlPreview.Editor
         private double _dragStartSize;
 
         /// <summary>
-        /// Returns this view's slot for <paramref name="location"/>'s dock container. Both containers get a slot;
-        /// the preview panel sits in the one matching the persisted preference. The preview is cached per text
-        /// view (one Surface.exe per tab); never throws into the editor.
+        /// Returns this view's slot for <paramref name="slot"/>'s dock container. All containers get a slot;
+        /// the preview panel sits in the active one. The preview is cached per text view (one Surface.exe per
+        /// tab); never throws into the editor.
         /// </summary>
-        public static IWpfTextViewMargin? TryCreate(IWpfTextViewHost host, ITextDocumentFactoryService docFactory, PreviewLocation location)
+        public static IWpfTextViewMargin? TryCreate(IWpfTextViewHost host, ITextDocumentFactoryService docFactory, MarginSlotKind slot)
         {
             try
             {
@@ -183,7 +263,7 @@ namespace WinUIXamlPreview.Editor
                     typeof(XamlPreviewMargin),
                     () => new XamlPreviewMargin(host, docFactory, PreviewOptions.Location));
                 documentBuffer.Properties[typeof(XamlPreviewMargin)] = view;
-                return margin._slots[location];
+                return margin._slots[slot];
             }
             catch (Exception ex)
             {
@@ -197,6 +277,7 @@ namespace WinUIXamlPreview.Editor
         private XamlPreviewMargin(IWpfTextViewHost host, ITextDocumentFactoryService docFactory, PreviewLocation location)
         {
             var textView = host.TextView;
+            _textViewHost = host;
             _textView = textView;
             _hostControl = host.HostControl;
             _location = location;
@@ -225,8 +306,11 @@ namespace WinUIXamlPreview.Editor
             _root.KeyDown += OnRootKeyDown;
             _textView.GotAggregateFocus += OnTextViewGotFocus;
             s_lastFocused = this;
-            _slots[PreviewLocation.Right] = new MarginSlot(this, PreviewLocation.Right);
-            _slots[PreviewLocation.Bottom] = new MarginSlot(this, PreviewLocation.Bottom);
+            _slots[MarginSlotKind.Right] = new MarginSlot(this, MarginSlotKind.Right);
+            _slots[MarginSlotKind.Left] = new MarginSlot(this, MarginSlotKind.Left);
+            _slots[MarginSlotKind.Bottom] = new MarginSlot(this, MarginSlotKind.Bottom);
+            _slots[MarginSlotKind.Top] = new MarginSlot(this, MarginSlotKind.Top);
+            _slots[MarginSlotKind.Full] = new MarginSlot(this, MarginSlotKind.Full);
 
             // Pin the preview to THIS tab's document so it doesn't chase the active tab.
             _textDocument = ResolveDocument(textView, docFactory);
@@ -301,7 +385,20 @@ namespace WinUIXamlPreview.Editor
                 return;
             }
 
-            if (_location == PreviewLocation.Right)
+            if (_fullPreview && !IsHidden)
+            {
+                var h = _hostControl.ActualHeight;
+                if (h > 0)
+                {
+                    var fullH = FullPreviewHeight(h, MeasureOtherVerticalChrome());
+                    _root.MaxWidth = double.PositiveInfinity;
+                    _root.MaxHeight = fullH;
+                    _root.Height = fullH;
+                }
+                return;
+            }
+
+            if (PreviewSettingsParser.IsSideDock(_location))
             {
                 var w = _hostControl.ActualWidth;
                 _root.MaxWidth = w > 0 ? MaxMarginSize(w, MinEditorWidth) : double.PositiveInfinity;
@@ -316,38 +413,122 @@ namespace WinUIXamlPreview.Editor
         internal static double MaxMarginSize(double available, double minEditor) =>
             Math.Max(CollapsedStripSize, available - minEditor);
 
+        /// <summary>Height for the in-tab Full Preview panel: fills the editor host minus VS's top/bottom chrome
+        /// (such as the bottom zoom/scrollbar strip) so the reparented WinUI HWND never overflows the tab.</summary>
+        internal static double FullPreviewHeight(double hostHeight, double otherVerticalChrome) =>
+            Math.Max(CollapsedStripSize, hostHeight - Math.Max(0, otherVerticalChrome));
+
+        private double MeasureOtherVerticalChrome()
+        {
+            double other = 0;
+            other += MeasureContainerSiblings(
+                PredefinedMarginNames.Bottom,
+                _slots[MarginSlotKind.Full].VisualElement,
+                _slots[MarginSlotKind.Bottom].VisualElement);
+            other += MeasureContainerSiblings(
+                PredefinedMarginNames.Top,
+                _slots[MarginSlotKind.Top].VisualElement);
+            return Math.Ceiling(other);
+        }
+
+        private double MeasureContainerSiblings(string containerName, params UIElement[] ownSlots)
+        {
+            try
+            {
+                // Prefer the direct parent Panel of one of our slots (always the real ContainerMargin StackPanel),
+                // falling back to IWpfTextViewHost.GetTextViewMargin.
+                Panel? panel = null;
+                foreach (var slot in ownSlots)
+                {
+                    if (VisualTreeHelper.GetParent(slot) is Panel p)
+                    {
+                        panel = p;
+                        break;
+                    }
+                }
+                if (panel == null)
+                {
+                    panel = _textViewHost.GetTextViewMargin(containerName)?.VisualElement as Panel;
+                }
+                if (panel == null || panel.Visibility != Visibility.Visible)
+                {
+                    return 0;
+                }
+
+                double sum = 0;
+                foreach (UIElement child in panel.Children)
+                {
+                    if (child.Visibility != Visibility.Visible || Array.IndexOf(ownSlots, child) >= 0)
+                    {
+                        continue;
+                    }
+                    var h = child.RenderSize.Height > 0 ? child.RenderSize.Height : child.DesiredSize.Height;
+                    if (!double.IsNaN(h) && !double.IsInfinity(h) && h > 0)
+                    {
+                        sum += h;
+                    }
+                }
+                return sum;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
         // ---- toolbar --------------------------------------------------------
         //
-        // The shared preview bar (PreviewToolbar) plus the margin-only trailing group: Dock / Window / Hide.
+        // The shared preview bar (PreviewToolbar) plus the margin-only trailing group:
+        // Full Preview / Dock / Swap Panes / Window / Hide.
 
         private FrameworkElement BuildToolbar()
         {
             _toolbar = new PreviewToolbar(_preview, tb =>
             {
+                _fullPreviewButton = tb.MakeButton(FullPreviewMoniker(), FullPreviewLabel(), FullPreviewTooltip(), OnToggleFullPreviewClick, "PreviewFullPreviewToggle", () => _fullPreview);
                 _dockButton = tb.MakeButton(DockMoniker(), DockLabel(), DockTooltip(), OnToggleLayoutClick, "PreviewDockToggle");
+                _swapButton = tb.MakeButton(SwapMoniker(), "Swap Panes", SwapTooltip(), OnSwapPanesClick, "PreviewSwapPanesButton");
                 return new List<PreviewToolbar.ToolbarItem>
                 {
                     new PreviewToolbar.ToolbarItem(
+                        _fullPreviewButton,
+                        4, () => tb.MakeOverflowCommand(FullPreviewMoniker(), FullPreviewLabel(), OnToggleFullPreviewClick, "PreviewOverflowFullPreview")),
+                    new PreviewToolbar.ToolbarItem(
                         _dockButton,
-                        2, () => tb.MakeOverflowCommand(DockMoniker(), DockLabel(), OnToggleLayoutClick, "PreviewOverflowDock")),
+                        3, () => tb.MakeOverflowCommand(DockMoniker(), DockLabel(), OnToggleLayoutClick, "PreviewOverflowDock")),
+                    new PreviewToolbar.ToolbarItem(
+                        _swapButton,
+                        1, () => tb.MakeOverflowCommand(SwapMoniker(), "Swap Panes", OnSwapPanesClick, "PreviewOverflowSwapPanes")),
                     new PreviewToolbar.ToolbarItem(
                         tb.MakeButton(KnownMonikers.NewWindow, "Window", "Move the preview into a separate tool window", OnPopOutClick, "PreviewWindowButton"),
-                        1, () => tb.MakeOverflowCommand(KnownMonikers.NewWindow, "Window", OnPopOutClick, "PreviewOverflowWindow")),
+                        2, () => tb.MakeOverflowCommand(KnownMonikers.NewWindow, "Window", OnPopOutClick, "PreviewOverflowWindow")),
                     new PreviewToolbar.ToolbarItem(
-                        tb.MakeButton(KnownMonikers.Collapse, "Hide", "Collapse the preview to a thin strip — click the strip to reopen it", OnHideClick, "PreviewHideButton"),
+                        tb.MakeButton(KnownMonikers.Collapse, "Hide", "Collapse this file's preview to a thin strip — click the strip to reopen it", OnHideClick, "PreviewHideButton"),
                         0, null),
                 };
             });
             return _toolbar.Element;
         }
 
-        private string DockTarget() => _location == PreviewLocation.Right ? "Bottom" : "Right";
+        private string DockTarget() => PreviewSettingsParser.ToggleOrientation(_location).ToString();
 
-        private ImageMoniker DockMoniker() => _location == PreviewLocation.Right ? KnownMonikers.DockBottom : KnownMonikers.DockRight;
+        private ImageMoniker DockMoniker() => PreviewSettingsParser.IsSideDock(_location) ? KnownMonikers.DockBottom : KnownMonikers.DockRight;
 
         private string DockLabel() => "Dock " + DockTarget();
 
         private string DockTooltip() => $"Move the preview to the {DockTarget().ToLowerInvariant()}";
+
+        private ImageMoniker SwapMoniker() => PreviewSettingsParser.IsSideDock(_location) ? KnownMonikers.FlipHorizontal : KnownMonikers.FlipVertical;
+
+        private string SwapTooltip() => $"Swap panes (move preview to the {PreviewSettingsParser.SwapLocation(_location).ToString().ToLowerInvariant()})";
+
+        private ImageMoniker FullPreviewMoniker() => _fullPreview ? KnownMonikers.ExitFullScreen : KnownMonikers.FullScreen;
+
+        private string FullPreviewLabel() => _fullPreview ? "Split View" : "Full Preview";
+
+        private string FullPreviewTooltip() => _fullPreview
+            ? "Return to split XAML and preview view"
+            : "Expand the preview to fill this tab (hides XAML)";
 
         private void OnPopOutClick(object sender, RoutedEventArgs e)
         {
@@ -379,41 +560,34 @@ namespace WinUIXamlPreview.Editor
 
         private bool _locallyCollapsed;
 
-        // Hidden either locally on a non-designable tab (e.g. ResourceDictionary), globally by the user,
-        // or because the preview moved to the tool window.
-        private bool IsHidden => _locallyCollapsed || PreviewOptions.Collapsed || PreviewPackageState.PoppedOut;
+        // Hidden for this file (per-file persisted or session-local for untitled docs), by the legacy global
+        // flag (PreviewOptions.Collapsed), or because the preview moved to the tool window.
+        private bool IsHidden => _locallyCollapsed || PreviewOptions.IsFileHidden(_path) || PreviewOptions.Collapsed || PreviewPackageState.PoppedOut;
 
-        // ---- collapse / expand (easy open + close, #6) ---------------------
+        // ---- collapse / expand (per-file hide, #6) -------------------------
         //
         // Collapsed, the margin shrinks to a thin strip on its docked edge so the editor reclaims the space;
-        // clicking the strip restores it. On designable pages the choice persists globally (PreviewOptions.Collapsed);
-        // on non-designable files (ResourceDictionary / Window) hiding stays scoped to that tab so real pages keep
-        // their previews open.
+        // clicking the strip restores it. Hiding is scoped to this file (and persisted per path) so hiding a
+        // ResourceDictionary or a single page never collapses previews on other open tabs.
 
         private void OnHideClick(object sender, RoutedEventArgs e)
         {
-            if (_preview.IsNotDesignable)
+            _fullPreview = false;
+            _locallyCollapsed = true;
+            try
             {
-                _locallyCollapsed = true;
-                try { ApplyCollapsedState(); }
-                catch (Exception ex) { Log.Write("Local collapse failed: " + ex); }
-                return;
+                PreviewOptions.SetFileHidden(_path, true);
+                ApplyCollapsedState();
             }
-
-            SetCollapsed(true);
+            catch (Exception ex) { Log.Write("Per-file collapse failed: " + ex); }
         }
 
         private void OnShowClick(object sender, RoutedEventArgs e)
         {
-            if (_locallyCollapsed && !PreviewOptions.Collapsed && !PreviewPackageState.PoppedOut)
-            {
-                _locallyCollapsed = false;
-                try { ApplyCollapsedState(); }
-                catch (Exception ex) { Log.Write("Local expand failed: " + ex); }
-                return;
-            }
-
             _locallyCollapsed = false;
+            try { PreviewOptions.SetFileHidden(_path, false); }
+            catch (Exception ex) { Log.Write("Per-file expand persist failed: " + ex); }
+
             if (PreviewPackageState.PoppedOut)
             {
                 // Bring the preview back into the editor: close the window (which un-pops every margin).
@@ -421,7 +595,14 @@ namespace WinUIXamlPreview.Editor
                 catch (Exception ex) { Log.Write("Close preview window failed: " + ex); }
             }
 
-            SetCollapsed(false);
+            if (PreviewOptions.Collapsed)
+            {
+                SetCollapsed(false);
+                return;
+            }
+
+            try { ApplyCollapsedState(); }
+            catch (Exception ex) { Log.Write("Per-file expand failed: " + ex); }
         }
 
         private void SetCollapsed(bool collapsed)
@@ -433,7 +614,6 @@ namespace WinUIXamlPreview.Editor
             }
             catch (Exception ex) { Log.Write("Toggle collapse failed: " + ex); }
 
-            // Hide is global (BB-006): every other open margin follows, so none stays expanded but frozen.
             try { CollapsedChanged?.Invoke(this); }
             catch (Exception ex) { Log.Write("CollapsedChanged handler failed: " + ex); }
         }
@@ -451,15 +631,26 @@ namespace WinUIXamlPreview.Editor
             catch (Exception ex) { Log.Write("Collapse sync failed: " + ex); }
         }
 
-        private void ApplyCollapsedState()
+        private void ApplyCollapsedState(bool syncSlot = true)
         {
+            if (syncSlot && _hostedSlot != ActiveSlot())
+            {
+                ApplyLayout();
+                return;
+            }
+
             var collapsed = IsHidden;
+            var full = _fullPreview && !collapsed;
 
             _content.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
-            _grip.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+            _grip.Visibility = (collapsed || full) ? Visibility.Collapsed : Visibility.Visible;
             _collapsedBar.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
 
-            if (_location == PreviewLocation.Right)
+            if (full)
+            {
+                FitToEditor();
+            }
+            else if (PreviewSettingsParser.IsSideDock(_location))
             {
                 _root.Width = collapsed ? CollapsedStripSize : PreviewOptions.RightWidth;
             }
@@ -945,22 +1136,59 @@ namespace WinUIXamlPreview.Editor
 
         private void OnToggleLayoutClick(object sender, RoutedEventArgs e)
         {
+            ChangeLocation(PreviewSettingsParser.ToggleOrientation(_location), "DockToggle");
+        }
+
+        private void OnSwapPanesClick(object sender, RoutedEventArgs e)
+        {
+            ChangeLocation(PreviewSettingsParser.SwapLocation(_location), "SwapPanes");
+        }
+
+        private void ChangeLocation(PreviewLocation target, string telemetryKey)
+        {
             try
             {
-                var target = _location == PreviewLocation.Right ? PreviewLocation.Bottom : PreviewLocation.Right;
+                var wasFull = _fullPreview;
+                _fullPreview = false;
                 PreviewOptions.Location = target;
                 Log.Write($"Preview layout -> {target}.");
-                SetLocation(target);
+                if (_location == target && wasFull)
+                {
+                    ApplyLayout();
+                }
+                else
+                {
+                    SetLocation(target);
+                }
             }
             catch (Exception ex)
             {
-                Log.Write("Dock toggle failed: " + ex);
-                Telemetry.PreviewTelemetry.LogException("DockToggle", ex);
+                Log.Write($"{telemetryKey} failed: " + ex);
+                Telemetry.PreviewTelemetry.LogException(telemetryKey, ex);
             }
 
-            // Every open tab follows, like Hide.
             try { LocationChanged?.Invoke(this); }
             catch (Exception ex) { Log.Write("LocationChanged handler failed: " + ex); }
+        }
+
+        private void OnToggleFullPreviewClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                _fullPreview = !_fullPreview;
+                Log.Write($"Preview full-tab mode -> {(_fullPreview ? "On" : "Off")}.");
+                ApplyLayout();
+                if (_fullPreview)
+                {
+                    // Re-fit once layout finishes so sibling bottom-chrome height is measured cleanly.
+                    _root.Dispatcher.BeginInvoke(new Action(FitToEditor), System.Windows.Threading.DispatcherPriority.Loaded);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Full Preview toggle failed: " + ex);
+                Telemetry.PreviewTelemetry.LogException("FullPreviewToggle", ex);
+            }
         }
 
         private static event Action<XamlPreviewMargin>? LocationChanged;
@@ -987,11 +1215,22 @@ namespace WinUIXamlPreview.Editor
             ApplyLayout();
         }
 
-        // Lays the panel out for _location and moves it into that dock container's slot. Moving it unloads and
+        private static MarginSlotKind ToSlot(PreviewLocation location) => location switch
+        {
+            PreviewLocation.Bottom => MarginSlotKind.Bottom,
+            PreviewLocation.Left => MarginSlotKind.Left,
+            PreviewLocation.Top => MarginSlotKind.Top,
+            _ => MarginSlotKind.Right,
+        };
+
+        private MarginSlotKind ActiveSlot() => (_fullPreview && !IsHidden) ? MarginSlotKind.Full : ToSlot(_location);
+
+        // Lays the panel out for ActiveSlot() and moves it into that dock container's slot. Moving it unloads and
         // reloads the PreviewControl, which parks and re-adopts its live surface (no relaunch, no reopen).
         private void ApplyLayout()
         {
-            var right = _location == PreviewLocation.Right;
+            var activeSlot = ActiveSlot();
+            var side = PreviewSettingsParser.IsSideDock(_location);
 
             _root.ColumnDefinitions.Clear();
             _root.RowDefinitions.Clear();
@@ -1007,68 +1246,94 @@ namespace WinUIXamlPreview.Editor
                 Grid.SetColumnSpan(child, 1);
             }
 
-            if (right)
+            if (activeSlot == MarginSlotKind.Full)
+            {
+                _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            }
+            else if (activeSlot == MarginSlotKind.Right)
             {
                 _root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                Grid.SetColumn(_grip, 0);
                 Grid.SetColumn(_content, 1);
                 Grid.SetColumnSpan(_collapsedBar, 2);
             }
-            else
+            else if (activeSlot == MarginSlotKind.Left)
+            {
+                _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                _root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                Grid.SetColumn(_content, 0);
+                Grid.SetColumn(_grip, 1);
+                Grid.SetColumnSpan(_collapsedBar, 2);
+            }
+            else if (activeSlot == MarginSlotKind.Bottom)
             {
                 _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                Grid.SetRow(_grip, 0);
                 Grid.SetRow(_content, 1);
                 Grid.SetRowSpan(_collapsedBar, 2);
             }
+            else // Top
+            {
+                _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetRow(_content, 0);
+                Grid.SetRow(_grip, 1);
+                Grid.SetRowSpan(_collapsedBar, 2);
+            }
 
-            // Grip on the inner edge: a vertical bar for Right, a horizontal one for Bottom.
-            _grip.Cursor = right ? Cursors.SizeWE : Cursors.SizeNS;
-            _grip.Width = right ? 6 : double.NaN;
-            _grip.Height = right ? double.NaN : 6;
+            // Grip on the inner edge: a vertical bar for Right/Left, a horizontal one for Bottom/Top.
+            _grip.Cursor = side ? Cursors.SizeWE : Cursors.SizeNS;
+            _grip.Width = side ? 6 : double.NaN;
+            _grip.Height = side ? double.NaN : 6;
 
             // Rotate the strip label so it reads bottom-to-top in the narrow vertical strip.
-            _collapsedLabel.LayoutTransform = right ? new RotateTransform(-90) : Transform.Identity;
+            _collapsedLabel.LayoutTransform = side ? new RotateTransform(-90) : Transform.Identity;
 
+            _toolbar.SetButton(_fullPreviewButton, FullPreviewMoniker(), FullPreviewLabel(), FullPreviewTooltip());
             _toolbar.SetButton(_dockButton, DockMoniker(), DockLabel(), DockTooltip());
+            _toolbar.SetButton(_swapButton, SwapMoniker(), "Swap Panes", SwapTooltip());
 
             // Detach from the old slot before attaching to the new one: a WPF element can have only one parent.
             foreach (var slot in _slots.Values)
             {
-                if (slot.Location != _location)
+                if (slot.Kind != activeSlot)
                 {
                     slot.Host(null);
                 }
             }
 
+            _hostedSlot = activeSlot;
             foreach (var slot in _slots.Values)
             {
-                if (slot.Location == _location)
+                if (slot.Kind == activeSlot)
                 {
                     slot.Host(_root);
                 }
             }
 
-            ApplyCollapsedState();
+            ApplyCollapsedState(syncSlot: false);
             FitToEditor();
         }
 
         /// <summary>
-        /// The margin VS sees in one dock container. Both containers get one per view; only the slot for the
-        /// current location holds the preview panel, the other is empty and collapsed.
+        /// The margin VS sees in one dock container. Each container gets one per view; only the active slot
+        /// holds the preview panel, the others are empty and collapsed.
         /// </summary>
         private sealed class MarginSlot : IWpfTextViewMargin
         {
             private readonly XamlPreviewMargin _owner;
             private readonly Border _host = new Border { Visibility = Visibility.Collapsed };
 
-            public MarginSlot(XamlPreviewMargin owner, PreviewLocation location)
+            public MarginSlot(XamlPreviewMargin owner, MarginSlotKind kind)
             {
                 _owner = owner;
-                Location = location;
+                Kind = kind;
             }
 
-            public PreviewLocation Location { get; }
+            public MarginSlotKind Kind { get; }
 
             public void Host(FrameworkElement? panel)
             {
@@ -1084,7 +1349,7 @@ namespace WinUIXamlPreview.Editor
             public FrameworkElement VisualElement => _host;
 
             public double MarginSize => _host.Child == null ? 0
-                : Location == PreviewLocation.Right ? _host.ActualWidth : _host.ActualHeight;
+                : (Kind == MarginSlotKind.Right || Kind == MarginSlotKind.Left) ? _host.ActualWidth : _host.ActualHeight;
 
             public bool Enabled => true;
 
@@ -1110,11 +1375,18 @@ namespace WinUIXamlPreview.Editor
             return grip;
         }
 
+        private IInputElement DragCoordinateSpace => (IInputElement?)_hostControl ?? _textView.VisualElement;
+
         private void OnGripDown(object sender, MouseButtonEventArgs e)
         {
+            if (_fullPreview)
+            {
+                return;
+            }
+
             _dragging = true;
-            _dragAnchor = e.GetPosition(_textView.VisualElement);
-            _dragStartSize = _location == PreviewLocation.Right ? _root.ActualWidth : _root.ActualHeight;
+            _dragAnchor = e.GetPosition(DragCoordinateSpace);
+            _dragStartSize = PreviewSettingsParser.IsSideDock(_location) ? _root.ActualWidth : _root.ActualHeight;
             ((UIElement)sender).CaptureMouse();
             e.Handled = true;
         }
@@ -1133,18 +1405,30 @@ namespace WinUIXamlPreview.Editor
                 return;
             }
 
-            var p = e.GetPosition(_textView.VisualElement);
+            var p = e.GetPosition(DragCoordinateSpace);
             if (_location == PreviewLocation.Right)
             {
                 // Grip on the LEFT edge: dragging left (negative dx) grows the panel.
                 var dx = p.X - _dragAnchor.X;
                 _root.Width = Math.Min(_root.MaxWidth, PreviewOptions.Clamp(_dragStartSize - dx, PreviewOptions.MinWidth, PreviewOptions.MaxWidth));
             }
-            else
+            else if (_location == PreviewLocation.Left)
+            {
+                // Grip on the RIGHT edge: dragging right (positive dx) grows the panel.
+                var dx = p.X - _dragAnchor.X;
+                _root.Width = Math.Min(_root.MaxWidth, PreviewOptions.Clamp(_dragStartSize + dx, PreviewOptions.MinWidth, PreviewOptions.MaxWidth));
+            }
+            else if (_location == PreviewLocation.Bottom)
             {
                 // Grip on the TOP edge: dragging up (negative dy) grows the panel.
                 var dy = p.Y - _dragAnchor.Y;
                 _root.Height = Math.Min(_root.MaxHeight, PreviewOptions.Clamp(_dragStartSize - dy, PreviewOptions.MinHeight, PreviewOptions.MaxHeight));
+            }
+            else // Top
+            {
+                // Grip on the BOTTOM edge: dragging down (positive dy) grows the panel.
+                var dy = p.Y - _dragAnchor.Y;
+                _root.Height = Math.Min(_root.MaxHeight, PreviewOptions.Clamp(_dragStartSize + dy, PreviewOptions.MinHeight, PreviewOptions.MaxHeight));
             }
         }
 
@@ -1175,7 +1459,7 @@ namespace WinUIXamlPreview.Editor
                 grip.ReleaseMouseCapture(); // re-enters OnGripLostCapture, which is a no-op now
             }
 
-            if (_location == PreviewLocation.Right)
+            if (PreviewSettingsParser.IsSideDock(_location))
             {
                 PreviewOptions.RightWidth = _root.Width;
             }
@@ -1217,6 +1501,12 @@ namespace WinUIXamlPreview.Editor
             if (string.IsNullOrEmpty(newPath) || string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase))
             {
                 return;
+            }
+
+            if (PreviewOptions.IsFileHidden(oldPath))
+            {
+                PreviewOptions.SetFileHidden(oldPath, false);
+                PreviewOptions.SetFileHidden(newPath, true);
             }
 
             _path = newPath;

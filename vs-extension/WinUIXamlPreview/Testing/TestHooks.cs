@@ -74,6 +74,7 @@ namespace WinUIXamlPreview.Testing
                     ["designTimeData"] = PreviewOptions.DesignTimeData,
                     ["designMode"] = PreviewOptions.DesignMode,
                     ["collapsed"] = PreviewOptions.Collapsed,
+                    ["hiddenFiles"] = PreviewOptions.HiddenFiles,
                     ["theme"] = PreviewOptions.Theme,
                     ["canvasWidth"] = PreviewOptions.CanvasWidth,
                     ["canvasHeight"] = PreviewOptions.CanvasHeight,
@@ -113,6 +114,7 @@ namespace WinUIXamlPreview.Testing
             PreviewOptions.DesignTimeData = false;
             PreviewOptions.DesignMode = true;
             PreviewOptions.Collapsed = false;
+            PreviewOptions.ClearHiddenFiles();
             PreviewOptions.Theme = "Light";
             PreviewOptions.CanvasWidth = 0;
             PreviewOptions.CanvasHeight = 0;

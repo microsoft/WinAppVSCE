@@ -56,14 +56,47 @@ internal static partial class Program
         Eq("canvas setter: NaN -> auto", 0.0, PreviewSettingsParser.NormalizeCanvas(double.NaN));
         Eq("canvas setter: huge capped (matches load)", PreviewSettingsParser.MaxCanvas, PreviewSettingsParser.NormalizeCanvas(1e9));
 
-        // Location: only "Bottom" (any case) docks bottom.
+        // Location: Right / Bottom / Left / Top (case-insensitive), anything else falls back to Right.
         Eq("location: Bottom", PreviewLocation.Bottom, PreviewSettingsParser.ParseLocation("Bottom"));
-        Eq("location: case-insensitive", PreviewLocation.Bottom, PreviewSettingsParser.ParseLocation("bOTTOM"));
+        Eq("location: case-insensitive Bottom", PreviewLocation.Bottom, PreviewSettingsParser.ParseLocation("bOTTOM"));
         Eq("location: Right", PreviewLocation.Right, PreviewSettingsParser.ParseLocation("Right"));
-        Eq("location: garbage -> Right", PreviewLocation.Right, PreviewSettingsParser.ParseLocation("Left"));
+        Eq("location: Left", PreviewLocation.Left, PreviewSettingsParser.ParseLocation("Left"));
+        Eq("location: case-insensitive Left", PreviewLocation.Left, PreviewSettingsParser.ParseLocation("lEfT"));
+        Eq("location: Top", PreviewLocation.Top, PreviewSettingsParser.ParseLocation("Top"));
+        Eq("location: case-insensitive Top", PreviewLocation.Top, PreviewSettingsParser.ParseLocation("tOp"));
+        Eq("location: garbage -> Right", PreviewLocation.Right, PreviewSettingsParser.ParseLocation("Center"));
         Eq("location: null -> Right", PreviewLocation.Right, PreviewSettingsParser.ParseLocation(null));
         foreach (PreviewLocation l in Enum.GetValues(typeof(PreviewLocation)))
             Eq($"location round-trip {l}", l, PreviewSettingsParser.ParseLocation(PreviewSettingsParser.FormatLocation(l)));
+
+        // Location helpers: IsSideDock, SwapLocation (Right<->Left, Bottom<->Top), ToggleOrientation (Right<->Bottom, Left<->Top).
+        Eq("side dock: Right", true, PreviewSettingsParser.IsSideDock(PreviewLocation.Right));
+        Eq("side dock: Left", true, PreviewSettingsParser.IsSideDock(PreviewLocation.Left));
+        Eq("side dock: Bottom", false, PreviewSettingsParser.IsSideDock(PreviewLocation.Bottom));
+        Eq("side dock: Top", false, PreviewSettingsParser.IsSideDock(PreviewLocation.Top));
+        Eq("swap: Right -> Left", PreviewLocation.Left, PreviewSettingsParser.SwapLocation(PreviewLocation.Right));
+        Eq("swap: Left -> Right", PreviewLocation.Right, PreviewSettingsParser.SwapLocation(PreviewLocation.Left));
+        Eq("swap: Bottom -> Top", PreviewLocation.Top, PreviewSettingsParser.SwapLocation(PreviewLocation.Bottom));
+        Eq("swap: Top -> Bottom", PreviewLocation.Bottom, PreviewSettingsParser.SwapLocation(PreviewLocation.Top));
+        Eq("orientation: Right -> Bottom", PreviewLocation.Bottom, PreviewSettingsParser.ToggleOrientation(PreviewLocation.Right));
+        Eq("orientation: Bottom -> Right", PreviewLocation.Right, PreviewSettingsParser.ToggleOrientation(PreviewLocation.Bottom));
+        Eq("orientation: Left -> Top", PreviewLocation.Top, PreviewSettingsParser.ToggleOrientation(PreviewLocation.Left));
+        Eq("orientation: Top -> Left", PreviewLocation.Left, PreviewSettingsParser.ToggleOrientation(PreviewLocation.Top));
+
+        // Per-file hidden paths: parse, deduplicate case-insensitively, normalize, and cap at MaxHiddenFiles.
+        Eq("hiddenFiles: null -> empty", 0, PreviewSettingsParser.ParseHiddenFiles(null).Count);
+        Eq("hiddenFiles: blank -> empty", 0, PreviewSettingsParser.ParseHiddenFiles("  \r\n  ").Count);
+        var parsedHidden = PreviewSettingsParser.ParseHiddenFiles("C:\\App\\MainPage.xaml\r\nc:\\app\\mainpage.xaml\nC:\\App\\Styles.xaml\n");
+        Eq("hiddenFiles: dedup count", 2, parsedHidden.Count);
+        Eq("hiddenFiles: first path", @"C:\App\MainPage.xaml", parsedHidden[0]);
+        Eq("hiddenFiles: second path", @"C:\App\Styles.xaml", parsedHidden[1]);
+        var formattedHidden = PreviewSettingsParser.FormatHiddenFiles(new[] { @"C:\App\A.xaml", @"c:\app\a.xaml", @"C:\App\B.xaml" });
+        Eq("hiddenFiles: round-trip", 2, PreviewSettingsParser.ParseHiddenFiles(formattedHidden).Count);
+        var many = new string[PreviewSettingsParser.MaxHiddenFiles + 10];
+        for (int i = 0; i < many.Length; i++) many[i] = $@"C:\App\Page{i}.xaml";
+        var capped = PreviewSettingsParser.ParseHiddenFiles(PreviewSettingsParser.FormatHiddenFiles(many));
+        Eq("hiddenFiles: capped at max", PreviewSettingsParser.MaxHiddenFiles, capped.Count);
+        Eq("hiddenFiles: keeps most recent", $@"C:\App\Page{many.Length - 1}.xaml", capped[capped.Count - 1]);
 
         // Theme: exactly Light | Dark | Default; anything else (including wrong case) is Light.
         Eq("theme: Dark", "Dark", PreviewSettingsParser.NormalizeTheme("Dark"));
