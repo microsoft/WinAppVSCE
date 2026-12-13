@@ -73,6 +73,9 @@ namespace WinUIXamlPreview.Protocol
         private int _faulted;
         private volatile bool _intentionalStop;
 
+        /// <summary>Optional provider returning the host IDE's chrome palette string (set by the VS host).</summary>
+        internal static Func<string?>? IdeChromeProvider { get; set; }
+
         /// <summary>Parent of the per-process matched-host run copies.</summary>
         internal static string RunRoot => RunRootOverride ?? Path.Combine(Path.GetTempPath(), "wsr-v2");
 
@@ -279,6 +282,14 @@ namespace WinUIXamlPreview.Protocol
             // preview themes are applied live in-process via SetTheme on the preview canvas host.
             // Set explicitly so an inherited environment value can never leak in.
             psi.EnvironmentVariables["SURFACE_THEME"] = "Default";
+            // Pass the host IDE's chrome palette so in-surface popovers (Zoom / Size / Properties) and
+            // the floating pill match VS's Dark/Light theme instead of the Windows OS theme.
+            string? ideChrome = null;
+            try { ideChrome = IdeChromeProvider?.Invoke(); } catch { }
+            if (!string.IsNullOrEmpty(ideChrome))
+            {
+                psi.EnvironmentVariables["SURFACE_IDE_CHROME"] = ideChrome;
+            }
             // Only the process holding this secret can drive the surface; it's in the environment, not the
             // command line, so other users can't read it from the process list.
             psi.EnvironmentVariables["SURFACE_AUTH_TOKEN"] = _authToken;

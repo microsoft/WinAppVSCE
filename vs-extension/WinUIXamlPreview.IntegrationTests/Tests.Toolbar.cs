@@ -102,11 +102,11 @@ namespace WinUIXamlPreview.IntegrationTests
                                                          && Rendered(Preview(x, _fx.MainPage)), 60_000);
             });
 
-            Run("Toolbar: Window button shows the preview tool window", () =>
+            Run("Toolbar: Window menu item shows the preview tool window", () =>
             {
                 Fresh();
                 OpenRendered(_fx.MainPage);
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewWindowButton" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewLayoutButton", item = "PreviewWindowButton" });
                 WaitFor("tool window visible", _ => ToolWindowVisible(), 15_000);
                 WaitFor("margin is a strip", x => IsStrip(Margin(x, _fx.MainPage)), 15_000);
             });

@@ -145,6 +145,7 @@ namespace WinUIXamlPreview.UI
 
             // Hand the package ownership of this session so a VS shutdown disposes it (and its surface
             // process) even if this control's tab/margin teardown never fires (T7).
+            SurfaceClient.IdeChromeProvider ??= BuildIdeChromePalette;
             PreviewPackageState.RegisterSession(this);
             SurfaceIdentity.FallbackRequested += OnIdentityFallbackRequested;
             SurfaceClient.IdentityRequired += OnSurfaceIdentityRequired;
@@ -166,6 +167,37 @@ namespace WinUIXamlPreview.UI
         }
 
         private static void OnSurfaceIdentityRequired() => SurfaceIdentity.RequestFallback(Log.Write);
+
+        /// <summary>Serializes Visual Studio's active menu/command-bar colors for Surface.exe chrome.</summary>
+        private static string? BuildIdeChromePalette()
+        {
+            try
+            {
+                var bg = Microsoft.VisualStudio.PlatformUI.VSColorTheme.GetThemedColor(
+                    Microsoft.VisualStudio.PlatformUI.EnvironmentColors.CommandBarMenuBackgroundGradientBeginColorKey);
+                var border = Microsoft.VisualStudio.PlatformUI.VSColorTheme.GetThemedColor(
+                    Microsoft.VisualStudio.PlatformUI.EnvironmentColors.CommandBarMenuBorderColorKey);
+                var input = Microsoft.VisualStudio.PlatformUI.VSColorTheme.GetThemedColor(
+                    Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ComboBoxBackgroundColorKey);
+                var text = Microsoft.VisualStudio.PlatformUI.VSColorTheme.GetThemedColor(
+                    Microsoft.VisualStudio.PlatformUI.EnvironmentColors.CommandBarTextActiveColorKey);
+                var muted = Microsoft.VisualStudio.PlatformUI.VSColorTheme.GetThemedColor(
+                    Microsoft.VisualStudio.PlatformUI.EnvironmentColors.CommandBarTextInactiveColorKey);
+                var hover = Microsoft.VisualStudio.PlatformUI.VSColorTheme.GetThemedColor(
+                    Microsoft.VisualStudio.PlatformUI.EnvironmentColors.CommandBarMenuItemMouseOverColorKey);
+                var accent = Microsoft.VisualStudio.PlatformUI.VSColorTheme.GetThemedColor(
+                    Microsoft.VisualStudio.PlatformUI.EnvironmentColors.CommandBarSelectedColorKey);
+
+                double luminance = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0;
+                string mode = luminance < 0.5 ? "dark" : "light";
+                static string Hex(System.Drawing.Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+                return $"{mode}|bg={Hex(bg)}|border={Hex(border)}|input={Hex(input)}|text={Hex(text)}|muted={Hex(muted)}|hover={Hex(hover)}|accent={Hex(accent)}";
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
         // ---- shared settings sync -------------------------------------------
         //

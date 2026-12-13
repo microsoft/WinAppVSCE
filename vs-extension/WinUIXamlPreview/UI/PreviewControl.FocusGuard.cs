@@ -39,6 +39,7 @@ namespace WinUIXamlPreview.UI
             // Clear the "pressed since last call" bits so only presses from now on count as user intent.
             GetAsyncKeyState(VK_LBUTTON);
             GetAsyncKeyState(VK_RBUTTON);
+            GetAsyncKeyState(VK_MBUTTON);
             _focusGuard.Start();
         }
 
@@ -143,7 +144,9 @@ namespace WinUIXamlPreview.UI
         }
 
         private static bool MouseButtonPressed() =>
-            (GetAsyncKeyState(VK_LBUTTON) & 0x8001) != 0 || (GetAsyncKeyState(VK_RBUTTON) & 0x8001) != 0;
+            (GetAsyncKeyState(VK_LBUTTON) & 0x8001) != 0
+            || (GetAsyncKeyState(VK_RBUTTON) & 0x8001) != 0
+            || (GetAsyncKeyState(VK_MBUTTON) & 0x8001) != 0;
 
         /// <summary>BB VS1: an IDE shortcut typed while the preview had focus. Hand focus back to the editor (or this
         /// pane's VS window) and replay the key there; Esc only returns focus.</summary>
@@ -180,6 +183,7 @@ namespace WinUIXamlPreview.UI
 
         private const int VK_LBUTTON = 0x01;
         private const int VK_RBUTTON = 0x02;
+        private const int VK_MBUTTON = 0x04;
 
         [DllImport("user32.dll")] private static extern IntPtr GetFocus();
         [DllImport("user32.dll")] private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);

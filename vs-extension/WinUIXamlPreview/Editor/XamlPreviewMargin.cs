@@ -177,9 +177,7 @@ namespace WinUIXamlPreview.Editor
         private readonly Border _grip;
         private readonly FrameworkElement _collapsedBar;
         private TextBlock _collapsedLabel = null!;
-        private Button _dockButton = null!;
-        private Button _swapButton = null!;
-        private Button _fullPreviewButton = null!;
+        private Button _layoutButton = null!;
         private PreviewToolbar _toolbar = null!;
         private string? _path;
         private ITextDocument? _textDocument;
@@ -479,29 +477,18 @@ namespace WinUIXamlPreview.Editor
         // ---- toolbar --------------------------------------------------------
         //
         // The shared preview bar (PreviewToolbar) plus the margin-only trailing group:
-        // Full Preview / Dock / Swap Panes / Window / Hide.
+        // Layout dropdown (Split Right/Left/Bottom/Top, Swap Panes, Full Preview, Pop Out) and 1-click Hide.
 
         private FrameworkElement BuildToolbar()
         {
             _toolbar = new PreviewToolbar(_preview, tb =>
             {
-                _fullPreviewButton = tb.MakeButton(FullPreviewMoniker(), FullPreviewLabel(), FullPreviewTooltip(), OnToggleFullPreviewClick, "PreviewFullPreviewToggle", () => _fullPreview);
-                _dockButton = tb.MakeButton(DockMoniker(), DockLabel(), DockTooltip(), OnToggleLayoutClick, "PreviewDockToggle");
-                _swapButton = tb.MakeButton(SwapMoniker(), "Swap Panes", SwapTooltip(), OnSwapPanesClick, "PreviewSwapPanesButton");
+                _layoutButton = tb.MakeMenuButton(LayoutMoniker(), LayoutLabel(), LayoutTooltip(), "PreviewLayoutButton", MakeLayoutMenu());
                 return new List<PreviewToolbar.ToolbarItem>
                 {
                     new PreviewToolbar.ToolbarItem(
-                        _fullPreviewButton,
-                        4, () => tb.MakeOverflowCommand(FullPreviewMoniker(), FullPreviewLabel(), OnToggleFullPreviewClick, "PreviewOverflowFullPreview")),
-                    new PreviewToolbar.ToolbarItem(
-                        _dockButton,
-                        3, () => tb.MakeOverflowCommand(DockMoniker(), DockLabel(), OnToggleLayoutClick, "PreviewOverflowDock")),
-                    new PreviewToolbar.ToolbarItem(
-                        _swapButton,
-                        1, () => tb.MakeOverflowCommand(SwapMoniker(), "Swap Panes", OnSwapPanesClick, "PreviewOverflowSwapPanes")),
-                    new PreviewToolbar.ToolbarItem(
-                        tb.MakeButton(KnownMonikers.NewWindow, "Window", "Move the preview into a separate tool window", OnPopOutClick, "PreviewWindowButton"),
-                        2, () => tb.MakeOverflowCommand(KnownMonikers.NewWindow, "Window", OnPopOutClick, "PreviewOverflowWindow")),
+                        _layoutButton,
+                        2, () => tb.MakeOverflowSubmenu(LayoutMoniker(), "Layout", MakeLayoutMenu(), "PreviewOverflowLayout")),
                     new PreviewToolbar.ToolbarItem(
                         tb.MakeButton(KnownMonikers.Collapse, "Hide", "Collapse this file's preview to a thin strip — click the strip to reopen it", OnHideClick, "PreviewHideButton"),
                         0, null),
@@ -510,25 +497,61 @@ namespace WinUIXamlPreview.Editor
             return _toolbar.Element;
         }
 
-        private string DockTarget() => PreviewSettingsParser.ToggleOrientation(_location).ToString();
+        private ImageMoniker LayoutMoniker() => _fullPreview
+            ? KnownMonikers.FullScreen
+            : PreviewSettingsParser.IsSideDock(_location)
+                ? KnownMonikers.SplitScreenVertically
+                : KnownMonikers.SplitScreenHorizontally;
 
-        private ImageMoniker DockMoniker() => PreviewSettingsParser.IsSideDock(_location) ? KnownMonikers.DockBottom : KnownMonikers.DockRight;
+        private string LayoutLabel() => _fullPreview ? "Full Preview" : $"Split {_location}";
 
-        private string DockLabel() => "Dock " + DockTarget();
+        private string LayoutTooltip() => _fullPreview
+            ? "Layout: Full Preview — choose split position, swap panes, or pop out to a window"
+            : $"Layout: Split {_location} — choose split position, swap panes, full preview, or pop out to a window";
 
-        private string DockTooltip() => $"Move the preview to the {DockTarget().ToLowerInvariant()}";
+        private ContextMenu MakeLayoutMenu()
+        {
+            var menu = PreviewToolbar.ThemeMenu(new ContextMenu());
+            menu.Items.Add(MakeLayoutOption(KnownMonikers.SplitScreenVertically, "Split Right", "PreviewLayoutRight",
+                !_fullPreview && _location == PreviewLocation.Right,
+                (s, e) => ChangeLocation(PreviewLocation.Right, "LayoutRight")));
+            menu.Items.Add(MakeLayoutOption(KnownMonikers.SplitScreenVertically, "Split Left", "PreviewLayoutLeft",
+                !_fullPreview && _location == PreviewLocation.Left,
+                (s, e) => ChangeLocation(PreviewLocation.Left, "LayoutLeft")));
+            menu.Items.Add(MakeLayoutOption(KnownMonikers.SplitScreenHorizontally, "Split Bottom", "PreviewLayoutBottom",
+                !_fullPreview && _location == PreviewLocation.Bottom,
+                (s, e) => ChangeLocation(PreviewLocation.Bottom, "LayoutBottom")));
+            menu.Items.Add(MakeLayoutOption(KnownMonikers.SplitScreenHorizontally, "Split Top", "PreviewLayoutTop",
+                !_fullPreview && _location == PreviewLocation.Top,
+                (s, e) => ChangeLocation(PreviewLocation.Top, "LayoutTop")));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MakeLayoutOption(
+                PreviewSettingsParser.IsSideDock(_location) ? KnownMonikers.FlipHorizontal : KnownMonikers.FlipVertical,
+                "Swap Panes", "PreviewSwapPanesButton", isChecked: false, OnSwapPanesClick));
+            menu.Items.Add(MakeLayoutOption(
+                _fullPreview ? KnownMonikers.ExitFullScreen : KnownMonikers.FullScreen,
+                "Full Preview", "PreviewFullPreviewToggle", isChecked: _fullPreview, OnToggleFullPreviewClick));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MakeLayoutOption(KnownMonikers.NewWindow, "Pop Out to Window", "PreviewWindowButton",
+                isChecked: false, OnPopOutClick));
+            return menu;
+        }
 
-        private ImageMoniker SwapMoniker() => PreviewSettingsParser.IsSideDock(_location) ? KnownMonikers.FlipHorizontal : KnownMonikers.FlipVertical;
-
-        private string SwapTooltip() => $"Swap panes (move preview to the {PreviewSettingsParser.SwapLocation(_location).ToString().ToLowerInvariant()})";
-
-        private ImageMoniker FullPreviewMoniker() => _fullPreview ? KnownMonikers.ExitFullScreen : KnownMonikers.FullScreen;
-
-        private string FullPreviewLabel() => _fullPreview ? "Split View" : "Full Preview";
-
-        private string FullPreviewTooltip() => _fullPreview
-            ? "Return to split XAML and preview view"
-            : "Expand the preview to fill this tab (hides XAML)";
+        private static MenuItem MakeLayoutOption(ImageMoniker moniker, string header, string automationId, bool isChecked, RoutedEventHandler onClick)
+        {
+            var item = new MenuItem
+            {
+                Header = header,
+                IsCheckable = false,
+                IsChecked = isChecked,
+                Icon = isChecked ? null : new CrispImage { Moniker = moniker, Width = 16, Height = 16 },
+            };
+            item.SetResourceReference(Control.ForegroundProperty, EnvironmentColors.CommandBarTextActiveBrushKey);
+            AutomationProperties.SetName(item, header);
+            AutomationProperties.SetAutomationId(item, automationId);
+            item.Click += onClick;
+            return item;
+        }
 
         private void OnPopOutClick(object sender, RoutedEventArgs e)
         {
@@ -1134,11 +1157,6 @@ namespace WinUIXamlPreview.Editor
             });
         }
 
-        private void OnToggleLayoutClick(object sender, RoutedEventArgs e)
-        {
-            ChangeLocation(PreviewSettingsParser.ToggleOrientation(_location), "DockToggle");
-        }
-
         private void OnSwapPanesClick(object sender, RoutedEventArgs e)
         {
             ChangeLocation(PreviewSettingsParser.SwapLocation(_location), "SwapPanes");
@@ -1292,9 +1310,7 @@ namespace WinUIXamlPreview.Editor
             // Rotate the strip label so it reads bottom-to-top in the narrow vertical strip.
             _collapsedLabel.LayoutTransform = side ? new RotateTransform(-90) : Transform.Identity;
 
-            _toolbar.SetButton(_fullPreviewButton, FullPreviewMoniker(), FullPreviewLabel(), FullPreviewTooltip());
-            _toolbar.SetButton(_dockButton, DockMoniker(), DockLabel(), DockTooltip());
-            _toolbar.SetButton(_swapButton, SwapMoniker(), "Swap Panes", SwapTooltip());
+            _toolbar.SetMenuButton(_layoutButton, LayoutMoniker(), LayoutLabel(), LayoutTooltip(), MakeLayoutMenu());
 
             // Detach from the old slot before attaching to the new one: a WPF element can have only one parent.
             foreach (var slot in _slots.Values)

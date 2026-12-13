@@ -201,18 +201,18 @@ namespace WinUIXamlPreview.IntegrationTests
                 }
             });
 
-            Run("Margin: dock toggle moves the preview to the bottom and back", () =>
+            Run("Margin: layout menu moves the preview to the bottom and back", () =>
             {
                 Fresh();
                 OpenRendered(_fx.MainPage);
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewDockToggle" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewLayoutButton", item = "PreviewLayoutBottom" });
                 var s = WaitFor("bottom margin", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Bottom", 30_000);
                 Eq("Bottom", (string?)s["options"]!["location"], "persisted location");
                 s = WaitFor("bottom margin rendered at persisted height (fitted to the editor)", x =>
                     Rendered(Preview(x, _fx.MainPage)) && Margin(x, _fx.MainPage) is JsonObject m
                     && Math.Abs(Num(m["height"]) - Fitted(Num(x["options"]!["bottomHeight"]), Num(m["hostHeight"]), 120)) < 2);
 
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewDockToggle" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewLayoutButton", item = "PreviewLayoutRight" });
                 WaitFor("right margin again", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Right"
                                                   && (string?)x["options"]!["location"] == "Right", 30_000);
                 WaitFor("right margin rendered", x => Rendered(Preview(x, _fx.MainPage)));
@@ -222,26 +222,26 @@ namespace WinUIXamlPreview.IntegrationTests
             {
                 Fresh();
                 OpenRendered(_fx.MainPage);
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewSwapPanesButton" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewLayoutButton", item = "PreviewSwapPanesButton" });
                 var s = WaitFor("left margin rendered", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Left"
                                                           && (string?)x["options"]!["location"] == "Left"
                                                           && Rendered(Preview(x, _fx.MainPage)), 30_000);
                 var lm = Margin(s, _fx.MainPage)!;
                 Assert(lm["surfaceOverflowPx"] == null || Num(lm["surfaceOverflowPx"]) <= 1, $"left overflow: {lm["surfaceOverflowPx"]}");
 
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewDockToggle" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewLayoutButton", item = "PreviewLayoutTop" });
                 s = WaitFor("top margin rendered", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Top"
                                                      && (string?)x["options"]!["location"] == "Top"
                                                      && Rendered(Preview(x, _fx.MainPage)), 30_000);
                 var tm = Margin(s, _fx.MainPage)!;
                 Assert(tm["surfaceOverflowPx"] == null || Num(tm["surfaceOverflowPx"]) <= 1, $"top overflow: {tm["surfaceOverflowPx"]}");
 
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewSwapPanesButton" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewLayoutButton", item = "PreviewSwapPanesButton" });
                 WaitFor("bottom margin rendered", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Bottom"
                                                     && (string?)x["options"]!["location"] == "Bottom"
                                                     && Rendered(Preview(x, _fx.MainPage)), 30_000);
 
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewDockToggle" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewLayoutButton", item = "PreviewLayoutRight" });
                 WaitFor("right margin restored", x => (string?)Margin(x, _fx.MainPage)?["location"] == "Right"
                                                    && Rendered(Preview(x, _fx.MainPage)), 30_000);
             });
@@ -252,7 +252,7 @@ namespace WinUIXamlPreview.IntegrationTests
                 var split = OpenRendered(_fx.MainPage);
                 var splitWidth = Num(Margin(split, _fx.MainPage)!["width"]);
 
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewFullPreviewToggle" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewLayoutButton", item = "PreviewFullPreviewToggle" });
                 var full = WaitFor("full preview rendered", x =>
                     Margin(x, _fx.MainPage) is JsonObject m
                     && m["fullPreview"]?.GetValue<bool>() == true
@@ -263,7 +263,7 @@ namespace WinUIXamlPreview.IntegrationTests
                 Assert(fm["surfaceOverflowPx"] == null || Num(fm["surfaceOverflowPx"]) <= 1, $"full preview overflow: {fm["surfaceOverflowPx"]}");
                 Assert(Num(fm["width"]) > splitWidth + 100, $"full preview width {fm["width"]} should exceed split width {splitWidth}");
 
-                Call("click", new { path = _fx.MainPage, automationId = "PreviewFullPreviewToggle" });
+                Call("menu", new { path = _fx.MainPage, button = "PreviewLayoutButton", item = "PreviewFullPreviewToggle" });
                 WaitFor("split view restored", x =>
                     Margin(x, _fx.MainPage) is JsonObject m
                     && m["fullPreview"]?.GetValue<bool>() == false

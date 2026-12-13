@@ -208,15 +208,46 @@ namespace WinUIXamlPreview.UI
 
         private IntPtr ParentHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if ((uint)msg != ForwardKeyMessage || !_surfaceAlive || lParam != _surfaceHwnd)
+            if ((uint)msg == ForwardKeyMessage)
             {
+                if (!_surfaceAlive || lParam != _surfaceHwnd)
+                {
+                    return IntPtr.Zero;
+                }
+
+                handled = true;
+                var value = wParam.ToInt64();
+                try { ForwardedKey?.Invoke((int)(value & 0xFFFF), (value & ForwardKeySysFlag) != 0); }
+                catch (Exception ex) { Logging.Log.Write("Forwarded key failed: " + ex.Message); }
                 return IntPtr.Zero;
             }
 
-            handled = true;
-            var value = wParam.ToInt64();
-            try { ForwardedKey?.Invoke((int)(value & 0xFFFF), (value & ForwardKeySysFlag) != 0); }
-            catch (Exception ex) { Logging.Log.Write("Forwarded key failed: " + ex.Message); }
+            // Win32 routes WM_MOUSEWHEEL / WM_MOUSEHWHEEL to GetFocus() — which is usually VS's XAML
+            // editor when the user hovers over the preview to zoom (Ctrl+Wheel) or pan (Shift+Wheel / Wheel).
+            // Without cursor-based forwarding, Ctrl+Wheel over the preview zooms the XAML text editor and
+            // Shift+Wheel never reaches the preview surface.
+            if (((uint)msg == NativeMethods.WM_MOUSEWHEEL || (uint)msg == NativeMethods.WM_MOUSEHWHEEL)
+                && _surfaceAlive && _surfaceHwnd != IntPtr.Zero && IsVisible)
+            {
+                long lp = lParam.ToInt64();
+                int x = unchecked((short)(lp & 0xFFFF));
+                int y = unchecked((short)((lp >> 16) & 0xFFFF));
+                var underCursor = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = x, Y = y });
+                if (underCursor != IntPtr.Zero && (underCursor == _surfaceHwnd || NativeMethods.IsChild(_surfaceHwnd, underCursor)))
+                {
+                    // Guard against bounce loops if the surface itself already had focus and DefWindowProc
+                    // bubbled an unhandled wheel message up to this parent HWND: still consume it here so
+                    // it never leaks into the XAML editor, but don't re-post it back to the surface.
+                    var focus = NativeMethods.GetFocus();
+                    bool surfaceHasFocus = focus != IntPtr.Zero && (focus == _surfaceHwnd || NativeMethods.IsChild(_surfaceHwnd, focus));
+                    if (!surfaceHasFocus)
+                    {
+                        NativeMethods.PostMessage(underCursor, (uint)msg, wParam, lParam);
+                    }
+                    handled = true;
+                }
+            }
+
             return IntPtr.Zero;
         }
 
@@ -317,10 +348,17 @@ namespace WinUIXamlPreview.UI
         public const int SW_SHOWNA = 8; // show without activating: the editor keeps focus
         public const uint WM_KEYDOWN = 0x0100;
         public const uint WM_SYSKEYDOWN = 0x0104;
+        public const uint WM_MOUSEWHEEL = 0x020A;
+        public const uint WM_MOUSEHWHEEL = 0x020E;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT { public int X; public int Y; }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessage(string lpString);
         [DllImport("user32.dll")] public static extern IntPtr GetFocus();
         [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+        [DllImport("user32.dll")] public static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
         [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 

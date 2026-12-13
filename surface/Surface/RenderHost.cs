@@ -1259,6 +1259,7 @@ internal sealed class RenderHost
             design.PropsRefreshed += OnDesignPropsRefreshed;
             design.ViewStateChanged += OnDesignViewStateChanged;
             design.CanvasSizeRequested += OnDesignCanvasSizeRequested;
+            design.FocusRequested += OnDesignFocusRequested;
 
             // Flicker-free re-host: mount the new surface ON TOP of the previous one (inside a persistent stage
             // grid), invisible, let it lay out + fit/zoom, then reveal it and drop the old one. Replacing
@@ -1304,6 +1305,7 @@ internal sealed class RenderHost
                 replaced.SelectionChanged -= OnDesignSelectionChanged;
                 replaced.PropsRefreshed -= OnDesignPropsRefreshed;
                 replaced.CanvasSizeRequested -= OnDesignCanvasSizeRequested;
+                replaced.FocusRequested -= OnDesignFocusRequested;
                 replaced.Detach();
             }
             if (staged)
@@ -1698,7 +1700,36 @@ internal sealed class RenderHost
         return sb.ToString();
     }
 
+    private void OnDesignFocusRequested()
+    {
+        if (_renderHwnd == IntPtr.Zero)
+        {
+            return;
+        }
+        // Only grab Win32 focus when embedded as a WS_CHILD inside the IDE; floating/popup windows handle activation themselves.
+        long style = GetWindowLongPtr(_renderHwnd, GWL_STYLE).ToInt64();
+        if ((style & WS_CHILD) == 0)
+        {
+            return;
+        }
+        var current = GetFocus();
+        if (current == _renderHwnd || (current != IntPtr.Zero && IsChild(_renderHwnd, current)))
+        {
+            return;
+        }
+        SetFocus(_renderHwnd);
+    }
+
     // ---- Win32 / DWM interop -------------------------------------------------
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetFocus();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);

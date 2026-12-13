@@ -121,6 +121,9 @@ internal sealed class PreviewSurface
     /// <summary>Raised (on the UI thread) when the user picks a canvas size preset, custom size, or orientation flip from the bottom-left pill. (0, 0) = Auto.</summary>
     public event Action<double, double>? CanvasSizeRequested;
 
+    /// <summary>Raised on any pointer press inside the preview artboard so the host can transfer Win32 focus.</summary>
+    public event Action? FocusRequested;
+
     public PreviewSurface(FrameworkElement contentHost, Color letterbox, (double w, double h)? sizeOverride = null)
     {
         _contentHost = contentHost;
@@ -296,6 +299,13 @@ internal sealed class PreviewSurface
         _scroll.LayoutUpdated += OnScrollLayoutUpdated; // extent/layout changes (zoom, resize, banner, new content)
         _scroll.Loaded += (_, _) => { if (!_zoomInitialized) { InitializeZoom(); } };
         _inputOverlay.PointerWheelChanged += OnOverlayWheel;
+        _artboard.PointerWheelChanged += OnOverlayWheel;
+        // In Interact mode, WinUI's ScrollViewer intercepts Shift+Wheel as vertical scroll instead of
+        // panning horizontally. Handle Shift+Wheel on _board before _scroll consumes it.
+        _board.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnInteractShiftWheel), false);
+        // Clicking anywhere on the preview artboard (Select mode, Interact mode, or bottom pill) transfers
+        // Win32 keyboard focus to the preview HWND so Space+drag and keyboard shortcuts work immediately.
+        _artboard.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => FocusRequested?.Invoke()), true);
         // Any user scroll ends a pending BB-069 restore so it never fights the user.
         _scroll.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => CancelRestore()), true);
         _scroll.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => CancelRestore()), true);
@@ -415,11 +425,12 @@ internal sealed class PreviewSurface
 
     private Border BuildZoomBar()
     {
+        var p = IdeChrome;
         _zoomLabel = new TextBlock
         {
             Text = "100%",
             FontSize = 11,
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Foreground = new SolidColorBrush(p.Text),
             VerticalAlignment = VerticalAlignment.Center,
             TextAlignment = TextAlignment.Center,
         };
@@ -436,43 +447,44 @@ internal sealed class PreviewSurface
             Content = _zoomLabel,
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(4, 0, 4, 0),
-            MinWidth = 42,
-            MinHeight = 0,
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(5, 2, 5, 2),
+            MinWidth = 40,
+            MinHeight = 22,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        AttachChromeHover(labelBtn);
         ToolTipService.SetToolTip(labelBtn, "Zoom presets & custom percentage");
         AutomationProperties.SetName(labelBtn, "Zoom level");
         AutomationProperties.SetAutomationId(labelBtn, "PreviewZoomLabel");
         labelBtn.Click += (_, _) => ShowZoomFlyout(labelBtn);
 
+        var dividerBrush = new SolidColorBrush(p.Border);
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
         panel.Children.Add(outBtn);
         panel.Children.Add(labelBtn);
         panel.Children.Add(inBtn);
-        panel.Children.Add(new Border { Width = 1, Height = 14, Margin = new Thickness(4, 0, 4, 0), Background = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)) });
+        panel.Children.Add(new Border { Width = 1, Height = 14, Margin = new Thickness(4, 0, 4, 0), Background = dividerBrush });
         panel.Children.Add(fitBtn);
 
         var dimsText = ZoomMath.FormatDimensions(_canvasW, _canvasH);
         if (!string.IsNullOrEmpty(dimsText))
         {
-            panel.Children.Add(new Border { Width = 1, Height = 14, Margin = new Thickness(4, 0, 4, 0), Background = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)) });
+            panel.Children.Add(new Border { Width = 1, Height = 14, Margin = new Thickness(4, 0, 4, 0), Background = dividerBrush });
 
             var sizePanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             sizePanel.Children.Add(new TextBlock
             {
                 Text = dimsText,
                 FontSize = 11,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-                Opacity = 0.90,
+                Foreground = new SolidColorBrush(p.Text),
                 VerticalAlignment = VerticalAlignment.Center,
             });
             sizePanel.Children.Add(new FontIcon
             {
                 Glyph = "\uE70D",
                 FontSize = 8,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-                Opacity = 0.72,
+                Foreground = new SolidColorBrush(p.Muted),
                 VerticalAlignment = VerticalAlignment.Center,
             });
 
@@ -481,11 +493,13 @@ internal sealed class PreviewSurface
                 Content = sizePanel,
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(5, 0, 5, 0),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(5, 2, 5, 2),
                 MinWidth = 0,
-                MinHeight = 0,
+                MinHeight = 22,
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            AttachChromeHover(sizeBtn);
             ToolTipService.SetToolTip(sizeBtn, $"Canvas size: {CanvasSizeDescription()} — click to pick a preset or custom size");
             AutomationProperties.SetName(sizeBtn, $"Canvas size {dimsText}");
             AutomationProperties.SetAutomationId(sizeBtn, "PreviewCanvasDimensions");
@@ -500,11 +514,13 @@ internal sealed class PreviewSurface
             }
         }
 
+        // Solid opaque VS-matched surface so bright artboard controls never bleed through the pill.
         return new Border
         {
+            RequestedTheme = FlyoutElementTheme,
             Child = panel,
-            Background = new SolidColorBrush(Color.FromArgb(0xC8, 0x2B, 0x2B, 0x2B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+            Background = new SolidColorBrush(p.Surface),
+            BorderBrush = new SolidColorBrush(p.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(3, 2, 3, 2),
@@ -555,30 +571,77 @@ internal sealed class PreviewSurface
     }
 
     // Embedded WS_CHILD HWNDs cannot compose WinUI 3's default acrylic FlyoutPresenter background,
-    // which turns Flyouts transparent. Paint an explicit solid background + border on both the presenter
-    // and inner wrapper so every flyout stays crisp and opaque across WinAppSDK versions.
-    private static bool IsDarkTheme => Application.Current?.RequestedTheme == ApplicationTheme.Dark;
+    // which turns Flyouts transparent. Paint an explicit solid VS-matched background + border on both
+    // the presenter and inner wrapper, and force RequestedTheme to match the host IDE (not the Windows
+    // OS theme, since Surface.exe runs with SURFACE_THEME=Default).
+    private readonly record struct IdeChromePalette(
+        bool IsDark, Color Surface, Color Border, Color Input, Color Text, Color Muted, Color Hover, Color Accent);
 
-    private static Color FlyoutSurfaceColor =>
-        IsDarkTheme ? Color.FromArgb(0xFF, 0x2B, 0x2B, 0x2B) : Color.FromArgb(0xFF, 0xF9, 0xF9, 0xF9);
+    private static readonly IdeChromePalette IdeChrome = LoadIdeChromePalette();
 
-    private static Color FlyoutBorderColor =>
-        IsDarkTheme ? Color.FromArgb(0xFF, 0x4A, 0x4A, 0x4A) : Color.FromArgb(0xFF, 0xCC, 0xCC, 0xCC);
+    private static ElementTheme FlyoutElementTheme => IdeChrome.IsDark ? ElementTheme.Dark : ElementTheme.Light;
 
-    private static Color FlyoutInputBgColor =>
-        IsDarkTheme ? Color.FromArgb(0xFF, 0x1F, 0x1F, 0x1F) : Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+    private static IdeChromePalette LoadIdeChromePalette()
+    {
+        bool isDark = Application.Current?.RequestedTheme == ApplicationTheme.Dark;
+        string? raw = Environment.GetEnvironmentVariable("SURFACE_IDE_CHROME");
+        var map = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
 
-    private static Color FlyoutTextColor =>
-        IsDarkTheme ? Color.FromArgb(0xFF, 0xF3, 0xF3, 0xF3) : Color.FromArgb(0xFF, 0x1B, 0x1B, 0x1B);
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            foreach (string part in raw.Split('|', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part.Equals("dark", StringComparison.OrdinalIgnoreCase)) { isDark = true; continue; }
+                if (part.Equals("light", StringComparison.OrdinalIgnoreCase)) { isDark = false; continue; }
+                int eq = part.IndexOf('=');
+                if (eq > 0 && TryParseHexColor(part[(eq + 1)..], out Color c))
+                {
+                    map[part[..eq]] = c;
+                }
+            }
+        }
+
+        Color Get(string key, Color darkFallback, Color lightFallback) =>
+            map.TryGetValue(key, out Color c) ? c : (isDark ? darkFallback : lightFallback);
+
+        return new IdeChromePalette(
+            IsDark: isDark,
+            Surface: Get("bg", Color.FromArgb(0xFF, 0x25, 0x25, 0x26), Color.FromArgb(0xFF, 0xF5, 0xF5, 0xF5)),
+            Border: Get("border", Color.FromArgb(0xFF, 0x3F, 0x3F, 0x46), Color.FromArgb(0xFF, 0xCC, 0xCC, 0xCC)),
+            Input: Get("input", Color.FromArgb(0xFF, 0x1E, 0x1E, 0x1E), Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)),
+            Text: Get("text", Color.FromArgb(0xFF, 0xF1, 0xF1, 0xF1), Color.FromArgb(0xFF, 0x1E, 0x1E, 0x1E)),
+            Muted: Get("muted", Color.FromArgb(0xFF, 0x9E, 0x9E, 0x9E), Color.FromArgb(0xFF, 0x6E, 0x6E, 0x6E)),
+            Hover: Get("hover", Color.FromArgb(0xFF, 0x3E, 0x3E, 0x40), Color.FromArgb(0xFF, 0xE5, 0xE5, 0xE5)),
+            Accent: Get("accent", Color.FromArgb(0xFF, 0x00, 0x7A, 0xCC), Color.FromArgb(0xFF, 0x00, 0x5F, 0xB8)));
+    }
+
+    private static bool TryParseHexColor(string hex, out Color color)
+    {
+        color = default;
+        if (string.IsNullOrEmpty(hex) || hex[0] != '#' || hex.Length != 7)
+        {
+            return false;
+        }
+        if (byte.TryParse(hex.AsSpan(1, 2), System.Globalization.NumberStyles.HexNumber, null, out byte r) &&
+            byte.TryParse(hex.AsSpan(3, 2), System.Globalization.NumberStyles.HexNumber, null, out byte g) &&
+            byte.TryParse(hex.AsSpan(5, 2), System.Globalization.NumberStyles.HexNumber, null, out byte b))
+        {
+            color = Color.FromArgb(0xFF, r, g, b);
+            return true;
+        }
+        return false;
+    }
 
     private static Style BuildOpaqueFlyoutPresenterStyle()
     {
+        var p = IdeChrome;
         var style = new Style(typeof(FlyoutPresenter));
         style.Setters.Add(new Setter(FrameworkElement.TagProperty, SurfaceFlyoutTag));
-        style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(FlyoutSurfaceColor)));
-        style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(FlyoutBorderColor)));
+        style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, FlyoutElementTheme));
+        style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(p.Surface)));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(p.Border)));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
-        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(6)));
+        style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(4)));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
         style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 0.0));
         style.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 0.0));
@@ -588,39 +651,80 @@ internal sealed class PreviewSurface
     private static Border WrapOpaqueFlyoutBody(UIElement child) => new()
     {
         Tag = SurfaceFlyoutTag,
+        RequestedTheme = FlyoutElementTheme,
         Child = child,
-        Background = new SolidColorBrush(FlyoutSurfaceColor),
-        CornerRadius = new CornerRadius(6),
-        Padding = new Thickness(8),
+        Background = new SolidColorBrush(IdeChrome.Surface),
+        CornerRadius = new CornerRadius(4),
+        Padding = new Thickness(6),
     };
+
+    private static void AttachChromeHover(Button button, Brush? resting = null)
+    {
+        var idle = resting ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var hover = new SolidColorBrush(IdeChrome.Hover);
+        button.PointerEntered += (_, _) => { if (button.IsEnabled) { button.Background = hover; } };
+        button.PointerExited += (_, _) => button.Background = idle;
+    }
 
     private static TextBox MakeFlyoutInput(string text, string placeholder, string name, string automationId, double width = double.NaN)
     {
+        var p = IdeChrome;
         var tb = new TextBox
         {
+            RequestedTheme = FlyoutElementTheme,
             Text = text,
             PlaceholderText = placeholder,
             FontSize = 12,
-            MinHeight = 28,
-            Padding = new Thickness(6, 4, 6, 4),
-            Background = new SolidColorBrush(FlyoutInputBgColor),
-            Foreground = new SolidColorBrush(FlyoutTextColor),
-            BorderBrush = new SolidColorBrush(FlyoutBorderColor),
+            MinWidth = 0,
+            MinHeight = 24,
+            Height = 24,
+            Padding = new Thickness(6, 2, 6, 2),
+            CornerRadius = new CornerRadius(3),
+            IsSpellCheckEnabled = false,
+            Background = new SolidColorBrush(p.Input),
+            Foreground = new SolidColorBrush(p.Text),
+            BorderBrush = new SolidColorBrush(p.Border),
         };
         if (!double.IsNaN(width))
         {
             tb.Width = width;
         }
+        // Collapse WinUI's built-in "DeleteButton" (×) inside narrow numeric inputs so values like
+        // "1024" never clip to "024".
+        tb.Loaded += OnFlyoutInputLoaded;
         AutomationProperties.SetName(tb, name);
         AutomationProperties.SetAutomationId(tb, automationId);
         return tb;
+    }
+
+    private static void OnFlyoutInputLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not DependencyObject root) { return; }
+        var queue = new Queue<DependencyObject>();
+        queue.Enqueue(root);
+        while (queue.Count > 0)
+        {
+            var cur = queue.Dequeue();
+            if (cur is Button b && b.Name == "DeleteButton")
+            {
+                b.Visibility = Visibility.Collapsed;
+                b.IsTabStop = false;
+                return;
+            }
+            int count = VisualTreeHelper.GetChildrenCount(cur);
+            for (int i = 0; i < count; i++)
+            {
+                queue.Enqueue(VisualTreeHelper.GetChild(cur, i));
+            }
+        }
     }
 
     private static readonly double[] ZoomPresets = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0 };
 
     private void ShowZoomFlyout(FrameworkElement anchor)
     {
-        var body = new StackPanel { Spacing = 2, MinWidth = 148 };
+        var p = IdeChrome;
+        var body = new StackPanel { Spacing = 1, MinWidth = 140 };
 
         var inputRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
         inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -653,10 +757,9 @@ internal sealed class PreviewSurface
         var pct = new TextBlock
         {
             Text = "%",
-            FontSize = 12,
-            Foreground = new SolidColorBrush(FlyoutTextColor),
-            Opacity = 0.75,
-            Margin = new Thickness(6, 0, 2, 0),
+            FontSize = 11,
+            Foreground = new SolidColorBrush(p.Muted),
+            Margin = new Thickness(5, 0, 2, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
         Grid.SetColumn(pct, 1);
@@ -665,14 +768,14 @@ internal sealed class PreviewSurface
         inputRow.Children.Add(pct);
         body.Children.Add(inputRow);
 
-        body.Children.Add(MakeFlyoutOptionButton("Fit to view", isCurrent: _fitMode, enabled: true, onClick: () =>
+        body.Children.Add(MakeFlyoutOptionButton("Fit to view", null, isCurrent: _fitMode, enabled: true, onClick: () =>
         {
             ApplyFit();
             _zoomFlyout.Hide();
         }));
 
         bool canFitSelection = _designMode && _selected != null && !_selectedHidden;
-        body.Children.Add(MakeFlyoutOptionButton("Fit selection", isCurrent: false, enabled: canFitSelection, onClick: () =>
+        body.Children.Add(MakeFlyoutOptionButton("Fit selection", null, isCurrent: false, enabled: canFitSelection, onClick: () =>
         {
             FitSelection();
             _zoomFlyout.Hide();
@@ -681,8 +784,9 @@ internal sealed class PreviewSurface
         body.Children.Add(new Border
         {
             Height = 1,
-            Margin = new Thickness(0, 4, 0, 4),
-            Background = new SolidColorBrush(Color.FromArgb(0x30, 0x80, 0x80, 0x80)),
+            Margin = new Thickness(2, 3, 2, 3),
+            Background = new SolidColorBrush(p.Border),
+            Opacity = 0.65,
         });
 
         double currentZoom = _scroll.ZoomFactor;
@@ -690,7 +794,7 @@ internal sealed class PreviewSurface
         {
             double z = preset;
             bool isCurrent = !_fitMode && Math.Abs(currentZoom - z) < 0.01;
-            body.Children.Add(MakeFlyoutOptionButton($"{Math.Round(z * 100):0}%", isCurrent, enabled: true, onClick: () =>
+            body.Children.Add(MakeFlyoutOptionButton($"{Math.Round(z * 100):0}%", null, isCurrent, enabled: true, onClick: () =>
             {
                 Point? pt = Math.Abs(z - 1.0) < 0.001 ? new Point(0, 0) : null;
                 ChangeZoom(z, pt, keepFit: false);
@@ -706,7 +810,8 @@ internal sealed class PreviewSurface
 
     private void ShowSizeFlyout(FrameworkElement anchor)
     {
-        var body = new StackPanel { Spacing = 2, MinWidth = 196 };
+        var p = IdeChrome;
+        var body = new StackPanel { Spacing = 1, MinWidth = 176 };
 
         var inputRow = new StackPanel
         {
@@ -715,8 +820,8 @@ internal sealed class PreviewSurface
             Margin = new Thickness(0, 0, 0, 4),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var wInput = MakeFlyoutInput($"{Math.Round(_canvasW):0}", "W", "Canvas width (DIP)", "PreviewCanvasWidthInput", width: 64);
-        var hInput = MakeFlyoutInput($"{Math.Round(_canvasH):0}", "H", "Canvas height (DIP)", "PreviewCanvasHeightInput", width: 64);
+        var wInput = MakeFlyoutInput($"{Math.Round(_canvasW):0}", "W", "Canvas width (DIP)", "PreviewCanvasWidthInput", width: 56);
+        var hInput = MakeFlyoutInput($"{Math.Round(_canvasH):0}", "H", "Canvas height (DIP)", "PreviewCanvasHeightInput", width: 56);
 
         void ApplyCustomSize()
         {
@@ -744,14 +849,24 @@ internal sealed class PreviewSurface
         wInput.KeyDown += onKey;
         hInput.KeyDown += onKey;
 
+        var applyBg = new SolidColorBrush(p.Input);
         var applyBtn = new Button
         {
-            Content = "Set",
-            FontSize = 11,
-            MinHeight = 28,
-            Padding = new Thickness(8, 2, 8, 2),
+            RequestedTheme = FlyoutElementTheme,
+            Content = new FontIcon { Glyph = "\uE73E", FontSize = 11, Foreground = new SolidColorBrush(p.Text) },
+            Width = 26,
+            Height = 24,
+            MinWidth = 26,
+            MinHeight = 24,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(3),
+            Background = applyBg,
+            BorderBrush = new SolidColorBrush(p.Border),
+            BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        AttachChromeHover(applyBtn, applyBg);
+        ToolTipService.SetToolTip(applyBtn, "Apply custom size (Enter)");
         AutomationProperties.SetName(applyBtn, "Apply custom canvas size");
         applyBtn.Click += (_, _) => ApplyCustomSize();
 
@@ -759,29 +874,20 @@ internal sealed class PreviewSurface
         inputRow.Children.Add(new TextBlock
         {
             Text = "\u00d7",
-            FontSize = 12,
-            Foreground = new SolidColorBrush(FlyoutTextColor),
-            Opacity = 0.75,
+            FontSize = 11,
+            Foreground = new SolidColorBrush(p.Muted),
             VerticalAlignment = VerticalAlignment.Center,
         });
         inputRow.Children.Add(hInput);
         inputRow.Children.Add(applyBtn);
         body.Children.Add(inputRow);
 
-        if (CanFlipCanvasOrientation())
-        {
-            body.Children.Add(MakeFlyoutOptionButton(FlipCanvasLabel(), isCurrent: false, enabled: true, onClick: () =>
-            {
-                _sizeFlyout.Hide();
-                CanvasSizeRequested?.Invoke(_canvasH, _canvasW);
-            }));
-        }
-
         body.Children.Add(new Border
         {
             Height = 1,
-            Margin = new Thickness(0, 4, 0, 4),
-            Background = new SolidColorBrush(Color.FromArgb(0x30, 0x80, 0x80, 0x80)),
+            Margin = new Thickness(2, 3, 2, 3),
+            Background = new SolidColorBrush(p.Border),
+            Opacity = 0.65,
         });
 
         foreach (var preset in CanvasSizePresets)
@@ -790,9 +896,9 @@ internal sealed class PreviewSurface
             bool isCurrent = isAuto
                 ? _sizeOverride is null
                 : _sizeOverride is { } o && Math.Abs(o.w - preset.W) < 0.5 && Math.Abs(o.h - preset.H) < 0.5;
-            string label = isAuto ? preset.Name : $"{preset.Name}  ({preset.W:0}\u00d7{preset.H:0})";
+            string? detail = isAuto ? null : $"{preset.W:0}\u00d7{preset.H:0}";
             double pw = preset.W, ph = preset.H;
-            body.Children.Add(MakeFlyoutOptionButton(label, isCurrent, enabled: true, onClick: () =>
+            body.Children.Add(MakeFlyoutOptionButton(preset.Name, detail, isCurrent, enabled: true, onClick: () =>
             {
                 _sizeFlyout.Hide();
                 CanvasSizeRequested?.Invoke(pw, ph);
@@ -805,21 +911,70 @@ internal sealed class PreviewSurface
         wInput.SelectAll();
     }
 
-    private static Button MakeFlyoutOptionButton(string label, bool isCurrent, bool enabled, Action onClick)
+    private static Button MakeFlyoutOptionButton(string label, string? detail, bool isCurrent, bool enabled, Action onClick)
     {
-        var b = new Button
+        var p = IdeChrome;
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        if (!string.IsNullOrEmpty(detail))
         {
-            Content = isCurrent ? "\u2713  " + label : "    " + label,
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        }
+
+        if (isCurrent)
+        {
+            var check = new FontIcon
+            {
+                Glyph = "\uE73E",
+                FontSize = 10,
+                Foreground = new SolidColorBrush(p.Text),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(check, 0);
+            row.Children.Add(check);
+        }
+
+        var nameBlock = new TextBlock
+        {
+            Text = label,
             FontSize = 12,
             FontWeight = isCurrent ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = new SolidColorBrush(FlyoutTextColor),
+            Foreground = new SolidColorBrush(enabled ? p.Text : p.Muted),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(nameBlock, 1);
+        row.Children.Add(nameBlock);
+
+        if (!string.IsNullOrEmpty(detail))
+        {
+            var detailBlock = new TextBlock
+            {
+                Text = detail,
+                FontSize = 11,
+                Foreground = new SolidColorBrush(p.Muted),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right,
+            };
+            Grid.SetColumn(detailBlock, 2);
+            row.Children.Add(detailBlock);
+        }
+
+        var b = new Button
+        {
+            RequestedTheme = FlyoutElementTheme,
+            Content = row,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(6, 4, 8, 4),
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(6, 3, 6, 3),
+            MinHeight = 24,
             IsEnabled = enabled,
         };
+        AttachChromeHover(b);
+        AutomationProperties.SetName(b, string.IsNullOrEmpty(detail) ? label : $"{label} {detail}");
         b.Click += (_, _) => onClick();
         return b;
     }
@@ -850,15 +1005,17 @@ internal sealed class PreviewSurface
     {
         var b = new Button
         {
-            Content = new FontIcon { Glyph = glyph, FontSize = 12 },
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            Content = new FontIcon { Glyph = glyph, FontSize = 11 },
+            Foreground = new SolidColorBrush(IdeChrome.Text),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(6, 2, 6, 2),
-            MinWidth = 0,
-            MinHeight = 0,
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(5, 2, 5, 2),
+            MinWidth = 22,
+            MinHeight = 22,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        AttachChromeHover(b);
         ToolTipService.SetToolTip(b, tooltip);
         AutomationProperties.SetName(b, tooltip);
         AutomationProperties.SetAutomationId(b, automationId);
@@ -1044,14 +1201,44 @@ internal sealed class PreviewSurface
         catch (Exception ex) { App.Log("ReflowSelectionChrome failed: " + ex.Message); }
     }
 
+    private const int VK_SHIFT = 0x10;
+    private const int VK_CONTROL = 0x11;
+    private const int VK_SPACE = 0x20;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    private static bool IsAsyncKeyDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    private void OnInteractShiftWheel(object sender, PointerRoutedEventArgs e)
+    {
+        if (_designMode || e.Handled) { return; }
+        var pp = e.GetCurrentPoint(_scroll);
+        int delta = pp.Properties.MouseWheelDelta;
+        if (delta == 0 || pp.Properties.IsHorizontalMouseWheel) { return; }
+        bool ctrl = (e.KeyModifiers & VirtualKeyModifiers.Control) != 0 || IsAsyncKeyDown(VK_CONTROL);
+        bool shift = (e.KeyModifiers & VirtualKeyModifiers.Shift) != 0 || IsAsyncKeyDown(VK_SHIFT);
+        if (ctrl || !shift || _scroll.ScrollableWidth <= 0) { return; }
+
+        CancelRestore();
+        double nextX = Math.Clamp(_scroll.HorizontalOffset - delta, 0, Math.Max(0, _scroll.ScrollableWidth));
+        _scroll.ChangeView(nextX, null, null, true);
+        e.Handled = true;
+    }
+
     private void OnOverlayWheel(object sender, PointerRoutedEventArgs e)
     {
+        if (e.Handled) { return; }
         CancelRestore();
         var pp = e.GetCurrentPoint(_scroll);
         int delta = pp.Properties.MouseWheelDelta;
         if (delta == 0) { return; }
         var mods = e.KeyModifiers;
-        if ((mods & VirtualKeyModifiers.Control) != 0)
+        // Check GetAsyncKeyState in addition to e.KeyModifiers: wheel events forwarded from VS while
+        // the editor still owns Win32 focus may arrive before the surface thread updates thread-local state.
+        bool ctrl = (mods & VirtualKeyModifiers.Control) != 0 || IsAsyncKeyDown(VK_CONTROL);
+        bool shift = (mods & VirtualKeyModifiers.Shift) != 0 || IsAsyncKeyDown(VK_SHIFT);
+        if (ctrl)
         {
             double step = delta > 0 ? 1.15 : 1.0 / 1.15;
             ChangeZoom(_scroll.ZoomFactor * step, pp.Position, keepFit: false);
@@ -1059,16 +1246,19 @@ internal sealed class PreviewSurface
         else if (pp.Properties.IsHorizontalMouseWheel)
         {
             // Horizontal trackpad/tilt wheel: positive delta scrolls right.
-            _scroll.ChangeView(_scroll.HorizontalOffset + delta, null, null, true);
+            double nextX = Math.Clamp(_scroll.HorizontalOffset + delta, 0, Math.Max(0, _scroll.ScrollableWidth));
+            _scroll.ChangeView(nextX, null, null, true);
         }
-        else if ((mods & VirtualKeyModifiers.Shift) != 0 || (_scroll.ScrollableHeight <= 0 && _scroll.ScrollableWidth > 0))
+        else if (shift || (_scroll.ScrollableHeight <= 0 && _scroll.ScrollableWidth > 0))
         {
-            // BB-030: with only horizontal overflow, the plain wheel scrolls sideways instead of doing nothing.
-            _scroll.ChangeView(_scroll.HorizontalOffset - delta, null, null, true);
+            // BB-030: Shift+wheel (or plain wheel with only horizontal overflow) scrolls sideways.
+            double nextX = Math.Clamp(_scroll.HorizontalOffset - delta, 0, Math.Max(0, _scroll.ScrollableWidth));
+            _scroll.ChangeView(nextX, null, null, true);
         }
         else
         {
-            _scroll.ChangeView(null, _scroll.VerticalOffset - delta, null, true);
+            double nextY = Math.Clamp(_scroll.VerticalOffset - delta, 0, Math.Max(0, _scroll.ScrollableHeight));
+            _scroll.ChangeView(null, nextY, null, true);
         }
         e.Handled = true;
     }
@@ -1138,6 +1328,7 @@ internal sealed class PreviewSurface
     }
 
     private static bool IsSpaceHeld() =>
+        IsAsyncKeyDown(VK_SPACE) ||
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Space)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 

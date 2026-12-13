@@ -15,6 +15,9 @@ namespace WinUIXamlPreview.Editor
     /// </summary>
     internal sealed class PreviewToggleButton : Button
     {
+        public static readonly DependencyProperty IsToggledProperty = DependencyProperty.Register(
+            nameof(IsToggled), typeof(bool), typeof(PreviewToggleButton), new PropertyMetadata(false));
+
         private readonly Func<bool> _isOn;
         private bool _lastOn;
 
@@ -22,6 +25,13 @@ namespace WinUIXamlPreview.Editor
         {
             _isOn = isOn;
             _lastOn = isOn();
+            IsToggled = _lastOn;
+        }
+
+        public bool IsToggled
+        {
+            get => (bool)GetValue(IsToggledProperty);
+            private set => SetValue(IsToggledProperty, value);
         }
 
         internal bool IsOn => _isOn();
@@ -30,6 +40,7 @@ namespace WinUIXamlPreview.Editor
         internal void RefreshState()
         {
             var on = IsOn;
+            IsToggled = on;
             if (on == _lastOn)
             {
                 return;

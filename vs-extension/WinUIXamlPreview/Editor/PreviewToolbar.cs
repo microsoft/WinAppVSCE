@@ -38,7 +38,7 @@ namespace WinUIXamlPreview.Editor
         private PreviewMenuButton? _overflowButton;
         private readonly List<List<ToolbarItem>> _toolbarGroups = new List<List<ToolbarItem>>();
         private readonly List<FrameworkElement> _toolbarSeparators = new List<FrameworkElement>();
-        private bool _compactLabels;
+        private bool _compactLabels = true;
         private int _toolbarLevel = -1;
         private bool _suppressToolbarLayout;
 
@@ -195,8 +195,8 @@ namespace WinUIXamlPreview.Editor
 
         private bool _toolbarLayoutPending;
 
-        // Progressive narrow-width layout: drop the title, then the button labels (icon + tooltip), then move
-        // buttons into the "⋯" overflow menu least-used first. Picks the first level whose buttons fit.
+        // Progressive narrow-width layout: toolbar buttons are icon-only (with rich tooltips and UIA names)
+        // by default; drop the title first, then move buttons into the "⋯" overflow menu least-used first.
         private void UpdateToolbarLayout()
         {
             if (_suppressToolbarLayout || _toolbarBar == null || _toolbarButtons == null || _toolbarTitle == null)
@@ -217,8 +217,8 @@ namespace WinUIXamlPreview.Editor
             for (; ; level++)
             {
                 var showTitle = level == 0;
-                var overflowCount = Math.Max(0, level - 2);
-                ApplyToolbarState(showTitle, showLabels: level <= 1, overflowCount);
+                var overflowCount = Math.Max(0, level - 1);
+                ApplyToolbarState(showTitle, showLabels: false, overflowCount);
                 if (overflowCount >= MaxOverflowRank)
                 {
                     break;
@@ -240,7 +240,7 @@ namespace WinUIXamlPreview.Editor
             if (level != _toolbarLevel)
             {
                 _toolbarLevel = level;
-                Log.Write($"Toolbar layout: width={available:0} level={level} (0 full, 1 no title, 2 icons only, 3+ overflow).");
+                Log.Write($"Toolbar layout: width={available:0} level={level} (0 title+icons, 1 icons only, 2+ overflow).");
             }
             RefreshOverflowMenu();
         }
@@ -396,7 +396,7 @@ namespace WinUIXamlPreview.Editor
             return item;
         }
 
-        private MenuItem MakeOverflowSubmenu(ImageMoniker moniker, string header, ContextMenu source, string automationId)
+        internal MenuItem MakeOverflowSubmenu(ImageMoniker moniker, string header, ContextMenu source, string automationId)
         {
             var item = new MenuItem
             {
@@ -444,6 +444,11 @@ namespace WinUIXamlPreview.Editor
             border.AppendChild(content);
             template.VisualTree = border;
 
+            var toggled = new Trigger { Property = PreviewToggleButton.IsToggledProperty, Value = true };
+            toggled.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarSelectedBrushKey), "Bd"));
+            toggled.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarSelectedBorderBrushKey), "Bd"));
+            template.Triggers.Add(toggled);
+
             var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
             hover.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarHoverBrushKey), "Bd"));
             hover.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(EnvironmentColors.CommandBarMenuBorderBrushKey), "Bd"));
@@ -475,7 +480,7 @@ namespace WinUIXamlPreview.Editor
             var b = isOn != null ? new PreviewToggleButton(isOn) : new Button();
             b.Style = FlatButtonStyle;
             b.ToolTip = tooltip;
-            b.Padding = new Thickness(6, 1, 8, 1);
+            b.Padding = new Thickness(5, 2, 5, 2);
             b.Margin = new Thickness(0, 3, 2, 3);
             b.MinWidth = 0;
             b.Cursor = Cursors.Hand;
@@ -511,6 +516,7 @@ namespace WinUIXamlPreview.Editor
                     FontSize = 11,
                     Margin = new Thickness(5, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
+                    Visibility = Visibility.Collapsed,
                     Tag = ButtonLabelTag,
                 };
                 if (!inheritForeground)
@@ -607,13 +613,13 @@ namespace WinUIXamlPreview.Editor
 
         private static readonly string[] ThemeOptions = { "Light", "Dark", "Default" };
 
-        private Button MakeMenuButton(ImageMoniker moniker, string label, string tooltip, string automationId, ContextMenu menu)
+        internal Button MakeMenuButton(ImageMoniker moniker, string label, string tooltip, string automationId, ContextMenu menu)
         {
             var b = new PreviewMenuButton
             {
                 Style = FlatButtonStyle,
                 ToolTip = tooltip,
-                Padding = new Thickness(6, 1, 6, 1),
+                Padding = new Thickness(5, 2, 4, 2),
                 Margin = new Thickness(0, 3, 2, 3),
                 MinWidth = 0,
                 Cursor = Cursors.Hand,
@@ -634,7 +640,7 @@ namespace WinUIXamlPreview.Editor
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             panel.Children.Add(new CrispImage { Moniker = moniker, Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center });
-            var tb = new TextBlock { Text = label, FontSize = 11, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Tag = ButtonLabelTag };
+            var tb = new TextBlock { Text = label, FontSize = 11, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Tag = ButtonLabelTag };
             tb.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
             panel.Children.Add(tb);
             var caret = new TextBlock { Text = "\u25BE", FontSize = 9, Margin = new Thickness(4, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -921,7 +927,7 @@ namespace WinUIXamlPreview.Editor
         }
 
         // Updates a dropdown button's icon + label + UIA Name + tooltip + menu (with refreshed checks).
-        private void SetMenuButton(Button? b, ImageMoniker moniker, string label, string tooltip, ContextMenu menu)
+        internal void SetMenuButton(Button? b, ImageMoniker moniker, string label, string tooltip, ContextMenu menu)
         {
             if (b == null) { return; }
             if (!TryUpdateButtonContentInPlace(b, moniker, label))
@@ -1096,7 +1102,7 @@ namespace WinUIXamlPreview.Editor
                 Style = SegmentedButtonStyle,
                 GroupName = groupName,
                 ToolTip = tooltip,
-                Padding = new Thickness(6, 0, 7, 0),
+                Padding = new Thickness(5, 1, 5, 1),
                 MinWidth = 0,
                 Cursor = Cursors.Hand,
                 VerticalAlignment = VerticalAlignment.Center,
