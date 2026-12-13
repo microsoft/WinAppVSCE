@@ -74,6 +74,8 @@ internal sealed class PreviewSurface
     private readonly Flyout _propsFlyout;
     private readonly Flyout _zoomFlyout;
     private readonly Flyout _sizeFlyout;
+    private EventHandler<object>? _zoomFlyoutClosed;
+    private EventHandler<object>? _sizeFlyoutClosed;
     private readonly FrameworkElement _contentHost; // the preview canvas — the hit-test subtree
 
     private readonly Rectangle _selectRect;
@@ -335,6 +337,8 @@ internal sealed class PreviewSurface
         _contentHost.LayoutUpdated -= OnContentHostLayoutUpdated;
         _artboard.SizeChanged -= OnArtboardSizeChanged;
         _scroll.ViewChanged -= OnScrollViewChanged;
+        if (_zoomFlyoutClosed != null) { _zoomFlyout.Closed -= _zoomFlyoutClosed; _zoomFlyoutClosed = null; }
+        if (_sizeFlyoutClosed != null) { _sizeFlyout.Closed -= _sizeFlyoutClosed; _sizeFlyoutClosed = null; }
         try { _propsFlyout.Hide(); } catch { }
         try { _zoomFlyout.Hide(); } catch { }
         try { _sizeFlyout.Hide(); } catch { }
@@ -454,7 +458,7 @@ internal sealed class PreviewSurface
             VerticalAlignment = VerticalAlignment.Center,
         };
         AttachChromeHover(labelBtn);
-        ToolTipService.SetToolTip(labelBtn, "Zoom presets & custom percentage");
+        ToolTipService.SetToolTip(labelBtn, "Zoom level");
         AutomationProperties.SetName(labelBtn, "Zoom level");
         AutomationProperties.SetAutomationId(labelBtn, "PreviewZoomLabel");
         labelBtn.Click += (_, _) => ShowZoomFlyout(labelBtn);
@@ -500,7 +504,7 @@ internal sealed class PreviewSurface
                 VerticalAlignment = VerticalAlignment.Center,
             };
             AttachChromeHover(sizeBtn);
-            ToolTipService.SetToolTip(sizeBtn, $"Canvas size: {CanvasSizeDescription()} — click to pick a preset or custom size");
+            ToolTipService.SetToolTip(sizeBtn, $"Canvas size: {CanvasSizeDescription()}");
             AutomationProperties.SetName(sizeBtn, $"Canvas size {dimsText}");
             AutomationProperties.SetAutomationId(sizeBtn, "PreviewCanvasDimensions");
             sizeBtn.Click += (_, _) => ShowSizeFlyout(sizeBtn);
@@ -548,8 +552,7 @@ internal sealed class PreviewSurface
         return $"Flip to {target} ({Math.Round(_canvasH):0}\u00d7{Math.Round(_canvasW):0})";
     }
 
-    private string FlipCanvasTooltip() =>
-        $"{FlipCanvasLabel()} — swap preview width and height";
+    private string FlipCanvasTooltip() => FlipCanvasLabel();
 
     private string CanvasSizeDescription()
     {
@@ -730,24 +733,47 @@ internal sealed class PreviewSurface
         inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var initialText = $"{Math.Round(_scroll.ZoomFactor * 100):0}";
         var input = MakeFlyoutInput(
-            $"{Math.Round(_scroll.ZoomFactor * 100):0}",
+            initialText,
             "Zoom %",
             "Custom zoom percentage",
             "PreviewZoomCustomInput");
+        bool commitHandled = false;
+
+        bool TryCommitZoom()
+        {
+            if (!ZoomMath.TryParseZoomPercent(input.Text, MinZoom, MaxZoom, out double factor))
+            {
+                return false;
+            }
+            commitHandled = true;
+            ChangeZoom(factor, null, keepFit: false);
+            return true;
+        }
+
+        body.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Escape)
+            {
+                commitHandled = true;
+                _zoomFlyout.Hide();
+                e.Handled = true;
+            }
+        };
         input.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Enter)
             {
-                if (ZoomMath.TryParseZoomPercent(input.Text, MinZoom, MaxZoom, out double factor))
+                if (TryCommitZoom())
                 {
-                    ChangeZoom(factor, null, keepFit: false);
                     _zoomFlyout.Hide();
                 }
                 e.Handled = true;
             }
             else if (e.Key == VirtualKey.Escape)
             {
+                commitHandled = true;
                 _zoomFlyout.Hide();
                 e.Handled = true;
             }
@@ -770,6 +796,7 @@ internal sealed class PreviewSurface
 
         body.Children.Add(MakeFlyoutOptionButton("Fit to view", null, isCurrent: _fitMode, enabled: true, onClick: () =>
         {
+            commitHandled = true;
             ApplyFit();
             _zoomFlyout.Hide();
         }));
@@ -777,6 +804,7 @@ internal sealed class PreviewSurface
         bool canFitSelection = _designMode && _selected != null && !_selectedHidden;
         body.Children.Add(MakeFlyoutOptionButton("Fit selection", null, isCurrent: false, enabled: canFitSelection, onClick: () =>
         {
+            commitHandled = true;
             FitSelection();
             _zoomFlyout.Hide();
         }));
@@ -796,11 +824,31 @@ internal sealed class PreviewSurface
             bool isCurrent = !_fitMode && Math.Abs(currentZoom - z) < 0.01;
             body.Children.Add(MakeFlyoutOptionButton($"{Math.Round(z * 100):0}%", null, isCurrent, enabled: true, onClick: () =>
             {
+                commitHandled = true;
                 Point? pt = Math.Abs(z - 1.0) < 0.001 ? new Point(0, 0) : null;
                 ChangeZoom(z, pt, keepFit: false);
                 _zoomFlyout.Hide();
             }));
         }
+
+        if (_zoomFlyoutClosed != null)
+        {
+            _zoomFlyout.Closed -= _zoomFlyoutClosed;
+            _zoomFlyoutClosed = null;
+        }
+        _zoomFlyoutClosed = (_, _) =>
+        {
+            if (_zoomFlyoutClosed != null)
+            {
+                _zoomFlyout.Closed -= _zoomFlyoutClosed;
+                _zoomFlyoutClosed = null;
+            }
+            if (!commitHandled && !string.Equals(input.Text.Trim(), initialText, StringComparison.Ordinal))
+            {
+                TryCommitZoom();
+            }
+        };
+        _zoomFlyout.Closed += _zoomFlyoutClosed;
 
         _zoomFlyout.Content = WrapOpaqueFlyoutBody(body);
         _zoomFlyout.ShowAt(anchor);
@@ -813,35 +861,53 @@ internal sealed class PreviewSurface
         var p = IdeChrome;
         var body = new StackPanel { Spacing = 1, MinWidth = 176 };
 
-        var inputRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 4,
-            Margin = new Thickness(0, 0, 0, 4),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var wInput = MakeFlyoutInput($"{Math.Round(_canvasW):0}", "W", "Canvas width (DIP)", "PreviewCanvasWidthInput", width: 56);
-        var hInput = MakeFlyoutInput($"{Math.Round(_canvasH):0}", "H", "Canvas height (DIP)", "PreviewCanvasHeightInput", width: 56);
+        var inputRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        void ApplyCustomSize()
+        var initialW = $"{Math.Round(_canvasW):0}";
+        var initialH = $"{Math.Round(_canvasH):0}";
+        var wInput = MakeFlyoutInput(initialW, "W", "Canvas width (DIP)", "PreviewCanvasWidthInput");
+        var hInput = MakeFlyoutInput(initialH, "H", "Canvas height (DIP)", "PreviewCanvasHeightInput");
+        bool commitHandled = false;
+
+        bool TryCommitSize(bool hideFlyout)
         {
-            if (ZoomMath.TryParseCanvasDimension(wInput.Text, out double w) &&
-                ZoomMath.TryParseCanvasDimension(hInput.Text, out double h))
+            if (!ZoomMath.TryParseCanvasDimension(wInput.Text, out double w) ||
+                !ZoomMath.TryParseCanvasDimension(hInput.Text, out double h))
+            {
+                return false;
+            }
+            commitHandled = true;
+            if (hideFlyout)
             {
                 _sizeFlyout.Hide();
-                CanvasSizeRequested?.Invoke(w, h);
             }
+            CanvasSizeRequested?.Invoke(w, h);
+            return true;
         }
+
+        body.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Escape)
+            {
+                commitHandled = true;
+                _sizeFlyout.Hide();
+                e.Handled = true;
+            }
+        };
 
         KeyEventHandler onKey = (_, e) =>
         {
             if (e.Key == VirtualKey.Enter)
             {
-                ApplyCustomSize();
+                TryCommitSize(hideFlyout: true);
                 e.Handled = true;
             }
             else if (e.Key == VirtualKey.Escape)
             {
+                commitHandled = true;
                 _sizeFlyout.Hide();
                 e.Handled = true;
             }
@@ -849,37 +915,20 @@ internal sealed class PreviewSurface
         wInput.KeyDown += onKey;
         hInput.KeyDown += onKey;
 
-        var applyBg = new SolidColorBrush(p.Input);
-        var applyBtn = new Button
-        {
-            RequestedTheme = FlyoutElementTheme,
-            Content = new FontIcon { Glyph = "\uE73E", FontSize = 11, Foreground = new SolidColorBrush(p.Text) },
-            Width = 26,
-            Height = 24,
-            MinWidth = 26,
-            MinHeight = 24,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(3),
-            Background = applyBg,
-            BorderBrush = new SolidColorBrush(p.Border),
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        AttachChromeHover(applyBtn, applyBg);
-        ToolTipService.SetToolTip(applyBtn, "Apply custom size (Enter)");
-        AutomationProperties.SetName(applyBtn, "Apply custom canvas size");
-        applyBtn.Click += (_, _) => ApplyCustomSize();
-
-        inputRow.Children.Add(wInput);
-        inputRow.Children.Add(new TextBlock
+        var times = new TextBlock
         {
             Text = "\u00d7",
             FontSize = 11,
             Foreground = new SolidColorBrush(p.Muted),
+            Margin = new Thickness(6, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center,
-        });
+        };
+        Grid.SetColumn(wInput, 0);
+        Grid.SetColumn(times, 1);
+        Grid.SetColumn(hInput, 2);
+        inputRow.Children.Add(wInput);
+        inputRow.Children.Add(times);
         inputRow.Children.Add(hInput);
-        inputRow.Children.Add(applyBtn);
         body.Children.Add(inputRow);
 
         body.Children.Add(new Border
@@ -900,10 +949,32 @@ internal sealed class PreviewSurface
             double pw = preset.W, ph = preset.H;
             body.Children.Add(MakeFlyoutOptionButton(preset.Name, detail, isCurrent, enabled: true, onClick: () =>
             {
+                commitHandled = true;
                 _sizeFlyout.Hide();
                 CanvasSizeRequested?.Invoke(pw, ph);
             }));
         }
+
+        if (_sizeFlyoutClosed != null)
+        {
+            _sizeFlyout.Closed -= _sizeFlyoutClosed;
+            _sizeFlyoutClosed = null;
+        }
+        _sizeFlyoutClosed = (_, _) =>
+        {
+            if (_sizeFlyoutClosed != null)
+            {
+                _sizeFlyout.Closed -= _sizeFlyoutClosed;
+                _sizeFlyoutClosed = null;
+            }
+            bool dirty = !string.Equals(wInput.Text.Trim(), initialW, StringComparison.Ordinal) ||
+                         !string.Equals(hInput.Text.Trim(), initialH, StringComparison.Ordinal);
+            if (!commitHandled && dirty)
+            {
+                TryCommitSize(hideFlyout: false);
+            }
+        };
+        _sizeFlyout.Closed += _sizeFlyoutClosed;
 
         _sizeFlyout.Content = WrapOpaqueFlyoutBody(body);
         _sizeFlyout.ShowAt(anchor);

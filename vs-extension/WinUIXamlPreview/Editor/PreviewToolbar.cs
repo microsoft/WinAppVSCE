@@ -122,7 +122,7 @@ namespace WinUIXamlPreview.Editor
             };
 
             var modeSwitch = BuildModeSwitch();
-            var properties = MakeButton(KnownMonikers.Property, "Properties", "Show the design-time Properties panel", OnPropertiesClick, "PreviewPropertiesButton");
+            var properties = MakeButton(KnownMonikers.Property, "Properties", "Properties", OnPropertiesClick, "PreviewPropertiesButton");
             _themeButton = MakeMenuButton(KnownMonikers.DarkTheme, ThemeLabel(), ThemeTooltip(), "PreviewThemeButton", BuildThemeMenu());
             _dtdButton = MakeButton(DtdMoniker(), DtdLabel(), DtdTooltip(), OnToggleDtdClick, "PreviewDtdToggle", () => PreviewOptions.DesignTimeData);
 
@@ -316,7 +316,7 @@ namespace WinUIXamlPreview.Editor
             var b = new PreviewMenuButton
             {
                 Style = FlatButtonStyle,
-                ToolTip = "More preview options (Reload, Canvas size)",
+                ToolTip = "More options",
                 Padding = new Thickness(6, 1, 6, 1),
                 Margin = new Thickness(0, 3, 2, 3),
                 MinWidth = 0,
@@ -833,8 +833,7 @@ namespace WinUIXamlPreview.Editor
 
         private static string ThemeLabel() => PreviewOptions.Theme;
 
-        private static string ThemeTooltip() =>
-            $"Preview theme: {PreviewOptions.Theme}. Click to preview the page under Light, Dark, or Default (Windows) theme. Default uses the Windows app theme when the preview starts.";
+        private static string ThemeTooltip() => $"Theme: {ThemeHeader(PreviewOptions.Theme)}";
 
         // BB-037: "Default" alone doesn't say what it follows.
         private static string ThemeHeader(string theme) => theme == "Default" ? "Default (Windows)" : theme;
@@ -963,11 +962,11 @@ namespace WinUIXamlPreview.Editor
 
         private static string DtdLabel() => PreviewOptions.DesignTimeData ? "Sample data: On" : "Sample data: Off";
 
-        private static ImageMoniker DtdMoniker() => KnownMonikers.Table;
+        private static ImageMoniker DtdMoniker() => KnownMonikers.Database;
 
         private static string DtdTooltip() => PreviewOptions.DesignTimeData
-            ? "Sample data is ON: x:Bind text shows placeholders and bound lists show sample rows. Click to turn it off."
-            : "Sample data is OFF: x:Bind values are left empty. Click to turn it on.";
+            ? "Sample data: On \u2014 placeholder text and rows for x:Bind"
+            : "Sample data: Off \u2014 placeholder text and rows for x:Bind";
 
         private void OnToggleDtdClick(object sender, RoutedEventArgs e)
         {
@@ -1059,13 +1058,13 @@ namespace WinUIXamlPreview.Editor
             var groupName = "PreviewMode_" + Guid.NewGuid().ToString("N");
             _selectModeButton = MakeModeSegment(
                 KnownMonikers.Select, "Select",
-                "Select mode — click an element in the preview to select and inspect it",
+                "Select \u2014 inspect elements in Properties",
                 "PreviewSelectModeButton", groupName, designMode: true);
             _selectModeButton.Margin = new Thickness(0, 0, 1, 0);
 
             _interactModeButton = MakeModeSegment(
                 KnownMonikers.Cursor, "Interact",
-                "Interact mode — clicks and typing go directly to the live preview",
+                "Interact \u2014 send clicks and typing to the preview",
                 "PreviewInteractModeButton", groupName, designMode: false);
 
             SyncModeButtons();

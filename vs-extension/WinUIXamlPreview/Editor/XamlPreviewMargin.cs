@@ -178,6 +178,7 @@ namespace WinUIXamlPreview.Editor
         private readonly FrameworkElement _collapsedBar;
         private TextBlock _collapsedLabel = null!;
         private Button _layoutButton = null!;
+        private Button _hideButton = null!;
         private PreviewToolbar _toolbar = null!;
         private string? _path;
         private ITextDocument? _textDocument;
@@ -484,18 +485,27 @@ namespace WinUIXamlPreview.Editor
             _toolbar = new PreviewToolbar(_preview, tb =>
             {
                 _layoutButton = tb.MakeMenuButton(LayoutMoniker(), LayoutLabel(), LayoutTooltip(), "PreviewLayoutButton", MakeLayoutMenu());
+                _hideButton = tb.MakeButton(HideMoniker(), "Hide", "Hide preview", OnHideClick, "PreviewHideButton");
                 return new List<PreviewToolbar.ToolbarItem>
                 {
                     new PreviewToolbar.ToolbarItem(
                         _layoutButton,
                         2, () => tb.MakeOverflowSubmenu(LayoutMoniker(), "Layout", MakeLayoutMenu(), "PreviewOverflowLayout")),
                     new PreviewToolbar.ToolbarItem(
-                        tb.MakeButton(KnownMonikers.Collapse, "Hide", "Collapse this file's preview to a thin strip — click the strip to reopen it", OnHideClick, "PreviewHideButton"),
+                        _hideButton,
                         0, null),
                 };
             });
             return _toolbar.Element;
         }
+
+        private ImageMoniker HideMoniker() => _location switch
+        {
+            PreviewLocation.Left => KnownMonikers.CollapseLeft,
+            PreviewLocation.Top => KnownMonikers.CollapseUp,
+            PreviewLocation.Bottom => KnownMonikers.ExpandDown,
+            _ => KnownMonikers.ExpandRight,
+        };
 
         private ImageMoniker LayoutMoniker() => _fullPreview
             ? KnownMonikers.FullScreen
@@ -506,8 +516,8 @@ namespace WinUIXamlPreview.Editor
         private string LayoutLabel() => _fullPreview ? "Full Preview" : $"Split {_location}";
 
         private string LayoutTooltip() => _fullPreview
-            ? "Layout: Full Preview — choose split position, swap panes, or pop out to a window"
-            : $"Layout: Split {_location} — choose split position, swap panes, full preview, or pop out to a window";
+            ? "Layout: Full Preview"
+            : $"Layout: Split {_location}";
 
         private ContextMenu MakeLayoutMenu()
         {
@@ -815,7 +825,7 @@ namespace WinUIXamlPreview.Editor
             {
                 Style = CollapsedBarButtonStyle,
                 Content = label,
-                ToolTip = "Show the WinUI preview",
+                ToolTip = "Show WinUI Preview",
                 Cursor = Cursors.Hand,
                 Padding = new Thickness(2),
             });
@@ -1311,6 +1321,7 @@ namespace WinUIXamlPreview.Editor
             _collapsedLabel.LayoutTransform = side ? new RotateTransform(-90) : Transform.Identity;
 
             _toolbar.SetMenuButton(_layoutButton, LayoutMoniker(), LayoutLabel(), LayoutTooltip(), MakeLayoutMenu());
+            _toolbar.SetButton(_hideButton, HideMoniker(), "Hide", "Hide preview");
 
             // Detach from the old slot before attaching to the new one: a WPF element can have only one parent.
             foreach (var slot in _slots.Values)
