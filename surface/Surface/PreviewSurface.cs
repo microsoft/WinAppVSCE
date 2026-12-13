@@ -63,15 +63,13 @@ internal sealed class PreviewSurface
     private readonly Grid _artboard;
     private readonly Canvas _adornerCanvas;
     private readonly Border _inputOverlay;
-    private readonly Canvas _chromeCanvas; // hit-testable previewer chrome (selection tag) above the input overlay
-    private readonly Border _selectionTag; // accent chip at the selection's top-left: type + name + dims + props icon
+    private readonly Canvas _chromeCanvas; // click-through previewer chrome (selection tag) above the input overlay
+    private readonly Border _selectionTag; // accent chip at the selection's top-left: type + name + dims
     private readonly TextBlock _tagType;
     private readonly TextBlock _tagName;
     private readonly TextBlock _tagSize;
     private readonly TextBlock? _tagHidden;
     private bool _selectedHidden;
-    private readonly Button _propsButton;
-    private readonly Flyout _propsFlyout;
     private readonly Flyout _zoomFlyout;
     private readonly Flyout _sizeFlyout;
     private EventHandler<object>? _zoomFlyoutClosed;
@@ -86,7 +84,6 @@ internal sealed class PreviewSurface
     private int _nextId = 1;
 
     private FrameworkElement? _selected;
-    private DesignSelectionPayload? _selectedPayload;
     // The deepest authored element under the cursor for the current click sequence. Re-clicking the SAME spot
     // (leaf unchanged) walks the selection one level UP instead of re-picking the leaf — see PickForClick.
     private FrameworkElement? _walkLeaf;
@@ -199,16 +196,12 @@ internal sealed class PreviewSurface
         _inputOverlay.PointerReleased += EndPan;
         _inputOverlay.PointerCaptureLost += (_, _) => _panStart = null;
 
-        // Previewer chrome that must be clickable (the selection tag) rides on its own canvas above the input
-        // overlay. A Canvas with no Background is hit-transparent except where its children are, so clicks that
-        // miss the tag still fall through to the overlay's selection hit-test.
         var flyoutStyle = BuildOpaqueFlyoutPresenterStyle();
-        _propsFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom, FlyoutPresenterStyle = flyoutStyle };
         _zoomFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top, FlyoutPresenterStyle = flyoutStyle };
         _sizeFlyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top, FlyoutPresenterStyle = flyoutStyle };
 
-        // Selection tag: a compact accent chip at the selection's top-left showing the element TYPE, (if set)
-        // x:Name, and DIP dimensions (W×H), plus a small gear icon button that opens the property flyout.
+        // Selection tag: a compact click-through accent chip at the selection's top-left showing the element
+        // TYPE, (if set) x:Name, and DIP dimensions (W×H). Properties live in the VS Properties tool window.
         _tagType = new TextBlock
         {
             FontSize = 11,
@@ -233,24 +226,6 @@ internal sealed class PreviewSurface
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed,
         };
-        ToolTipService.SetToolTip(_tagSize, "Element layout size (DIP)");
-        _propsButton = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE713", FontSize = 12 }, // Setting (gear) = "properties"
-            Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-            Padding = new Thickness(4, 0, 4, 0),
-            MinWidth = 0,
-            MinHeight = 0,
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTipService.SetToolTip(_propsButton, "Properties");
-        // Make the gear/properties button UIA-addressable (D6): screen readers announce it and automation can
-        // click it by name/id. Without these the button is an unnamed glyph Button (no accessible name).
-        AutomationProperties.SetName(_propsButton, "Properties");
-        AutomationProperties.SetAutomationId(_propsButton, "DesignPropertiesButton");
-        _propsButton.Click += (_, _) => ShowPropsFlyout();
 
         var tagPanel = new StackPanel
         {
@@ -271,20 +246,19 @@ internal sealed class PreviewSurface
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed,
         };
-        ToolTipService.SetToolTip(_tagHidden, "This element isn't currently rendered (collapsed, in an overflow menu, or in a closed flyout).");
         tagPanel.Children.Add(_tagHidden);
-        tagPanel.Children.Add(_propsButton);
 
         _selectionTag = new Border
         {
             Background = new SolidColorBrush(AccentColor),
             CornerRadius = new CornerRadius(3),
-            Padding = new Thickness(6, 1, 2, 1),
+            Padding = new Thickness(6, 1, 6, 1),
             Child = tagPanel,
             Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
         };
 
-        _chromeCanvas = new Canvas();
+        _chromeCanvas = new Canvas { IsHitTestVisible = false };
         _chromeCanvas.Children.Add(_selectionTag);
 
         _artboard = new Grid { Background = new SolidColorBrush(letterbox) };
@@ -339,7 +313,6 @@ internal sealed class PreviewSurface
         _scroll.ViewChanged -= OnScrollViewChanged;
         if (_zoomFlyoutClosed != null) { _zoomFlyout.Closed -= _zoomFlyoutClosed; _zoomFlyoutClosed = null; }
         if (_sizeFlyoutClosed != null) { _sizeFlyout.Closed -= _sizeFlyoutClosed; _sizeFlyoutClosed = null; }
-        try { _propsFlyout.Hide(); } catch { }
         try { _zoomFlyout.Hide(); } catch { }
         try { _sizeFlyout.Hide(); } catch { }
     }
@@ -368,8 +341,7 @@ internal sealed class PreviewSurface
         }
 
         return fp.Content is not null &&
-            (ReferenceEquals(fp.Content, _propsFlyout.Content) ||
-             ReferenceEquals(fp.Content, _zoomFlyout.Content) ||
+            (ReferenceEquals(fp.Content, _zoomFlyout.Content) ||
              ReferenceEquals(fp.Content, _sizeFlyout.Content));
     }
 
@@ -1371,7 +1343,6 @@ internal sealed class PreviewSurface
             ClearAdorner();
             _hoverOutline.Visibility = Visibility.Collapsed;
             _selected = null;
-            _selectedPayload = null;
             _walkLeaf = null;
         }
     }
@@ -1467,7 +1438,6 @@ internal sealed class PreviewSurface
         if (hit is null)
         {
             _selected = null;
-            _selectedPayload = null;
             ClearAdorner();
             return false;
         }
@@ -1492,7 +1462,6 @@ internal sealed class PreviewSurface
         try
         {
             var payload = BuildPayload(hit, bounds);
-            _selectedPayload = payload;
             UpdateSelectionTag(payload);
             PositionSelectionTag(bounds);
             SelectionChanged?.Invoke(payload);
@@ -1548,7 +1517,6 @@ internal sealed class PreviewSurface
             {
                 var bounds = DrawAdorner(fe);
                 var payload = BuildPayload(fe, bounds);
-                _selectedPayload = payload;
                 UpdateSelectionTag(payload);
                 PositionSelectionTag(bounds);
                 PropsRefreshed?.Invoke(payload);
@@ -1613,7 +1581,6 @@ internal sealed class PreviewSurface
             var payload = BuildPayload(fe, bounds);
             if (isSelected)
             {
-                _selectedPayload = payload;
                 UpdateSelectionTag(payload);
                 PositionSelectionTag(bounds);
             }
@@ -2213,7 +2180,7 @@ internal sealed class PreviewSurface
         return chain.Count == 0 ? null : chain[chain.Count - 1];
     }
 
-    // ---- selection tag + properties flyout inside the previewer (#1, #4) ----
+    // ---- selection tag inside the previewer (#1, #4) -----------------------
 
     /// <summary>Sets the selection tag's type/name/size text from the current selection payload.</summary>
     private void UpdateSelectionTag(DesignSelectionPayload p)
@@ -2262,120 +2229,6 @@ internal sealed class PreviewSurface
         {
             App.Log("PositionSelectionTag failed: " + ex.Message);
         }
-    }
-
-    private void ShowPropsFlyout()
-    {
-        if (_selectedPayload is null)
-        {
-            return;
-        }
-
-        try
-        {
-            _propsFlyout.Content = WrapOpaqueFlyoutBody(BuildPropsFlyoutContent(_selectedPayload));
-            _propsFlyout.ShowAt(_propsButton);
-        }
-        catch (Exception ex)
-        {
-            App.Log("ShowPropsFlyout failed: " + ex.Message);
-        }
-    }
-
-    private static FrameworkElement BuildPropsFlyoutContent(DesignSelectionPayload p)
-    {
-        // One grid for every row so the name column auto-sizes to the longest property name (no collisions
-        // with values), with a fixed gutter. Values trim within the remaining width and are selectable.
-        var grid = new Grid { ColumnSpacing = 20, RowSpacing = 6, MinWidth = 280, MaxWidth = 420, Padding = new Thickness(0, 0, 16, 0) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        int rowIndex = 0;
-        void AddRow(FrameworkElement el, int column, int columnSpan = 1)
-        {
-            Grid.SetRow(el, rowIndex);
-            Grid.SetColumn(el, column);
-            Grid.SetColumnSpan(el, columnSpan);
-            grid.Children.Add(el);
-        }
-
-        void NextRow()
-        {
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            rowIndex = grid.RowDefinitions.Count - 1;
-        }
-
-        NextRow();
-        var header = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 0, 4) };
-        header.Children.Add(new TextBlock { Text = p.TypeName, FontSize = 16, FontWeight = FontWeights.SemiBold });
-        header.Children.Add(new TextBlock
-        {
-            Text = string.IsNullOrEmpty(p.Name) ? "(unnamed)" : p.Name,
-            FontSize = 12,
-            Opacity = 0.6,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-        AddRow(header, 0, 2);
-
-        if (p.Props.Count == 0)
-        {
-            NextRow();
-            AddRow(new TextBlock { Text = "No inspectable properties.", Opacity = 0.6, FontSize = 12 }, 0, 2);
-        }
-
-        string? lastCategory = null;
-        foreach (var pr in p.Props) // PreviewInspector returns rows already grouped/sorted by category
-        {
-            if (!string.Equals(pr.Category, lastCategory, StringComparison.Ordinal))
-            {
-                bool first = lastCategory is null;
-                lastCategory = pr.Category;
-                NextRow();
-                var section = new StackPanel { Spacing = 8, Margin = new Thickness(0, first ? 4 : 8, 0, 2) };
-                if (!first)
-                {
-                    section.Children.Add(new Border
-                    {
-                        Height = 1,
-                        Background = new SolidColorBrush(Microsoft.UI.Colors.Gray),
-                        Opacity = 0.35,
-                    });
-                }
-
-                section.Children.Add(new TextBlock
-                {
-                    Text = pr.Category,
-                    FontSize = 13,
-                    FontWeight = FontWeights.Bold,
-                });
-                AddRow(section, 0, 2);
-            }
-
-            NextRow();
-            AddRow(new TextBlock { Text = pr.Name, FontSize = 12, Opacity = 0.7 }, 0);
-            var value = new TextBlock
-            {
-                Text = pr.Value,
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                IsTextSelectionEnabled = true,
-            };
-            if (!string.IsNullOrEmpty(pr.Value))
-            {
-                ToolTipService.SetToolTip(value, pr.Value);
-            }
-
-            AddRow(value, 1);
-        }
-
-        return new ScrollViewer
-        {
-            Content = grid,
-            MaxHeight = 460,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
     }
 
     private Rect BoundsOf(FrameworkElement fe)
