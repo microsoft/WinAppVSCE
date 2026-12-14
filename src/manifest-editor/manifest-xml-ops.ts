@@ -17,6 +17,7 @@ import {
     findTagEnd,
     detectIndent,
     getCapabilityElementInfo,
+    useDocumentUapPrefix,
 } from './xml-utils';
 
 import type {
@@ -73,7 +74,7 @@ function expandSelfClosingElement(xml: string, localName: string): string {
     const pattern = new RegExp(`(<(?:[\\w.-]+:)?${escapeRegex(localName)}\\b[^>]*)\\s*/>`);
     const match = pattern.exec(xml);
     if (!match) { return xml; }
-    const tagName = match[0].match(/<([a-zA-Z0-9:]+)/)?.[1] ?? localName;
+    const tagName = match[0].match(/<([\w.:-]+)/)?.[1] ?? localName;
     const indent = detectIndent(xml, match.index);
     return xml.substring(0, match.index)
         + match[1] + '>\n'
@@ -657,7 +658,7 @@ export function setShowNameOnTiles(xmlText: string, appIndex: number, tiles: str
             showNameXml += showOnIndent + `<uap:ShowOn Tile="${tile}" />\n`;
         }
         showNameXml += childIndent + '</uap:ShowNameOnTiles>\n';
-        const newDt = dtIndent + '<uap:DefaultTile>\n' + showNameXml + dtIndent + '</uap:DefaultTile>\n';
+        const newDt = useDocumentUapPrefix(dtIndent + '<uap:DefaultTile>\n' + showNameXml + dtIndent + '</uap:DefaultTile>\n', xml);
         // Insert before the line containing </VisualElements>
         const closeAbsPos = veStart + veCloseMatch.index;
         let lineStart = closeAbsPos;
@@ -695,7 +696,7 @@ export function setShowNameOnTiles(xmlText: string, appIndex: number, tiles: str
     for (const tile of tiles) {
         showNameXml += showOnIndent + `<uap:ShowOn Tile="${tile}" />\n`;
     }
-    showNameXml += childIndent + '</uap:ShowNameOnTiles>';
+    showNameXml = useDocumentUapPrefix(showNameXml + childIndent + '</uap:ShowNameOnTiles>', xml);
 
     if (showNameMatch) {
         // Replace existing ShowNameOnTiles — match includes leading [ \t]* and trailing \s*

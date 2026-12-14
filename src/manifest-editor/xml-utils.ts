@@ -553,6 +553,13 @@ export function getCapabilityElementInfo(capability: string): { elementName: str
 }
 
 /** Build the XML string for a new child element inside VisualElements. */
+/** Rewrite generated `uap:` tags to the prefix the document binds to the uap namespace. */
+export function useDocumentUapPrefix(fragment: string, xmlText: string): string {
+    const match = new RegExp(`xmlns:([^\\s=:"'<>/]+)\\s*=\\s*(["'])${escapeRegex(NS.uap)}\\2`).exec(xmlText);
+    if (!match || match[1] === 'uap') { return fragment; }
+    return fragment.replace(/<(\/?)uap:/g, `<$1${match[1]}:`);
+}
+
 export function buildVisualChildElement(veField: string, value: string): string | null {
     const defaultTileFields: Record<string, string> = {
         wide310x150Logo: 'Wide310x150Logo',

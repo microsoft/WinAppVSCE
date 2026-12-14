@@ -389,6 +389,15 @@ describe('manifest completion logic', () => {
         });
     }
 
+    it('replaces the "<prefix:" typed before any local name', () => {
+        const text = makeOpenManifest('\n  <Properties>\n    <uap13:');
+        const item = getManifestCompletions(model, text, text.length).find(i => i.label === 'uap13:AutoUpdate');
+        assert.ok(item);
+        assert.equal(item.replaceOffset, text.lastIndexOf('<uap13:'));
+        const applied = text.slice(0, item.replaceOffset) + item.insertText;
+        assert.ok(applied.includes('<uap13:AutoUpdate>') && !applied.includes('<uap13:<'));
+    });
+
     it('leaves the default range alone for unprefixed names', () => {
         const text = makeOpenManifest('\n  <Ident');
         assert.ok(getManifestCompletions(model, text, text.length).every(item => item.replaceOffset === undefined));

@@ -1581,3 +1581,38 @@ describe('extension text content parsing', () => {
         assert.equal(fileTypeField.isTextContent, true);
     });
 });
+
+describe('VisualElements children follow the document uap prefix', () => {
+    const F = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10';
+    const U = 'http://schemas.microsoft.com/appx/manifest/uap/windows10';
+    const manifest = (prefix: string, ve: string) => `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="${F}" xmlns:${prefix}="${U}">
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="Windows.FullTrustApplication">
+      ${ve}
+    </Application>
+  </Applications>
+</Package>`;
+    const attrs = 'DisplayName="T" Description="T" BackgroundColor="transparent" Square150x150Logo="a.png" Square44x44Logo="b.png"';
+
+    for (const prefix of ['uap', 'ux', 'app-ui']) {
+        it(`adds children under ${prefix}:VisualElements without breaking the XML`, () => {
+            const selfClosing = manifest(prefix, `<${prefix}:VisualElements ${attrs} />`);
+            const splash = applyFieldChange(selfClosing, 'applications', 'visualElements.splashScreenImage', 'Assets\\Splash.png', 0);
+            assert.equal(parseManifest(splash).applications[0].visualElements.splashScreenImage, 'Assets\\Splash.png');
+            assert.ok(splash.includes(`<${prefix}:SplashScreen `) && splash.includes(`</${prefix}:VisualElements>`));
+
+            const open = manifest(prefix, `<${prefix}:VisualElements ${attrs}>\n      </${prefix}:VisualElements>`);
+            const tiles = setShowNameOnTiles(open, 0, ['square150x150Logo']);
+            assert.ok(parseManifest(tiles));
+            assert.ok(tiles.includes(`<${prefix}:ShowOn Tile="square150x150Logo" />`));
+            if (prefix !== 'uap') { assert.ok(!tiles.includes('<uap:'), 'no undeclared uap: tags'); }
+        });
+    }
+
+    it('closes a self-closing section that uses a hyphenated prefix with its full name', () => {
+        const xml = `<?xml version="1.0" encoding="utf-8"?>\n<Package xmlns="${F}" xmlns:my-ns="${F}">\n  <my-ns:Capabilities/>\n</Package>`;
+        const result = addCapability(xml, 'internetClient');
+        assert.ok(result.includes('</my-ns:Capabilities>'), result);
+    });
+});

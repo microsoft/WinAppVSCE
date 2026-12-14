@@ -45,6 +45,7 @@ import {
     findNthApplicationRegion,
     detectIndent,
     buildVisualChildElement,
+    useDocumentUapPrefix,
 } from './xml-utils';
 
 import { insertChildBeforeClose } from './manifest-xml-ops';
@@ -1074,12 +1075,13 @@ function applyApplicationChangeString(xml: string, field: string, value: string,
             const absPos = appStart + veCloseMatch.index;
             const indent = detectIndent(xml, absPos);
             const childIndent = indent + '  ';
-            const childXml = buildVisualChildElement(veField, value);
+            const childXml = useDocumentUapPrefix(buildVisualChildElement(veField, value) ?? '', xml);
+            const veName = /^<([^\s/>]+)/.exec(veCloseMatch[1])![1];
             if (childXml) {
                 return xml.substring(0, absPos)
                     + veCloseMatch[1] + '>\n'
                     + childIndent + childXml + '\n'
-                    + indent + '</uap:VisualElements>'
+                    + indent + `</${veName}>`
                     + xml.substring(absPos + veCloseMatch[0].length);
             }
         } else {
@@ -1093,7 +1095,7 @@ function applyApplicationChangeString(xml: string, field: string, value: string,
                 const existingChildMatch = existingChildPattern.exec(appXml);
                 const veEndIndent = detectIndent(xml, absEndPos);
                 const childIndent = existingChildMatch ? existingChildMatch[1] : (veEndIndent + '  ');
-                const childXml = buildVisualChildElement(veField, value);
+                const childXml = useDocumentUapPrefix(buildVisualChildElement(veField, value) ?? '', xml);
                 if (childXml) {
                     // Find the start of the whitespace preceding the closing tag
                     const beforeClose = xml.substring(0, absEndPos);

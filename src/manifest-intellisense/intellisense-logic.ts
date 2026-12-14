@@ -132,9 +132,15 @@ export function getManifestCompletions(
     // Replace the whole typed qualified name, so "<uap:Vis" + "uap:VisualElements" isn't doubled.
     const typedName = /[^\s<>"'=/]*$/.exec(text.substring(0, offset))![0];
     if (!typedName.includes(':')) { return items; }
-    return items.map(item => item.kind !== 'enumValue' && item.insertText.startsWith(item.label)
-        ? { ...item, replaceOffset: offset - typedName.length }
-        : item);
+    const start = offset - typedName.length;
+    // "<prefix:" alone parses as text, whose items carry their own "<": replace from the "<".
+    const afterBracket = text[start - 1] === '<';
+    return items.map(item => {
+        if (item.kind === 'enumValue') { return item; }
+        if (item.insertText.startsWith(item.label)) { return { ...item, replaceOffset: start }; }
+        if (afterBracket && item.insertText.startsWith(`<${item.label}`)) { return { ...item, replaceOffset: start - 1 }; }
+        return item;
+    });
 }
 
 function getManifestCompletionItems(
