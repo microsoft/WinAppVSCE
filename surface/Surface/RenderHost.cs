@@ -792,9 +792,9 @@ internal sealed class RenderHost
 
     // Fixed default preview canvas (DIP) used when the parsed root declares no explicit/design size.
     // A Page/UserControl normally derives its size from the window/frame; headless we pick a sensible
-    // preview surface rather than stretching to the client's webview viewport.
-    private const double DefaultCanvasWidthDip = 1024;
-    private const double DefaultCanvasHeightDip = 720;
+    // Desktop preview surface rather than stretching to the client's webview viewport.
+    private const double DefaultCanvasWidthDip = 1280;
+    private const double DefaultCanvasHeightDip = 800;
 
     /// <summary>One-time guard so the resolved preview-canvas background brush is logged once, not per render.</summary>
     private static bool _canvasBrushLogged;

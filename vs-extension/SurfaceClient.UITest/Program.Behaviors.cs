@@ -227,7 +227,7 @@ namespace WinUIXamlPreview.UITest
 
         private static async Task FrameSizing(Session s)
         {
-            // The canvas comes from the page's own Width/Height (or the 1024x720 default); the client viewport
+            // The canvas comes from the page's own Width/Height (or the 1280x800 default); the client viewport
             // is ignored and only the scale (clamped 1..2) supersamples the pixels.
             var page = PageXaml("<Border Background=\"Teal\"/>", "Width=\"320\" Height=\"200\"");
             // Pixel size = canvas DIP x clamped output scale x the window's rasterization scale (1.5 on a 150%
@@ -252,7 +252,7 @@ namespace WinUIXamlPreview.UITest
 
             var unsized = PageXaml("<Border Background=\"Teal\"/>", "");
             f = await s.NextFrame(() => s.Client.UpdateXaml(unsized), TimeSpan.FromSeconds(30));
-            Check("BEH-F5 unsized page uses the 1024x720 default canvas", f != null && f.DipWidth == 1024 && f.DipHeight == 720, Dims(f));
+            Check("BEH-F5 unsized page uses the 1280x800 default canvas", f != null && f.DipWidth == 1280 && f.DipHeight == 800, Dims(f));
 
             var designSized = PageXaml("<Border Background=\"Teal\"/>", "d:DesignWidth=\"360\" d:DesignHeight=\"640\"");
             f = await s.NextFrame(() => s.Client.UpdateXaml(designSized), TimeSpan.FromSeconds(30));
@@ -347,7 +347,7 @@ namespace WinUIXamlPreview.UITest
             var hwnd = await s.Host(page);
             Check("BEH-C1 EnterNative -> Hwnd", hwnd != null && hwnd.Hwnd != 0);
             var root = await s.Select("0");
-            Check("BEH-C2 unsized root fills the 1024x720 default board", Aspect(root, 1024, 720), Bounds(root));
+            Check("BEH-C2 unsized root fills the 1280x800 default board", Aspect(root, 1280, 800), Bounds(root));
 
             var t = s.Box.NextHwnd(TimeSpan.FromSeconds(30));
             s.Client.SetCanvasSize(375, 667);
@@ -380,7 +380,7 @@ namespace WinUIXamlPreview.UITest
             await t;
             await Task.Delay(300);
             root = await s.Select("0");
-            Check("BEH-C6 auto restores the default board", Aspect(root, 1024, 720), Bounds(root));
+            Check("BEH-C6 auto restores the default board", Aspect(root, 1280, 800), Bounds(root));
 
             // Native Resize is a no-op on the surface (client owns child placement): no re-host, no Frame.
             t = s.Box.NextHwnd(TimeSpan.FromSeconds(2));

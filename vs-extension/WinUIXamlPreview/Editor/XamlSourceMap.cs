@@ -471,6 +471,19 @@ namespace WinUIXamlPreview.Editor
                             continue;
                         }
 
+                        if (extra == "ItemTemplate")
+                        {
+                            // Unwrap inline <DataTemplate> so its root element becomes the repeater/list's
+                            // authored template child (mirroring PreviewSurface.AuthoredChildren). Skip
+                            // DataTemplateSelector or other non-DataTemplate objects.
+                            if (gc.Name.LocalName == "DataTemplate")
+                            {
+                                yield return (gc, true);
+                            }
+
+                            continue;
+                        }
+
                         yield return (gc, extra == "Flyout");
                     }
                 }
@@ -479,7 +492,7 @@ namespace WinUIXamlPreview.Editor
 
         // Must match PreviewSurface.ExtraChildProps exactly (names and order).
         internal static readonly string[] ExtraChildProps =
-            { "SecondaryCommands", "MenuItems", "FooterMenuItems", "ActionButton", "Flyout" };
+            { "SecondaryCommands", "MenuItems", "FooterMenuItems", "ActionButton", "Flyout", "ItemTemplate" };
 
         private static bool IsIgnoredNamespace(XElement el)
         {

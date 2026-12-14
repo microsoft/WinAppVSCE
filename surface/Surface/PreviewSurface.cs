@@ -1042,6 +1042,19 @@ internal sealed class PreviewSurface
             }));
             hasTopActions = true;
         }
+        else
+        {
+            foreach (var (fileName, pathToOpen) in FindItemTemplateControlXamls(target))
+            {
+                var capturedPath = pathToOpen;
+                body.Children.Add(MakeFlyoutOptionButton($"Open {fileName}", "ItemTemplate", isCurrent: false, enabled: true, onClick: () =>
+                {
+                    _actionsFlyout.Hide();
+                    ElementActionRequested?.Invoke("openXaml", capturedPath);
+                }));
+                hasTopActions = true;
+            }
+        }
 
         var parent = AuthoredParentOf(target);
         if (parent != null)
@@ -1567,6 +1580,13 @@ internal sealed class PreviewSurface
 
     private void ApplyMode()
     {
+        if (_designMode)
+        {
+            // Refresh cached authored tree on re-entry to Select mode so items realized while scrolling
+            // in Interact mode (ItemsRepeater/ListView) become immediately selectable.
+            _authoredSet = null;
+        }
+
         _inputOverlay.Visibility = _designMode ? Visibility.Visible : Visibility.Collapsed;
         _inputOverlay.IsHitTestVisible = _designMode;
         _chromeCanvas.Visibility = _designMode ? Visibility.Visible : Visibility.Collapsed;
@@ -2008,6 +2028,11 @@ internal sealed class PreviewSurface
     // unselected tab's content) still report the same path the client's XML walk computes.
     private readonly Dictionary<FrameworkElement, DependencyObject> _authoredParent = new();
 
+    // Additional realized ItemTemplate roots (items 1..N of an ItemsRepeater/ItemsControl) -> the authored
+    // child index of the canonical item 0 slot, so clicking any repeated tile maps to the same <DataTemplate>
+    // XAML path while outlining the tile the user actually clicked.
+    private readonly Dictionary<FrameworkElement, int> _templateSiblingIndex = new();
+
     private HashSet<FrameworkElement> AuthoredSet()
     {
         if (_authoredSet != null)
@@ -2017,22 +2042,65 @@ internal sealed class PreviewSurface
 
         var set = new HashSet<FrameworkElement>();
         _authoredParent.Clear();
+        _templateSiblingIndex.Clear();
+        bool hasUnrealizedTemplate = false;
         var stack = new Stack<DependencyObject>();
         stack.Push(_contentHost);
         while (stack.Count > 0)
         {
             var parent = stack.Pop();
+            List<FrameworkElement>? templateRoots = null;
+            FrameworkElement? canonicalTemplateRoot = null;
+            int canonicalTemplateIdx = -1;
+            if (!ReferenceEquals(parent, _contentHost) && HasItemTemplate(parent))
+            {
+                templateRoots = GetRealizedItemTemplateRoots(parent);
+                if (templateRoots.Count > 0)
+                {
+                    canonicalTemplateRoot = templateRoots[0];
+                }
+                else
+                {
+                    hasUnrealizedTemplate = true;
+                }
+            }
+
+            int index = 0;
             foreach (var child in AuthoredChildren(parent))
             {
+                if (ReferenceEquals(child, canonicalTemplateRoot))
+                {
+                    canonicalTemplateIdx = index;
+                }
+
                 if (set.Add(child))
                 {
                     _authoredParent[child] = parent;
                     stack.Push(child);
                 }
+
+                index++;
+            }
+
+            if (templateRoots is { Count: > 1 } && canonicalTemplateIdx >= 0)
+            {
+                for (int r = 1; r < templateRoots.Count; r++)
+                {
+                    var cloneRoot = templateRoots[r];
+                    if (set.Add(cloneRoot))
+                    {
+                        _authoredParent[cloneRoot] = parent;
+                        _templateSiblingIndex[cloneRoot] = canonicalTemplateIdx;
+                        stack.Push(cloneRoot);
+                    }
+                }
             }
         }
 
-        _authoredSet = set;
+        if (!hasUnrealizedTemplate)
+        {
+            _authoredSet = set;
+        }
         return set;
     }
 
@@ -2172,13 +2240,18 @@ internal sealed class PreviewSurface
 
             owner = flyout;
         }
+
+        if (cp != "ItemTemplate" && TryGetCanonicalItemTemplateRoot(obj) is { } templateRoot)
+        {
+            yield return templateRoot;
+        }
     }
 
     private IEnumerable<FrameworkElement> NonFlyoutSlots(DependencyObject obj, string? cp)
     {
         foreach (var extra in ExtraChildProps)
         {
-            if (extra == cp || extra == "Flyout")
+            if (extra == cp || extra == "Flyout" || extra == "ItemTemplate")
             {
                 continue;
             }
@@ -2190,8 +2263,147 @@ internal sealed class PreviewSurface
         }
     }
 
+    // Must match XamlSourceMap.ExtraChildProps exactly (names and order).
     private static readonly string[] ExtraChildProps =
-        { "SecondaryCommands", "MenuItems", "FooterMenuItems", "ActionButton", "Flyout" };
+        { "SecondaryCommands", "MenuItems", "FooterMenuItems", "ActionButton", "Flyout", "ItemTemplate" };
+
+    private static bool HasItemTemplate(DependencyObject obj) =>
+        (obj is ItemsRepeater r && r.ItemTemplate is not null) ||
+        (obj is ItemsControl ic && (ic.ItemTemplate is not null || ic.ItemTemplateSelector is not null) && !HasAuthoredFrameworkElementItems(ic));
+
+    private static bool HasAuthoredFrameworkElementItems(ItemsControl ic)
+    {
+        foreach (var item in ic.Items)
+        {
+            if (item is FrameworkElement)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static FrameworkElement? TryGetCanonicalItemTemplateRoot(DependencyObject obj)
+    {
+        var roots = GetRealizedItemTemplateRoots(obj);
+        return roots.Count > 0 ? roots[0] : null;
+    }
+
+    /// <summary>
+    /// Realized <c>ItemTemplate</c> roots for an <see cref="ItemsRepeater"/> or data-driven
+    /// <see cref="ItemsControl"/> (ordered by item index, canonical item 0 first).
+    /// </summary>
+    private static List<FrameworkElement> GetRealizedItemTemplateRoots(DependencyObject obj)
+    {
+        var roots = new List<FrameworkElement>();
+        if (obj is ItemsRepeater repeater)
+        {
+            if (repeater.ItemTemplate is null)
+            {
+                return roots;
+            }
+
+            var indexed = new List<(int Index, FrameworkElement Root)>();
+            int count = VisualTreeHelper.GetChildrenCount(repeater);
+            for (int i = 0; i < count; i++)
+            {
+                if (VisualTreeHelper.GetChild(repeater, i) is FrameworkElement fe)
+                {
+                    int idx = repeater.GetElementIndex(fe);
+                    if (idx >= 0)
+                    {
+                        indexed.Add((idx, fe));
+                    }
+                }
+            }
+
+            indexed.Sort((a, b) => a.Index.CompareTo(b.Index));
+            foreach (var (_, fe) in indexed)
+            {
+                roots.Add(fe);
+            }
+
+            if (roots.Count == 0 && repeater.TryGetElement(0) is FrameworkElement first)
+            {
+                roots.Add(first);
+            }
+
+            return roots;
+        }
+
+        if (obj is ItemsControl ic && (ic.ItemTemplate is not null || ic.ItemTemplateSelector is not null))
+        {
+            if (HasAuthoredFrameworkElementItems(ic))
+            {
+                return roots;
+            }
+
+            int count = Math.Min(ic.Items.Count, 64);
+            for (int i = 0; i < count; i++)
+            {
+                DependencyObject? container;
+                try { container = ic.ContainerFromIndex(i); }
+                catch { break; }
+
+                FrameworkElement? root = container switch
+                {
+                    ContentControl cc => cc.ContentTemplateRoot as FrameworkElement,
+                    ContentPresenter cp when VisualTreeHelper.GetChildrenCount(cp) > 0 =>
+                        VisualTreeHelper.GetChild(cp, 0) as FrameworkElement,
+                    _ => null,
+                };
+
+                if (root != null)
+                {
+                    roots.Add(root);
+                }
+            }
+        }
+
+        return roots;
+    }
+
+    /// <summary>
+    /// Discovers project custom-control XAML files inside a selected repeater/list's canonical realized
+    /// <c>ItemTemplate</c> so the Element Actions menu can offer a direct shortcut to open them.
+    /// </summary>
+    private List<(string FileName, string Path)> FindItemTemplateControlXamls(FrameworkElement container)
+    {
+        var found = new List<(string FileName, string Path)>();
+        var root = TryGetCanonicalItemTemplateRoot(container);
+        if (root is null)
+        {
+            return found;
+        }
+
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<FrameworkElement>(ReferenceEqualityComparer.Instance);
+        var stack = new Stack<FrameworkElement>();
+        stack.Push(root);
+        while (stack.Count > 0 && found.Count < 3)
+        {
+            var el = stack.Pop();
+            if (!visited.Add(el))
+            {
+                continue;
+            }
+
+            var t = el.GetType();
+            var xaml = CustomControlXamlLocator.Find(DocumentPath, t.FullName, t.Name);
+            if (!string.IsNullOrEmpty(xaml) && seenPaths.Add(xaml!))
+            {
+                found.Add((System.IO.Path.GetFileName(xaml!), xaml!));
+            }
+
+            foreach (var child in AuthoredChildren(el))
+            {
+                stack.Push(child);
+            }
+        }
+
+        return found;
+    }
 
     private static readonly Dictionary<(Type, string), PropertyInfo?> _propInfoCache = new();
 
@@ -2338,6 +2550,10 @@ internal sealed class PreviewSurface
         foreach (var el in chain)
         {
             int idx = IndexInAuthoredChildren(parent, el);
+            if (idx < 0 && _templateSiblingIndex.TryGetValue(el, out var templateIdx))
+            {
+                idx = templateIdx;
+            }
             if (idx < 0)
             {
                 return null; // structural mismatch — give up rather than emit a wrong path
