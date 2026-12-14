@@ -20,6 +20,8 @@ export interface ManifestCompletionSuggestion {
     filterText?: string;
     /** Edits applied with the completion, such as declaring a missing xmlns prefix. */
     additionalEdits?: ManifestTextInsertion[];
+    /** Start of the typed name this item replaces, including any "prefix:" (VS Code splits words at ":"). */
+    replaceOffset?: number;
 }
 
 interface InsertablePrefix {
@@ -122,6 +124,20 @@ export interface ManifestHoverInfo {
 }
 
 export function getManifestCompletions(
+    schema: SchemaModel,
+    text: string,
+    offset: number
+): ManifestCompletionSuggestion[] {
+    const items = getManifestCompletionItems(schema, text, offset);
+    // Replace the whole typed qualified name, so "<uap:Vis" + "uap:VisualElements" isn't doubled.
+    const typedName = /[^\s<>"'=/]*$/.exec(text.substring(0, offset))![0];
+    if (!typedName.includes(':')) { return items; }
+    return items.map(item => item.kind !== 'enumValue' && item.insertText.startsWith(item.label)
+        ? { ...item, replaceOffset: offset - typedName.length }
+        : item);
+}
+
+function getManifestCompletionItems(
     schema: SchemaModel,
     text: string,
     offset: number

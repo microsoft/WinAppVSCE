@@ -85,7 +85,7 @@ function checkAttributeValue(before: string, _text: string, _offset: number): Xm
 
     // Check if we're inside a quoted attribute value
     // Count quotes after the last unquoted attribute assignment
-    const attrMatch = /([a-zA-Z_][\w.-]*(?::[a-zA-Z_][\w.-]*)?)\s*=\s*(['"])([^'"]*?)$/s.exec(tagContent);
+    const attrMatch = /([A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*(?::[A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*)?)\s*=\s*(['"])([^'"]*?)$/s.exec(tagContent);
     if (!attrMatch) { return null; }
 
     const attrName = attrMatch[1];
@@ -101,7 +101,7 @@ function checkAttributeValue(before: string, _text: string, _offset: number): Xm
     if (quoteCount >= 2) { return null; } // Both quotes present, we're past the value
 
     // Extract element name from the tag
-    const elemMatch = /^<\/?([a-zA-Z_][\w.-]*(?::[a-zA-Z_][\w.-]*)?)/.exec(tagContent);
+    const elemMatch = /^<\/?([A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*(?::[A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*)?)/.exec(tagContent);
     if (!elemMatch) { return null; }
     const fullName = elemMatch[1];
     const { prefix, localName } = splitPrefixedName(fullName);
@@ -132,7 +132,7 @@ function checkAttributeName(before: string, _text: string, _offset: number): Xml
 
     // Check we're past the element name and in attribute position
     // Pattern: <ElementName ...attrs... |
-    const elemMatch = /^<([a-zA-Z_][\w.-]*(?::[a-zA-Z_][\w.-]*)?)\s+/s.exec(tagContent);
+    const elemMatch = /^<([A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*(?::[A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*)?)\s+/s.exec(tagContent);
     if (!elemMatch) { return null; }
 
     // Make sure we're not inside a quoted value (odd number of unmatched quotes)
@@ -161,7 +161,7 @@ function checkAttributeName(before: string, _text: string, _offset: number): Xml
 /** Check if cursor is at an element open position (after <). */
 function checkElementOpen(before: string, _text: string, _offset: number): XmlContext | null {
     // Look for < at the end (possibly with partial element name)
-    const match = /<([a-zA-Z_][\w.-]*(?::[a-zA-Z_][\w.-]*)?)?$/.exec(before);
+    const match = /<([A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*(?::[A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*)?)?$/.exec(before);
     if (!match) { return null; }
 
     const partialText = match[1] || '';
@@ -180,7 +180,7 @@ function checkElementOpen(before: string, _text: string, _offset: number): XmlCo
 
 /** Check if we're inside a closing tag. */
 function checkClosingTag(before: string): XmlContext | null {
-    const match = /<\/([a-zA-Z_][\w.-]*(?::[a-zA-Z_][\w.-]*)?)?$/.exec(before);
+    const match = /<\/([A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*(?::[A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*)?)?$/.exec(before);
     if (!match) { return null; }
 
     const parentPath = findParentPath(before.substring(0, match.index));
@@ -209,7 +209,7 @@ export function findParentPath(textBefore: string): ParentElement[] {
     const stack: ParentElement[] = [];
 
     // Quote-aware tag scanner: skip '>' inside quoted attribute values
-    const tagRegex = /<(\/?[a-zA-Z_][\w.-]*(?::[a-zA-Z_][\w.-]*)?)(\s[^]*?)?(\/?)\s*>/g;
+    const tagRegex = /<(\/?[A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*(?::[A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*)?)(\s[^]*?)?(\/?)\s*>/g;
     let match: RegExpExecArray | null;
     let searchFrom = 0;
 
@@ -268,7 +268,7 @@ export function splitPrefixedName(name: string): { prefix: string; localName: st
 /** Extract existing attribute names from a tag string. */
 function extractExistingAttributes(tagContent: string): string[] {
     const attrs: string[] = [];
-    const attrRegex = /\s([a-zA-Z_][\w.-]*(?::[a-zA-Z_][\w.-]*)?)\s*=/g;
+    const attrRegex = /\s([A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*(?::[A-Za-z_\u00C0-\uFFFF][\w.\-\u00B7\u00C0-\uFFFF]*)?)\s*=/g;
     let m: RegExpExecArray | null;
     while ((m = attrRegex.exec(tagContent)) !== null) {
         attrs.push(m[1]);

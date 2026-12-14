@@ -363,6 +363,37 @@ describe('manifest completion logic', () => {
         assert.ok(!items.some(item => item.label.endsWith(':TrustLevel')));
     });
 
+    it('reads non-ASCII prefixed attributes from the tag being edited', () => {
+        const text = makeOpenManifest(`
+  <Applications>
+    <Application Id="App" 应用:TrustLevel="mediumIL" `, `xmlns="${FOUNDATION_NS}" xmlns:应用="${MANIFEST_NAMESPACES['uap10']}"`);
+        const items = getManifestCompletions(model, text, text.length);
+        assert.ok(items.some(item => item.label === 'Executable'), 'still in attribute position');
+        assert.ok(!items.some(item => item.label.endsWith(':TrustLevel')));
+    });
+
+    for (const [context, typed, label] of [
+        ['element', '\n  <Properties>\n    <uap13:Aut', 'uap13:AutoUpdate'],
+        ['declared element', '\n  <Applications>\n    <Application Id="A">\n      <uap:Vis', 'uap:VisualElements'],
+        ['closing tag', '\n  <Applications>\n    <Application Id="A">\n      <uap:VisualElements>\n      </uap:Vis', 'uap:VisualElements'],
+        ['attribute', '\n  <Applications>\n    <Application Id="A" uap10:Tru', 'uap10:TrustLevel'],
+    ]) {
+        it(`replaces the whole typed prefix when completing a qualified ${context}`, () => {
+            const text = makeOpenManifest(typed);
+            const item = getManifestCompletions(model, text, text.length).find(i => i.label === label);
+            assert.ok(item, `offers ${label}`);
+            const start = text.lastIndexOf(label.split(':')[0] + ':');
+            assert.equal(item.replaceOffset, start);
+            const applied = text.slice(0, item.replaceOffset) + item.insertText;
+            assert.ok(!applied.includes(`${label.split(':')[0]}:${label}`), 'prefix is not doubled');
+        });
+    }
+
+    it('leaves the default range alone for unprefixed names', () => {
+        const text = makeOpenManifest('\n  <Ident');
+        assert.ok(getManifestCompletions(model, text, text.length).every(item => item.replaceOffset === undefined));
+    });
+
     it('does not rebind a canonical prefix the document already uses for another namespace (#133)', () => {
         const items = getChildCompletions(
             model,
