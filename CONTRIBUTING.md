@@ -75,6 +75,25 @@ npx playwright install chromium
 Without it the `webview` project fails. Use `npm run test:e2e -- --project=vscode` to skip it.
 See [`src/test/e2e/README.md`](src/test/e2e/README.md) for details.
 
+## WinApp CLI surface
+
+`cli-surface.json` records the WinApp CLI commands and flags the extension has reviewed. Each
+flag of a command the extension calls is `used` or `unused`, and out-of-scope commands are
+`skip`. An `issue` number sends new surface for that command to an existing issue.
+
+The **WinApp CLI surface watch** workflow runs weekly against the newest CLI release. For each
+command with new flags, new commands, or removed items the extension uses, it opens or updates
+a `cli-surface` issue, or comments on the linked issue. To check locally:
+
+```powershell
+npm run download-cli:latest
+npm run cli-surface -- check
+```
+
+When you bump `cli-version.json`, `npm run test:unit` fails until the file matches the pinned
+CLI. Mark flags you wire up as `used`, then run `npm run cli-surface -- update` to record the rest
+as reviewed. The update refuses to run while a `used` item is missing from the CLI.
+
 ## Package
 
 To produce a VSIX package locally:

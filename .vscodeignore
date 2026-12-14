@@ -42,3 +42,4 @@ dist/server/**/*.exp
 dist/server/**/*.ilk
 dist/server/**/*.obj
 winapp.yaml
+cli-surface.json
