@@ -85,6 +85,7 @@ public class XamlValidatorTests
                 private string BadClick() => "";
                 private void OnValueChanged(object sender, string value) { }
                 private void BadValueChanged(string value) { }
+                private void GenericValueChanged<T>(object sender, T value) { }
                 private string WrongReturn(object sender, string value) => value;
             }
 
@@ -2485,6 +2486,21 @@ public class XamlValidatorTests
         Assert.Single(
             Validate(Page("""Clicked="PrivateBaseClick" """)),
             d => d.Code == XamlValidator.MissingEventHandlerCode);
+        Assert.DoesNotContain(
+            Validate(Page("""ValueChanged="GenericValueChanged" Page.ValueChanged="GenericValueChanged" """)),
+            d => d.Code == XamlValidator.IncompatibleEventHandlerCode);
+    }
+
+    [Theory]
+    [InlineData("Formatter. Format(Child)")]
+    [InlineData("Formatter .Format(Child)")]
+    [InlineData("local:BindStatics.Children [0].Name")]
+    [InlineData("local:BindStatics. Children[0].Name")]
+    public void BindPath_IgnoresWhitespaceAroundSteps(string path)
+    {
+        Assert.DoesNotContain(
+            Validate(Page($$"""Text="{x:Bind {{path}}}" """)),
+            d => d.Code is XamlValidator.UnknownBindMemberCode or XamlValidator.InvalidBindFunctionCode);
     }
 
     [Fact]

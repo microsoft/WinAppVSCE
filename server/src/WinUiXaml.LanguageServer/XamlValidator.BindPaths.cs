@@ -300,7 +300,7 @@ internal static partial class XamlValidator
         {
             var trimmed = segment.Trim();
             int bracket = trimmed.IndexOf('[');
-            var name = bracket < 0 ? trimmed : trimmed[..bracket];
+            var name = (bracket < 0 ? trimmed : trimmed[..bracket]).TrimEnd();
             ITypeSymbol? next;
             if (first)
             {

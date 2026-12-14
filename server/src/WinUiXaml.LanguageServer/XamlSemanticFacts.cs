@@ -1016,6 +1016,12 @@ internal static class XamlSemanticFacts
             return false;
         }
 
+        // C# infers a generic handler's type arguments from the delegate, which this check cannot do.
+        if (method.IsGenericMethod)
+        {
+            return true;
+        }
+
         for (int i = 0; i < method.Parameters.Length; i++)
         {
             if (method.Parameters[i].RefKind != delegateInvoke.Parameters[i].RefKind ||

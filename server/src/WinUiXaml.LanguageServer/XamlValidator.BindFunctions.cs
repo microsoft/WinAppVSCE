@@ -360,7 +360,7 @@ internal static partial class XamlValidator
                 atStaticReceiverRoot = false;
             }
 
-            functionName = functionPath.Substring(receiverSeparator + 1);
+            functionName = functionPath.Substring(receiverSeparator + 1).Trim();
         }
 
         callIsStatic = staticReceiverType is not null && receiverSeparator < 0;
