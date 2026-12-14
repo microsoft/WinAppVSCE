@@ -260,7 +260,7 @@ internal static partial class XamlValidator
         // Attached property (Owner.Member): validate the member against the OWNER type, not the element.
         if (name.IsDotted)
         {
-            ValidateAttachedProperty(attribute, elementType, scope, typeSystem, doc, diagnostics);
+            ValidateAttachedProperty(attribute, elementType, scope, typeSystem, doc, diagnostics, pageClass);
             return;
         }
 
@@ -288,15 +288,27 @@ internal static partial class XamlValidator
         {
             ValidateLiteralAttributeValue(attribute, member.Type, typeSystem, doc, diagnostics);
         }
-        else if (member.Kind == XamlMemberKind.Event &&
-                 attribute.Value is { IsMarkupExtension: false, Quote: not null } emptyValue &&
-                 string.IsNullOrWhiteSpace(emptyValue.Text))
+        else if (member.Kind == XamlMemberKind.Event)
+        {
+            ValidateEventHandler(attribute, member, pageClass, typeSystem, doc, diagnostics);
+        }
+    }
+
+    private static void ValidateEventHandler(
+        XamlAttribute attribute,
+        XamlMemberInfo member,
+        INamedTypeSymbol? pageClass,
+        XamlTypeSystem typeSystem,
+        TextDocument doc,
+        List<Diagnostic> diagnostics)
+    {
+        if (attribute.Value is { IsMarkupExtension: false, Quote: not null } emptyValue &&
+            string.IsNullOrWhiteSpace(emptyValue.Text))
         {
             diagnostics.Add(Diag(doc, attribute.Name.Span, SeverityError, EmptyEventHandlerCode,
-                $"The event '{name.LocalName}' must name a handler method."));
+                $"The event '{attribute.Name.LocalName}' must name a handler method."));
         }
-        else if (member.Kind == XamlMemberKind.Event &&
-                 pageClass is not null &&
+        else if (pageClass is not null &&
                  attribute.Value is { IsMarkupExtension: false } eventValue &&
                  eventValue.Text.Trim() is { Length: > 0 } handler)
         {
@@ -373,7 +385,8 @@ internal static partial class XamlValidator
         XamlNamespaceScope scope,
         XamlTypeSystem typeSystem,
         TextDocument doc,
-        List<Diagnostic> diagnostics)
+        List<Diagnostic> diagnostics,
+        INamedTypeSymbol? pageClass)
     {
         var name = attribute.Name;
         int dot = name.LocalName.LastIndexOf('.');
@@ -418,8 +431,9 @@ internal static partial class XamlValidator
 
         // Likewise for an ordinary event named through its owner, such as FrameworkElement.Loaded.
         if (XamlTypeSystem.IsAssignableTo(elementType, owner) &&
-            typeSystem.FindAttributeMember(owner, memberName) is { Kind: XamlMemberKind.Event })
+            typeSystem.FindAttributeMember(owner, memberName) is { Kind: XamlMemberKind.Event } ownerEvent)
         {
+            ValidateEventHandler(attribute, ownerEvent, pageClass, typeSystem, doc, diagnostics);
             return;
         }
 

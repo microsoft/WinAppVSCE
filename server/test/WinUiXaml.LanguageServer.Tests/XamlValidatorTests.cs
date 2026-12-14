@@ -2998,6 +2998,20 @@ public class XamlValidatorTests
     }
 
     [Fact]
+    public void OwnerQualifiedEvent_ValidatesItsHandler()
+    {
+        Assert.DoesNotContain(
+            Validate(Page("""Page.Clicked="OnClick" """)),
+            d => d.Code is XamlValidator.MissingEventHandlerCode or XamlValidator.EmptyEventHandlerCode);
+        AssertErrorSurvivesErrorsOnly(
+            Validate(Page("""Page.Clicked="MissingHandler" """)),
+            XamlValidator.MissingEventHandlerCode);
+        AssertErrorSurvivesErrorsOnly(
+            Validate(Page("""Page.Clicked="" """)),
+            XamlValidator.EmptyEventHandlerCode);
+    }
+
+    [Fact]
     public void UnknownPropertyElement_IsAnErrorThatSurvivesErrorsOnly()
     {
         AssertErrorSurvivesErrorsOnly(
