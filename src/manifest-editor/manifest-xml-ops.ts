@@ -41,7 +41,7 @@ function findPackageLevelParentBounds(xml: string, localName: string): { openSta
     // Find the <Applications> region to exclude
     const appsBounds = findParentBounds(xml, 'Applications');
 
-    const openPattern = new RegExp(`<(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}\\b`, 'g');
+    const openPattern = new RegExp(`<(?:[\\w.-]+:)?${escapeRegex(localName)}\\b`, 'g');
     let match: RegExpExecArray | null;
     while ((match = openPattern.exec(xml)) !== null) {
         const openStart = match.index;
@@ -55,7 +55,7 @@ function findPackageLevelParentBounds(xml: string, localName: string): { openSta
         if (gt === -1) { continue; }
         if (xml[gt - 1] === '/') { continue; } // self-closing
         const contentStart = gt + 1;
-        const closePattern = new RegExp(`</(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}\\s*>`);
+        const closePattern = new RegExp(`</(?:[\\w.-]+:)?${escapeRegex(localName)}\\s*>`);
         const closeMatch = closePattern.exec(xml.substring(contentStart));
         if (!closeMatch) { continue; }
         const contentEnd = contentStart + closeMatch.index;
@@ -70,7 +70,7 @@ function findPackageLevelParentBounds(xml: string, localName: string): { openSta
  * Returns the original XML unchanged if the element is not self-closing or not found.
  */
 function expandSelfClosingElement(xml: string, localName: string): string {
-    const pattern = new RegExp(`(<(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}\\b[^>]*)\\s*/>`);
+    const pattern = new RegExp(`(<(?:[\\w.-]+:)?${escapeRegex(localName)}\\b[^>]*)\\s*/>`);
     const match = pattern.exec(xml);
     if (!match) { return xml; }
     const tagName = match[0].match(/<([a-zA-Z0-9:]+)/)?.[1] ?? localName;
@@ -217,7 +217,7 @@ function ensureNamespaceWithIgnorable(xmlText: string, prefix: string, uri: stri
 
 /** If DefaultTile is open/close but has no child elements, convert to self-closing. */
 function collapseEmptyDefaultTile(xml: string, appIndex: number): string {
-    const vePattern = /<[a-zA-Z0-9]*:?VisualElements\b[^>]*(?:\/>|>)/gs;
+    const vePattern = /<(?:[\w.-]+:)?VisualElements\b[^>]*(?:\/>|>)/gs;
     let veMatch: RegExpExecArray | null;
     let count = 0;
     while ((veMatch = vePattern.exec(xml)) !== null) {
@@ -227,14 +227,14 @@ function collapseEmptyDefaultTile(xml: string, appIndex: number): string {
     if (!veMatch || count !== appIndex) { return xml; }
 
     const veStart = veMatch.index;
-    const veClosePattern = /<\/[a-zA-Z0-9]*:?VisualElements\s*>/;
+    const veClosePattern = /<\/(?:[\w.-]+:)?VisualElements\s*>/;
     const afterVe = xml.substring(veStart);
     const veCloseMatch = veClosePattern.exec(afterVe);
     const veEndPos = veCloseMatch ? veStart + veCloseMatch.index + veCloseMatch[0].length : xml.length;
     const veBlock = xml.substring(veStart, veEndPos);
 
     // Match open/close DefaultTile with only whitespace inside
-    const emptyDtPattern = /(<([a-zA-Z0-9]*:?DefaultTile)\b[^>]*)>\s*<\/\2\s*>/s;
+    const emptyDtPattern = /(<((?:[\w.-]+:)?DefaultTile)\b[^>]*)>\s*<\/\2\s*>/s;
     const emptyDtMatch = emptyDtPattern.exec(veBlock);
     if (emptyDtMatch) {
         const absPos = veStart + emptyDtMatch.index;
@@ -575,7 +575,7 @@ export function moveResource(xmlText: string, index: number, direction: 'up' | '
 /** Add an mp:PhoneIdentity element to the manifest. */
 export function addPhoneIdentity(xmlText: string): string {
     // Check if PhoneIdentity already exists
-    if (/<[a-zA-Z0-9]*:?PhoneIdentity\b/s.test(xmlText)) { return xmlText; }
+    if (/<(?:[\w.-]+:)?PhoneIdentity\b/s.test(xmlText)) { return xmlText; }
 
     // Generate a random GUID for PhoneProductId, omit PhonePublisherId (user can add it later)
     const productId = '00000000-0000-0000-0000-000000000000';
@@ -586,7 +586,7 @@ export function addPhoneIdentity(xmlText: string): string {
     const phoneElement = `<mp:PhoneIdentity PhoneProductId="${productId}" />`;
 
     // Insert after <Identity .../> element
-    const identityPattern = /<(?:[a-zA-Z0-9]+:)?Identity\b[^>]*\/>/s;
+    const identityPattern = /<(?:[\w.-]+:)?Identity\b[^>]*\/>/s;
     const identityMatch = identityPattern.exec(result);
     if (identityMatch) {
         const insertPos = identityMatch.index + identityMatch[0].length;
@@ -606,7 +606,7 @@ export function addPhoneIdentity(xmlText: string): string {
 
 /** Remove the mp:PhoneIdentity element from the manifest. */
 export function removePhoneIdentity(xmlText: string): string {
-    const pattern = /[ \t]*<[a-zA-Z0-9]*:?PhoneIdentity\b[^>]*(?:\/>|>[^<]*<\/[a-zA-Z0-9]*:?PhoneIdentity\s*>)[ \t]*\r?\n?/s;
+    const pattern = /[ \t]*<(?:[\w.-]+:)?PhoneIdentity\b[^>]*(?:\/>|>[^<]*<\/(?:[\w.-]+:)?PhoneIdentity\s*>)[ \t]*\r?\n?/s;
     const match = pattern.exec(xmlText);
     if (!match) { return xmlText; }
     const result = xmlText.substring(0, match.index) + xmlText.substring(match.index + match[0].length);
@@ -620,7 +620,7 @@ export function setShowNameOnTiles(xmlText: string, appIndex: number, tiles: str
     let xml = xmlText;
 
     // Find the nth Application's VisualElements
-    const vePattern = /<[a-zA-Z0-9]*:?VisualElements\b[^>]*(?:\/>|>)/gs;
+    const vePattern = /<(?:[\w.-]+:)?VisualElements\b[^>]*(?:\/>|>)/gs;
     let veMatch: RegExpExecArray | null;
     let count = 0;
     let veMatchResult: RegExpExecArray | null = null;
@@ -633,14 +633,14 @@ export function setShowNameOnTiles(xmlText: string, appIndex: number, tiles: str
     // Find the DefaultTile within this Application's scope
     const veStart = veMatchResult.index;
     // Find the end of VisualElements (closing tag)
-    const veClosePattern = /<\/[a-zA-Z0-9]*:?VisualElements\s*>/;
+    const veClosePattern = /<\/(?:[\w.-]+:)?VisualElements\s*>/;
     const afterVe = xml.substring(veStart);
     const veCloseMatch = veClosePattern.exec(afterVe);
     const veEndPos = veCloseMatch ? veStart + veCloseMatch.index + veCloseMatch[0].length : xml.length;
     const veBlock = xml.substring(veStart, veEndPos);
 
     // Check if DefaultTile exists in this VisualElements block
-    const dtPattern = /<[a-zA-Z0-9]*:?DefaultTile\b/;
+    const dtPattern = /<(?:[\w.-]+:)?DefaultTile\b/;
     const hasDT = dtPattern.test(veBlock);
 
     if (!hasDT) {
@@ -667,7 +667,7 @@ export function setShowNameOnTiles(xmlText: string, appIndex: number, tiles: str
     }
 
     // Find the existing ShowNameOnTiles block within this VE block (if any)
-    const showNamePattern = /[ \t]*<[a-zA-Z0-9]*:?ShowNameOnTiles\b[\s\S]*?<\/[a-zA-Z0-9]*:?ShowNameOnTiles\s*>\s*/;
+    const showNamePattern = /[ \t]*<(?:[\w.-]+:)?ShowNameOnTiles\b[\s\S]*?<\/(?:[\w.-]+:)?ShowNameOnTiles\s*>\s*/;
     const showNameMatch = showNamePattern.exec(veBlock);
 
     if (tiles.length === 0) {
@@ -686,7 +686,7 @@ export function setShowNameOnTiles(xmlText: string, appIndex: number, tiles: str
     }
 
     // Build ShowNameOnTiles XML
-    const dtIndentMatch = veBlock.match(/\n([ \t]*)<[a-zA-Z0-9]*:?DefaultTile\b/);
+    const dtIndentMatch = veBlock.match(/\n([ \t]*)<(?:[\w.-]+:)?DefaultTile\b/);
     const dtIndent = dtIndentMatch ? dtIndentMatch[1] : '          ';
     const childIndent = dtIndent + '  ';
     const showOnIndent = childIndent + '  ';
@@ -704,7 +704,7 @@ export function setShowNameOnTiles(xmlText: string, appIndex: number, tiles: str
         xml = xml.substring(0, absStart) + showNameXml + '\n' + dtIndent + xml.substring(absEnd);
     } else {
         // Insert ShowNameOnTiles — need to handle self-closing vs open DefaultTile
-        const dtSelfClose = /<([a-zA-Z0-9]*:?DefaultTile)\b([^>]*?)\/>/s;
+        const dtSelfClose = /<((?:[\w.-]+:)?DefaultTile)\b([^>]*?)\/>/s;
         const dtSelfMatch = dtSelfClose.exec(veBlock);
         if (dtSelfMatch) {
             // Convert self-closing DefaultTile to open/close with ShowNameOnTiles inside
@@ -717,7 +717,7 @@ export function setShowNameOnTiles(xmlText: string, appIndex: number, tiles: str
             xml = xml.substring(0, absPos) + newDt + xml.substring(absPos + dtSelfMatch[0].length);
         } else {
             // Open DefaultTile — insert before closing tag
-            const dtClosePattern = /<\/[a-zA-Z0-9]*:?DefaultTile\s*>/;
+            const dtClosePattern = /<\/(?:[\w.-]+:)?DefaultTile\s*>/;
             const dtCloseMatch = dtClosePattern.exec(veBlock);
             if (dtCloseMatch) {
                 const absPos = veStart + dtCloseMatch.index;
@@ -749,7 +749,7 @@ export function removeVisualAsset(xmlText: string, appIndex: number, veField: st
 
     if (defaultTileAttrs[veField]) {
         // Remove the attribute from DefaultTile
-        const dtPattern = /<[a-zA-Z0-9]*:?DefaultTile\b[^>]*?\/?>/s;
+        const dtPattern = /<(?:[\w.-]+:)?DefaultTile\b[^>]*?\/?>/s;
         const dtMatch = dtPattern.exec(appXml);
         if (!dtMatch) { return xmlText; }
         const attrName = defaultTileAttrs[veField];
@@ -759,7 +759,7 @@ export function removeVisualAsset(xmlText: string, appIndex: number, veField: st
         // If DefaultTile has no remaining content attributes, remove the element entirely
         const cleanDtMatch = dtPattern.exec(result.substring(appRegion.start, appRegion.start + appXml.length + 50));
         if (cleanDtMatch) {
-            const defaultTileTagMatch = /^<[a-zA-Z0-9]*:?DefaultTile\b([^>]*)\/?>$/s.exec(cleanDtMatch[0]);
+            const defaultTileTagMatch = /^<(?:[\w.-]+:)?DefaultTile\b([^>]*)\/?>$/s.exec(cleanDtMatch[0]);
             const tagContent = (defaultTileTagMatch?.[1] ?? '').trim();
             if (!tagContent) {
                 // Remove the entire DefaultTile element and its surrounding whitespace

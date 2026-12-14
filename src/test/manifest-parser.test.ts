@@ -310,7 +310,7 @@ describe('applyFieldChange — nested Properties round-trip (#131)', () => {
     ] as const;
     type Field = typeof cases[number]['field'];
     const read = (xml: string, field: Field) => parseManifest(xml).properties[field];
-    const count = (xml: string, element: string) => (xml.match(new RegExp(`<[\\w]*:?${element}\\b`, 'g')) || []).length;
+    const count = (xml: string, element: string) => (xml.match(new RegExp(`<(?:[\\w.-]+:)?${element}\\b`, 'g')) || []).length;
 
     for (const c of cases) {
         it(`inserts, updates, and removes ${c.field} without disturbing other properties`, () => {
@@ -361,6 +361,22 @@ describe('applyFieldChange — nested Properties round-trip (#131)', () => {
         const readded = applyFieldChange(applyFieldChange(legacy, 'properties', 'autoUpdateUri', ''), 'properties', 'autoUpdateUri', 'Again.appinstaller');
         assert.equal(read(readded, 'autoUpdateUri'), 'Again.appinstaller');
         assert.equal((readded.match(/xmlns:uap13=/g) || []).length, 1);
+    });
+
+    it('edits and removes nested fields written with a hyphenated namespace prefix', () => {
+        const xml = BASE_MANIFEST
+            .replace('<Package\n', '<Package\n  xmlns:app-updates="http://schemas.microsoft.com/appx/manifest/uap/windows10/13"\n  xmlns:app-use="http://schemas.microsoft.com/appx/manifest/uap/windows10/17"\n')
+            .replace('</Properties>', '  <app-updates:AutoUpdate>\n      <app-updates:AppInstaller File="Old.appinstaller" />\n    </app-updates:AutoUpdate>\n    <app-use:UpdateWhileInUse>allow</app-use:UpdateWhileInUse>\n  </Properties>');
+        assert.equal(read(xml, 'autoUpdateUri'), 'Old.appinstaller');
+
+        const edited = applyFieldChange(applyFieldChange(xml, 'properties', 'autoUpdateUri', 'New.appinstaller'), 'properties', 'updateWhileInUse', 'defer');
+        assert.equal(read(edited, 'autoUpdateUri'), 'New.appinstaller');
+        assert.equal(read(edited, 'updateWhileInUse'), 'defer');
+        assert.equal(count(edited, 'AutoUpdate'), 1);
+
+        const removed = applyFieldChange(applyFieldChange(edited, 'properties', 'autoUpdateUri', ''), 'properties', 'updateWhileInUse', '');
+        assert.equal(read(removed, 'autoUpdateUri'), '');
+        assert.equal(read(removed, 'updateWhileInUse'), '');
     });
 
     it('migrates only the uap13 declaration, not other text holding the legacy URI', () => {

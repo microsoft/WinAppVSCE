@@ -182,7 +182,7 @@ export function replaceElementText(xml: string, tagPattern: RegExp, newValue: st
 
 /** Find the bounds of a parent element by local name (handles optional namespace prefix). */
 export function findParentBounds(xml: string, localName: string): { openStart: number; contentStart: number; contentEnd: number; closeEnd: number } | null {
-    const openPattern = new RegExp(`<(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}\\b`);
+    const openPattern = new RegExp(`<(?:[\\w.-]+:)?${escapeRegex(localName)}\\b`);
     const openMatch = openPattern.exec(xml);
     if (!openMatch) { return null; }
     const openStart = openMatch.index;
@@ -191,7 +191,7 @@ export function findParentBounds(xml: string, localName: string): { openStart: n
     if (xml[gt - 1] === '/') { return null; } // self-closing
     const contentStart = gt + 1;
     // Find matching close tag
-    const closePattern = new RegExp(`</(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}\\s*>`);
+    const closePattern = new RegExp(`</(?:[\\w.-]+:)?${escapeRegex(localName)}\\s*>`);
     const closeMatch = closePattern.exec(xml.substring(contentStart));
     if (!closeMatch) { return null; }
     const contentEnd = contentStart + closeMatch.index;
