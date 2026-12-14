@@ -14,6 +14,19 @@ The **WinApp** extension brings the [Windows App Development CLI (WinApp CLI)](h
 
 Try the WinApp extension today: [**VS Code Markplace**](https://marketplace.visualstudio.com/items?itemName=Microsoft-WinAppCLI.winapp)
 
+## Documentation
+
+| Guide | Covers |
+|---|---|
+| [Create and set up a project](docs/project-setup.md) | Create WinUI App, Initialize Project, package restore and update, SDK tools |
+| [Run and debug](docs/run-and-debug.md) | Run Application, F5 debugging, `launch.json` reference, debug identity |
+| [Package and sign](docs/packaging-and-signing.md) | MSIX packages and bundles, signing, certificates |
+| [Sparse packaging](docs/sparse-packaging.md) | Package identity for an existing executable |
+| [AppxManifest Editor](docs/manifest-editor.md) | The visual manifest editor and manifest commands |
+| [AppxManifest IntelliSense](docs/manifest-intellisense.md) | Schema-aware manifest editing |
+| [WinUI XAML IntelliSense](docs/xaml-intellisense.md) | The XAML language service |
+| [Workspaces and multi-project repos](docs/workspace.md) | Project detection, `winapp.appDirectories`, workspace trust |
+
 ## Features
 
 ### Workspace Trust
