@@ -542,7 +542,7 @@ namespace WinUIXamlPreview.Editor
                 _fullPreview ? KnownMonikers.ExitFullScreen : KnownMonikers.FullScreen,
                 "Full Preview", "PreviewFullPreviewToggle", isChecked: _fullPreview, OnToggleFullPreviewClick));
             menu.Items.Add(new Separator());
-            menu.Items.Add(MakeLayoutOption(KnownMonikers.NewWindow, "Pop Out to Window", "PreviewWindowButton",
+            menu.Items.Add(MakeLayoutOption(KnownMonikers.NewWindow, "Tool Window", "PreviewWindowButton",
                 isChecked: false, OnPopOutClick));
             return menu;
         }

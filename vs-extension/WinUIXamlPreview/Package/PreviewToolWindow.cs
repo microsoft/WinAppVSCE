@@ -42,7 +42,7 @@ namespace WinUIXamlPreview
             {
                 var layoutButton = tb.MakeMenuButton(
                     KnownMonikers.NewWindow,
-                    "Window",
+                    "Tool Window",
                     "Layout: Tool Window",
                     "PreviewLayoutButton",
                     MakeLayoutMenu());
@@ -71,7 +71,7 @@ namespace WinUIXamlPreview
             menu.Items.Add(XamlPreviewMargin.MakeLayoutOption(KnownMonikers.SplitScreenHorizontally, "Split Top", "PreviewLayoutTop",
                 isChecked: false, (s, e) => XamlPreviewMargin.DockInEditor(PreviewLocation.Top)));
             menu.Items.Add(new Separator());
-            menu.Items.Add(XamlPreviewMargin.MakeLayoutOption(KnownMonikers.NewWindow, "Pop Out to Window", "PreviewWindowButton",
+            menu.Items.Add(XamlPreviewMargin.MakeLayoutOption(KnownMonikers.NewWindow, "Tool Window", "PreviewWindowButton",
                 isChecked: true, (s, e) => { }));
             return menu;
         }
