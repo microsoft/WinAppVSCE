@@ -166,11 +166,12 @@ describe("WinUI XAML red-team 17 — x:Bind non-first diagnostics false-positive
       page("<TextBlock Tag=\"{x:Bind (local:SmokePage)GreetingText.Nope, Mode=OneWay}\" />"),
       "Nope",
       "a bad member after (local:SmokePage)GreetingText should be flagged against string");
-    // A bad FIRST member checked directly against the cast target fires (String has no Items member).
+    // WinUI casts the whole path's result, so the operand resolves on the root: Items is a page
+    // member, Items[0] is a string, and the bad member is Nope.
     await assertOneWxaml0005(
       page("<TextBlock Tag=\"{x:Bind (x:String)Items[0].Nope, Mode=OneWay}\" />"),
-      "Items",
-      "Items is not a member of the (x:String) cast target and should be flagged");
+      "Nope",
+      "Nope is not a member of the string produced by the root operand Items[0]");
     // False-positive guard: a VALID member chain after a cast stays silent.
     await assertNoWxaml0005(
       page("<TextBlock Tag=\"{x:Bind (local:SmokePage)GreetingText.Length, Mode=OneWay}\" />"),
