@@ -111,4 +111,4 @@ The CLI's `--detach`, `--no-launch`, `--debug-output` and `--symbols` aren't ava
 | The debugger doesn't attach | The debugger extension isn't installed. | Install the extension from [Debuggers](#debuggers). |
 | Code changes don't show up | `input` is a build output folder, which isn't rebuilt. | Point `input` at the project, or add a `preLaunchTask`. |
 | Certificate trust error | The development certificate isn't installed or has expired. | See [Package and sign](packaging-and-signing.md#certificates). |
-| "Access denied" errors | Package registration needs elevation. | Approve the UAC prompt, or run VS Code as Administrator. |
+| "Access denied" errors | Package registration needs elevation. | Approve the UAC prompt when it appears. |
