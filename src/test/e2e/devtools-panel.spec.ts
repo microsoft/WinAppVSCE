@@ -600,6 +600,20 @@ test('Clear value keeps the editor and Restore original, which puts the value ba
     }).toPass({ timeout: 15_000 });
 });
 
+test('text over a local object value has no Restore original that would write its placeholder @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureObjectHost', 'Content');
+    const box = row.locator('input[aria-label="Content"]');
+    await expect(box).toHaveAttribute('placeholder', /Rectangle/);
+    await box.fill('Now text');
+    await box.press('Enter');
+    await expect.poll(() => liveValue('FixtureObjectHost', 'Content'), { timeout: 30_000 }).toBe('Now text');
+    await expect(row.locator('.pexpand')).toContainText('cannot be written back as text', { timeout: 15_000 });
+    const restore = row.getByRole('button', { name: 'Restore original value of Content' });
+    if (await restore.count()) { await expect(restore).toBeDisabled(); }
+});
+
 test('an invalid value is explained under the editor, without a toast @winui-app', async () => {
     test.setTimeout(120_000);
     const frame = await devToolsFrame();

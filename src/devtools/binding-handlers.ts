@@ -34,10 +34,6 @@ export interface BindingDiagnoseResult {
     restoreKind?: string;
 }
 
-export interface BindingWalkResult {
-    segments?: { path: string; value?: string }[];
-}
-
 /** Engine states the native window reads as a working binding. */
 const WORKING_STATES = new Set(['evaluated', 'ok', 'silent']);
 /** Engine states for a live binding that resolved badly; still worth capturing. */

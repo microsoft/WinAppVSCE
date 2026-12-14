@@ -304,6 +304,8 @@ export class DevToolsPanel {
         sourceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? extensionUri.fsPath,
         request?: InspectorOpenRequestedEvent,
     ): Promise<DevToolsPanel> {
+        // Before the lookup: no await may sit between finding no panel and registering the new one.
+        await DevToolsPanel.closeDeadTabs();
         const existing = DevToolsPanel.open.get(processId);
         if (existing && !existing.disposed) {
             // Reveal it where the user put it; a column here would move it into that editor group.
@@ -334,7 +336,6 @@ export class DevToolsPanel {
             return idle;
         }
 
-        await DevToolsPanel.closeDeadTabs();
         const panel = vscode.window.createWebviewPanel(
             DevToolsPanel.viewType,
             'WinUI DevTools',
@@ -459,6 +460,7 @@ export class DevToolsPanel {
     }
 
     static async showComments(extensionUri: vscode.Uri, sourceRoot: string): Promise<DevToolsPanel> {
+        await DevToolsPanel.closeDeadTabs();
         const key = DevToolsPanel.storeKey(sourceRoot);
         const existing = [...DevToolsPanel.open.values()].find(panel => DevToolsPanel.storeKey(panel.sourceRoot) === key)
             ?? DevToolsPanel.commentPanels.get(key);
@@ -468,7 +470,6 @@ export class DevToolsPanel {
             await existing.comments.refresh();
             return existing;
         }
-        await DevToolsPanel.closeDeadTabs();
         const panel = vscode.window.createWebviewPanel(
             DevToolsPanel.viewType, 'WinUI DevTools',
             { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },

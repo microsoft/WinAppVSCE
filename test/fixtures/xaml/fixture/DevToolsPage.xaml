@@ -30,6 +30,9 @@
             <PasswordBox x:Name="FixturePassword" Password="fixture-secret" />
             <Border x:Name="FixtureGradientCard" Style="{StaticResource FixtureGradientStyle}" />
             <FontIcon x:Name="FixtureGlyph" Glyph="&#xE721;" />
+            <ContentControl x:Name="FixtureObjectHost">
+                <Rectangle Width="8" Height="8" />
+            </ContentControl>
             <ToggleSwitch x:Name="FixtureToggle" IsOn="{Binding IsCompact, Mode=TwoWay}" />
             <TextBlock x:Name="FixtureThemeLabel" Text="Theme label" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             <ItemsControl x:Name="FixtureChips" ItemsSource="{x:Bind Chips}">

@@ -244,6 +244,28 @@ test('editing a value again, or clearing it, keeps Restore original', async t =>
     assert.equal(restore(), null, 'a later change by the app still drops it');
 });
 
+test('a local value with no text form, edited live, has no Restore original that would write its placeholder', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    const content = (over: Record<string, unknown>) => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Content', value: '{StackPanel}', valueState: 'unresolved', valueType: 'System.Object', editKind: 'none',
+        writeType: 'String', valueSource: 'Local', ...over }] } }) as unknown as ExtensionToWebviewMessage;
+    h.send(content({}));
+    h.expandAllProps();
+    const input = h.doc.querySelector('#props-viewport input[aria-label="Content"]') as HTMLInputElement;
+    input.value = 'Hello';
+    input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    h.send(content({ value: 'Hello', valueState: undefined, editKind: 'text', valueSource: 'DevTools' }));
+    assert.match(h.doc.getElementById('props-viewport')?.textContent ?? '', /cannot be written back as text/);
+    const restore = h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Content"]') as HTMLButtonElement | null;
+    h.posted.length = 0;
+    restore?.click();
+    assert.ok(!restore || restore.disabled);
+    assert.ok(!h.posted.some(m => m.type === 'setProperty' || m.type === 'clearProperty'));
+});
+
 test('leaving or cancelling a multi-line value with \\r line breaks writes nothing', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());

@@ -240,6 +240,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 if (record.engine && record.undoable === false) {
                     card.appendChild(note('Restore original is not available: '
                         + (record.undoReason || 'the app could not save what this edit replaced') + '.'));
+                } else if (record.unwritable) {
+                    card.appendChild(note('Restore original is not available: the previous local value cannot be written back as text.'));
                 }
             }
 
@@ -335,8 +337,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             restore.textContent = 'Restore original';
             restore.setAttribute('aria-label', 'Restore original value of ' + prop.name);
             // An engine edit can be restored only once the app has answered every edit sent for this property.
-            restore.disabled = !!(record && record.engine
-                && (record.pending || record.undoable === false || state.editsInFlight[editKey(payload.handle, prop.name)]));
+            restore.disabled = !!(record && (record.unwritable || (record.engine
+                && (record.pending || record.undoable === false || state.editsInFlight[editKey(payload.handle, prop.name)]))));
             restore.addEventListener('click', function () { restoreOriginal(payload.handle, prop); });
             actions.appendChild(restore);
         } else if (state.appChanged[editKey(payload.handle, prop.name)]) {

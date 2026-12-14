@@ -171,4 +171,6 @@ test('an unconfirmed saved comment with a likely match is not said to be removed
     }, root);
     assert.doesNotMatch(probable.diagnostic!, /removed/);
     assert.match(probable.diagnostic!, /probably declared.*template or style/);
+    // The same note shows on a live panel, where the app already runs.
+    assert.doesNotMatch(probable.diagnostic!, /Run the app/);
 });

@@ -1787,3 +1787,19 @@ test('after an extension host restart, the old host\'s dead DevTools tabs close 
     await DevToolsPanel.showComments(extensionUri, path.join(os.tmpdir(), 'other-project'));
     assert.equal(closed.length, 1);
 });
+
+test('two DevTools opens for one app at once give one panel', async t => {
+    const pid = 852200 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    (stub.window as Record<string, unknown>).tabGroups = { all: [], close: async () => true };
+    t.after(async () => {
+        delete (stub.window as Record<string, unknown>).tabGroups;
+        DevToolsPanel.disposeAll(); await engine.stop();
+    });
+    DevToolsPanel.disposeAll();
+    const [first, second] = await Promise.all([DevToolsPanel.show(pid, extensionUri), DevToolsPanel.show(pid, extensionUri)]);
+    assert.equal(first, second);
+    const root = path.join(os.tmpdir(), 'comments-race');
+    const [a, b] = await Promise.all([DevToolsPanel.showComments(extensionUri, root), DevToolsPanel.showComments(extensionUri, root)]);
+    assert.equal(a, b);
+});

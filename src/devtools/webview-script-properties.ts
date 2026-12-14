@@ -936,6 +936,10 @@ export const PROPERTIES_FRAGMENT = `
             // Resource and binding edits are undone by the engine's own steps, not by writing the old text.
             engine: !!engine,
         };
+        // As the native window does (DevToolsEditUndo.h): a local value with no text form (a StackPanel, a gradient)
+        // can't be written back, so a literal edit over it has no Restore original.
+        const record = state.edited[key];
+        record.unwritable = !record.engine && !record.bound && record.wasSet && valueIsMissing(prop);
         const keys = Object.keys(state.edited);
         for (let i = 0; i < keys.length - MAX_EDITED; i++) { delete state.edited[keys[i]]; }
         return true;
@@ -960,7 +964,7 @@ export const PROPERTIES_FRAGMENT = `
         const key = editKey(handle, prop.name);
         const record = state.edited[key];
         // An undo run while an edit is still on its way could land before it and leave that edit in place.
-        if (!record || (record.engine && state.editsInFlight[key])) { return; }
+        if (!record || record.unwritable || (record.engine && state.editsInFlight[key])) { return; }
         if (!record.engine && (record.bound || bindingReplaced(prop))) {
             vscode.postMessage({
                 type: 'restoreBinding', handle: handle, name: prop.name, confirm: state.restoreConfirm === prop.name,
