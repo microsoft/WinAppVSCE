@@ -440,14 +440,14 @@ internal static partial class Program
         Eq("classify: status card", ErrorDisplay.StatusCard, PreviewErrorText.Classify(false, false));
         Eq("not designable: default reason", "This file has no designable page root.", PreviewErrorText.NotDesignableReason("  "));
         Eq("not designable: surface reason", "A ResourceDictionary", PreviewErrorText.NotDesignableReason("A ResourceDictionary"));
-        Eq("format: line + col", "Line 3, col 5 — Bad tag",
+        Eq("format: line + col", "Line 3, col 5: Bad tag",
             PreviewErrorText.FormatXamlError("Bad tag", 3, 5));
-        Eq("format: strips placeholder, suffix, newlines", "Line 2, col 1 — Unknown type 'Foo'.",
+        Eq("format: strips placeholder, suffix, newlines", "Line 2, col 1: Unknown type 'Foo'.",
             PreviewErrorText.FormatXamlError(
                 "The text associated with this error code could not be found.\r\n\r\nUnknown type 'Foo'.\n [Line: 2 Position: 1]", 2, 1));
         Eq("format: no line", "Oops", PreviewErrorText.FormatXamlError("  Oops  ", null, null));
         Eq("format: empty → fallback", "The XAML could not be loaded.", PreviewErrorText.FormatXamlError(null, null, null));
-        Eq("format: only placeholder → fallback", "Line 1, col 1 — The XAML could not be loaded.",
+        Eq("format: only placeholder → fallback", "Line 1, col 1: The XAML could not be loaded.",
             PreviewErrorText.FormatXamlError("The text associated with this error code could not be found.", 1, 1));
 
         // ---- BB-060/061: page code that ends the surface ----
@@ -488,10 +488,10 @@ internal static partial class Program
         Check("build hint: unbuilt but nothing lost → none", BuildHint.Describe(true, new string[0], null) == null);
         Eq("build hint: types + keys",
             "Parts of this page can't be previewed yet: 2 custom controls shown as placeholders (StatusPill, Gauge); " +
-            "2 app styles or resources not found. Build the project for a complete preview — it refreshes automatically when the build finishes.",
+            "2 app styles or resources not found. Build the project for a complete preview. It refreshes automatically when the build finishes.",
             BuildHint.Describe(true, someKeys, someTypes));
         Eq("build hint: single key only",
-            "Parts of this page can't be previewed yet: 1 app style or resource not found. Build the project for a complete preview — it refreshes automatically when the build finishes.",
+            "Parts of this page can't be previewed yet: 1 app style or resource not found. Build the project for a complete preview. It refreshes automatically when the build finishes.",
             BuildHint.Describe(true, new[] { "K" }, null));
         Check("build hint: caps named types",
             BuildHint.Describe(true, null, new[] { "A.T1", "A.T2", "A.T3", "A.T4", "A.T5" })!

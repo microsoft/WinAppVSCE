@@ -598,7 +598,7 @@ internal sealed class RenderHost
                     {
                         ResourceDictionary rd =>
                             $"ResourceDictionary ({rd.Count} resource(s), {rd.MergedDictionaries.Count} merged) is not a designable page.",
-                        Window => "Window root is not a designable page — the preview hosts Pages/UserControls/Controls.",
+                        Window => "Window root is not a designable page. The preview hosts Pages, UserControls, and Controls.",
                         Application => "Application root is not a designable page.",
                         null => "Parsed root is null (empty markup).",
                         _ => $"Parsed root is '{parsed.GetType().FullName}', not a designable page.",
@@ -686,7 +686,7 @@ internal sealed class RenderHost
             if (rawXaml.Contains("$safeprojectname$", StringComparison.Ordinal) ||
                 rawXaml.Contains("$ext_safeprojectname$", StringComparison.Ordinal))
             {
-                return "type not found — Visual Studio project-template placeholder ($safeprojectname$), not a real page.";
+                return "Type not found: Visual Studio project-template placeholder ($safeprojectname$), not a real page.";
             }
 
             var root = RootElementLocalName(rawXaml);
@@ -695,7 +695,7 @@ internal sealed class RenderHost
                 "ResourceDictionary" =>
                     "ResourceDictionary is not a designable page (a styles/themes/control-template dictionary has no visual root).",
                 "Window" or "WindowEx" or "DesktopAcrylicWindow" =>
-                    $"Window root ('{root}') is not a designable page — the preview hosts Pages/UserControls/Controls.",
+                    $"Window root ('{root}') is not a designable page. The preview hosts Pages, UserControls, and Controls.",
                 "Application" =>
                     "Application root is not a designable page.",
                 _ => null,

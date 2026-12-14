@@ -18,7 +18,7 @@ namespace WinUIXamlPreview
         public PropertiesToolWindow()
             : base(null)
         {
-            Caption = "WinUI Previewer — Properties";
+            Caption = "WinUI XAML Properties";
             Content = new PropertyPanelControl();
         }
     }

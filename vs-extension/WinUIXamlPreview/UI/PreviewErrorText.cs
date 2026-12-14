@@ -31,7 +31,7 @@ namespace WinUIXamlPreview.UI
             string.IsNullOrWhiteSpace(message) ? "This file has no designable page root." : message!;
 
         /// <summary>
-        /// "Line 3, col 5 — message", whitespace collapsed to one line, without WinUI's placeholder text or the
+        /// "Line 3, col 5: message", whitespace collapsed to one line, without WinUI's placeholder text or the
         /// parser's duplicate "[Line: n Position: m]" suffix. The log keeps the raw form.
         /// </summary>
         public static string FormatXamlError(string? message, int? line, int? column)
@@ -44,7 +44,7 @@ namespace WinUIXamlPreview.UI
                 msg = "The XAML could not be loaded.";
             }
 
-            return line.HasValue ? $"Line {line}, col {column} — {msg}" : msg;
+            return line.HasValue ? $"Line {line}, col {column}: {msg}" : msg;
         }
 
         /// <summary>

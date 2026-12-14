@@ -369,7 +369,7 @@ namespace WinUIXamlPreview
 
         protected override string GetToolWindowTitle(Type toolWindowType, int id)
             => toolWindowType == typeof(PropertiesToolWindow)
-                ? "WinUI Previewer — Properties"
+                ? "WinUI XAML Properties"
                 : "WinUI XAML Preview";
 
         protected override Task<object?> InitializeToolWindowAsync(Type toolWindowType, int id, CancellationToken cancellationToken)

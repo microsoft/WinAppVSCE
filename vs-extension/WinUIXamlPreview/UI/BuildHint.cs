@@ -54,7 +54,7 @@ namespace WinUIXamlPreview.UI
             }
 
             return "Parts of this page can't be previewed yet: " + string.Join("; ", parts) +
-                   ". Build the project for a complete preview — it refreshes automatically when the build finishes.";
+                   ". Build the project for a complete preview. It refreshes automatically when the build finishes.";
         }
 
         public const string BuiltTitle = "Some parts couldn't be previewed";

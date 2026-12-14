@@ -32,6 +32,11 @@ namespace Surface
         public event Action<DesignSelectionPayload>? SelectionChanged;
         public event Action<PreviewSurface.ViewState>? ViewStateChanged;
         public event Action<DesignSelectionPayload>? PropsRefreshed;
+        public event Action<double, double>? CanvasSizeRequested;
+        public string? Theme;
+        public static string ParseTheme(string? name) => string.Equals(name, "Dark", StringComparison.OrdinalIgnoreCase) ? "Dark" : "Light";
+        public void SetTheme(string theme) => Theme = theme;
+        public void RaiseCanvasSize(double w, double h) => CanvasSizeRequested?.Invoke(w, h);
         public (string Xaml, double Width, double Height, double Scale)? LastRender;
         public (string Xaml, bool Prepare)? LastHost;
         public PreviewSurface.ViewState? LastInitialView;
