@@ -40,6 +40,7 @@ namespace WinUIXamlPreview.Editor
         private readonly List<FrameworkElement> _toolbarSeparators = new List<FrameworkElement>();
         private bool _compactLabels = true;
         private int _toolbarLevel = -1;
+        private double[]? _levelWidths;
         private bool _suppressToolbarLayout;
 
         /// <param name="hostGroup">Optional trailing group of host-specific buttons (built with this toolbar's
@@ -65,6 +66,7 @@ namespace WinUIXamlPreview.Editor
             catch (Exception ex) { Log.Write("Toolbar label refresh failed: " + ex); }
             finally
             {
+                _levelWidths = null;
                 _suppressToolbarLayout = false;
                 UpdateToolbarLayout();
             }
@@ -212,37 +214,58 @@ namespace WinUIXamlPreview.Editor
             }
             _toolbarLayoutPending = false;
 
-            var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
-            var level = 0;
-            for (; ; level++)
+            var forceApply = false;
+            if (_levelWidths == null)
             {
-                var showTitle = level == 0;
-                var overflowCount = Math.Max(0, level - 1);
-                ApplyToolbarState(showTitle, showLabels: false, overflowCount);
-                if (overflowCount >= MaxOverflowRank)
-                {
-                    break;
-                }
-
-                _toolbarButtons.Measure(unbounded);
-                var needed = _toolbarButtons.DesiredSize.Width;
-                if (showTitle)
-                {
-                    _toolbarTitle.Measure(unbounded);
-                    needed += _toolbarTitle.DesiredSize.Width;
-                }
-                if (needed <= available)
-                {
-                    break;
-                }
+                _levelWidths = MeasureLevelWidths();
+                forceApply = true;
             }
 
+            var level = SelectToolbarLevel(_levelWidths, available);
+            if (!forceApply && level == _toolbarLevel)
+            {
+                return;
+            }
+
+            ApplyToolbarState(showTitle: level == 0, showLabels: false, overflowCount: Math.Max(0, level - 1));
             if (level != _toolbarLevel)
             {
                 _toolbarLevel = level;
                 Log.Write($"Toolbar layout: width={available:0} level={level} (0 title+icons, 1 icons only, 2+ overflow).");
             }
             RefreshOverflowMenu();
+        }
+
+        private double[] MeasureLevelWidths()
+        {
+            var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
+            var widths = new double[MaxOverflowRank + 1];
+            for (var level = 0; level <= MaxOverflowRank; level++)
+            {
+                var showTitle = level == 0;
+                ApplyToolbarState(showTitle, showLabels: false, overflowCount: Math.Max(0, level - 1));
+                _toolbarButtons!.Measure(unbounded);
+                var needed = _toolbarButtons.DesiredSize.Width;
+                if (showTitle)
+                {
+                    _toolbarTitle!.Measure(unbounded);
+                    needed += _toolbarTitle.DesiredSize.Width;
+                }
+                widths[level] = needed;
+            }
+            return widths;
+        }
+
+        internal static int SelectToolbarLevel(double[] levelWidths, double availableWidth)
+        {
+            for (var level = 0; level < levelWidths.Length; level++)
+            {
+                if (levelWidths[level] <= availableWidth)
+                {
+                    return level;
+                }
+            }
+            return levelWidths.Length;
         }
 
         private void ApplyToolbarState(bool showTitle, bool showLabels, int overflowCount)
@@ -575,6 +598,7 @@ namespace WinUIXamlPreview.Editor
         private void OnToolbarButtonContentChanged(Button b)
         {
             SetLabelVisible(b, !_compactLabels);
+            _levelWidths = null;
             if (!_suppressToolbarLayout)
             {
                 UpdateToolbarLayout();

@@ -38,18 +38,28 @@ namespace WinUIXamlPreview.UI
 
         private (int l, int t, int r, int b)? _appliedClip; // null = no region (fully visible)
         private bool _clipKnown;
+        private bool _clipUpdatedInPosChange;
 
-        private void OnLayoutUpdated(object? sender, EventArgs e) => UpdateClip();
+        private void OnLayoutUpdated(object? sender, EventArgs e)
+        {
+            if (_clipUpdatedInPosChange)
+            {
+                _clipUpdatedInPosChange = false;
+                return;
+            }
+            UpdateClip();
+        }
 
         protected override void OnWindowPositionChanged(System.Windows.Rect rcBoundingBox)
         {
             base.OnWindowPositionChanged(rcBoundingBox);
+            _clipUpdatedInPosChange = true;
             UpdateClip();
         }
 
         private void UpdateClip()
         {
-            if (!_surfaceAlive || _surfaceHwnd == IntPtr.Zero || ActualWidth <= 0 || ActualHeight <= 0)
+            if (!_surfaceAlive || _surfaceHwnd == IntPtr.Zero || !IsVisible || ActualWidth <= 0 || ActualHeight <= 0)
             {
                 return;
             }
@@ -102,8 +112,10 @@ namespace WinUIXamlPreview.UI
                 }
 
                 // The system owns the region after a successful SetWindowRgn; only free it on failure.
+                // bRedraw: false avoids a synchronous cross-process GDI repaint during live resize; DWM/WinUI
+                // composites the clipped region on its own frame.
                 var rgn = clip is { } c ? NativeMethods.CreateRectRgn(c.l, c.t, c.r, c.b) : IntPtr.Zero;
-                if (NativeMethods.SetWindowRgn(_surfaceHwnd, rgn, true) == 0 && rgn != IntPtr.Zero)
+                if (NativeMethods.SetWindowRgn(_surfaceHwnd, rgn, false) == 0 && rgn != IntPtr.Zero)
                 {
                     NativeMethods.DeleteObject(rgn);
                     return;

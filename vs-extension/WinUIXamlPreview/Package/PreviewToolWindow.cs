@@ -1,10 +1,14 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Windows.Controls;
 using Microsoft.VisualStudio;
+using Microsoft.VisualStudio.Imaging;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
+using WinUIXamlPreview.Editor;
 using WinUIXamlPreview.Logging;
 using WinUIXamlPreview.UI;
 
@@ -28,17 +32,48 @@ namespace WinUIXamlPreview
             Content = BuildContent();
         }
 
-        // Shared preview toolbar (no Dock/Window/Hide — those are margin-only) above the preview.
+        // Shared preview toolbar + Layout dropdown so users can return to any in-editor split in one click.
         private object BuildContent()
         {
             _preview = new PreviewControl();
-            var root = new System.Windows.Controls.DockPanel { LastChildFill = true };
-            root.SetResourceReference(System.Windows.Controls.Panel.BackgroundProperty, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowBackgroundBrushKey);
-            var toolbar = new Editor.PreviewToolbar(_preview).Element;
-            System.Windows.Controls.DockPanel.SetDock(toolbar, System.Windows.Controls.Dock.Top);
+            var root = new DockPanel { LastChildFill = true };
+            root.SetResourceReference(Panel.BackgroundProperty, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowBackgroundBrushKey);
+            var toolbar = new PreviewToolbar(_preview, tb =>
+            {
+                var layoutButton = tb.MakeMenuButton(
+                    KnownMonikers.NewWindow,
+                    "Window",
+                    "Layout: Tool Window",
+                    "PreviewLayoutButton",
+                    MakeLayoutMenu());
+                return new List<PreviewToolbar.ToolbarItem>
+                {
+                    new PreviewToolbar.ToolbarItem(
+                        layoutButton,
+                        2, () => tb.MakeOverflowSubmenu(KnownMonikers.NewWindow, "Layout", MakeLayoutMenu(), "PreviewOverflowLayout")),
+                };
+            }).Element;
+            DockPanel.SetDock(toolbar, Dock.Top);
             root.Children.Add(toolbar);
             root.Children.Add(_preview);
             return root;
+        }
+
+        private static ContextMenu MakeLayoutMenu()
+        {
+            var menu = PreviewToolbar.ThemeMenu(new ContextMenu());
+            menu.Items.Add(XamlPreviewMargin.MakeLayoutOption(KnownMonikers.SplitScreenVertically, "Split Right", "PreviewLayoutRight",
+                isChecked: false, (s, e) => XamlPreviewMargin.DockInEditor(PreviewLocation.Right)));
+            menu.Items.Add(XamlPreviewMargin.MakeLayoutOption(KnownMonikers.SplitScreenVertically, "Split Left", "PreviewLayoutLeft",
+                isChecked: false, (s, e) => XamlPreviewMargin.DockInEditor(PreviewLocation.Left)));
+            menu.Items.Add(XamlPreviewMargin.MakeLayoutOption(KnownMonikers.SplitScreenHorizontally, "Split Bottom", "PreviewLayoutBottom",
+                isChecked: false, (s, e) => XamlPreviewMargin.DockInEditor(PreviewLocation.Bottom)));
+            menu.Items.Add(XamlPreviewMargin.MakeLayoutOption(KnownMonikers.SplitScreenHorizontally, "Split Top", "PreviewLayoutTop",
+                isChecked: false, (s, e) => XamlPreviewMargin.DockInEditor(PreviewLocation.Top)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(XamlPreviewMargin.MakeLayoutOption(KnownMonikers.NewWindow, "Pop Out to Window", "PreviewWindowButton",
+                isChecked: true, (s, e) => { }));
+            return menu;
         }
 
         public override void OnToolWindowCreated()

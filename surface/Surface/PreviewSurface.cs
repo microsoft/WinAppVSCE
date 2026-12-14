@@ -160,12 +160,16 @@ internal sealed class PreviewSurface
             Content = _board,
         };
 
-        // Faint grid backdrop that fills the artboard (rebuilt on resize) — the "design area" look.
+        // Faint grid backdrop that fills the artboard — geometry grows lazily in coarse steps and is clipped
+        // to the live artboard bounds so continuous pane/window resizes never rebuild or re-tessellate the path.
         _gridPath = new Microsoft.UI.Xaml.Shapes.Path
         {
             Stroke = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)),
             StrokeThickness = 1,
             IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Clip = _gridClip,
         };
 
         _adornerCanvas = new Canvas { IsHitTestVisible = false };
@@ -300,13 +304,23 @@ internal sealed class PreviewSurface
         ReflowSelectionChrome();
     }
 
-    private void OnContentHostLayoutUpdated(object? sender, object e) => SuppressContentPopups();
+    private void OnContentHostLayoutUpdated(object? sender, object e)
+    {
+        if (!_fitPending) { SuppressContentPopups(); }
+    }
 
     /// <summary>Unsubscribes global LayoutUpdated hooks and closes any open surface flyouts when unmounted.</summary>
     internal void Detach()
     {
         if (_detached) { return; }
         _detached = true;
+        _fitPending = false;
+        if (_viewStateTimer != null)
+        {
+            _viewStateTimer.Stop();
+            _viewStateTimer.Tick -= OnViewStateTimerTick;
+            _viewStateTimer = null;
+        }
         _scroll.LayoutUpdated -= OnScrollLayoutUpdated;
         _contentHost.LayoutUpdated -= OnContentHostLayoutUpdated;
         _artboard.SizeChanged -= OnArtboardSizeChanged;
@@ -1065,14 +1079,79 @@ internal sealed class PreviewSurface
         return b;
     }
 
+    private readonly RectangleGeometry _gridClip = new();
+    private double _gridBuiltW;
+    private double _gridBuiltH;
+    private bool _fitPending;
+    private DispatcherTimer? _viewStateTimer;
+    private ViewState? _lastSentViewState;
+
     private void OnArtboardSizeChanged(object sender, SizeChangedEventArgs e)
     {
         RebuildGrid(e.NewSize.Width, e.NewSize.Height);
-        _hoverOutline.Visibility = Visibility.Collapsed;
+        if (_hoverOutline.Visibility != Visibility.Collapsed)
+        {
+            _hoverOutline.Visibility = Visibility.Collapsed;
+        }
         if (!_zoomInitialized) { InitializeZoom(); }
-        else if (_fitMode) { ApplyFit(); }
+        else if (_fitMode) { ScheduleApplyFit(); }
         else { ContinueRestore(); }
         ReflowSelectionChrome();
+    }
+
+    // Coalesce fit-zoom updates onto a Low-priority queue tick so bursts of WM_SIZE events during fast
+    // splitter/window drags collapse to one ScrollViewer.ChangeView per rendered frame instead of queuing up.
+    private void ScheduleApplyFit()
+    {
+        if (_fitPending) { return; }
+        var dq = _artboard.DispatcherQueue;
+        if (dq == null)
+        {
+            ApplyFit();
+            return;
+        }
+
+        _fitPending = true;
+        if (!dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _fitPending = false;
+            if (_detached || !_fitMode) { return; }
+            ApplyFit();
+            SuppressContentPopups();
+        }))
+        {
+            _fitPending = false;
+            ApplyFit();
+        }
+    }
+
+    private void ScheduleViewStateChanged()
+    {
+        if (ViewStateChanged == null) { return; }
+        if (_viewStateTimer == null)
+        {
+            _viewStateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            _viewStateTimer.Tick += OnViewStateTimerTick;
+        }
+        _viewStateTimer.Stop();
+        _viewStateTimer.Start();
+    }
+
+    private void OnViewStateTimerTick(object? sender, object e)
+    {
+        _viewStateTimer?.Stop();
+        if (_detached || !_zoomInitialized) { return; }
+        var state = CaptureViewState();
+        if (_lastSentViewState is { } prev &&
+            prev.Fit == state.Fit &&
+            Math.Abs(prev.Zoom - state.Zoom) < 0.001 &&
+            Math.Abs(prev.OffsetX - state.OffsetX) < 0.5 &&
+            Math.Abs(prev.OffsetY - state.OffsetY) < 0.5)
+        {
+            return;
+        }
+        _lastSentViewState = state;
+        ViewStateChanged?.Invoke(state);
     }
 
     /// <summary>Zoom/scroll snapshot carried from one preview surface to the next across a live re-host.</summary>
@@ -1149,7 +1228,7 @@ internal sealed class PreviewSurface
         UpdateOverlayInset();
         ReflowSelectionChrome();
         if (!e.IsIntermediate) { ContinueRestore(); }
-        if (!e.IsIntermediate && _zoomInitialized) { ViewStateChanged?.Invoke(CaptureViewState()); }
+        if (!e.IsIntermediate && _zoomInitialized) { ScheduleViewStateChanged(); }
     }
 
     private double _lastViewportWidth;
@@ -1173,12 +1252,28 @@ internal sealed class PreviewSurface
 
     private void RebuildGrid(double w, double h)
     {
-        if (w <= 0 || h <= 0) { _gridPath.Data = null; return; }
+        if (w <= 0 || h <= 0)
+        {
+            _gridClip.Rect = new Rect(0, 0, 0, 0);
+            return;
+        }
+
+        _gridClip.Rect = new Rect(0, 0, w, h);
+        if (w <= _gridBuiltW && h <= _gridBuiltH && _gridPath.Data != null)
+        {
+            return;
+        }
+
+        const double step = 512.0;
+        double targetW = Math.Max(1536.0, Math.Ceiling(w / step) * step);
+        double targetH = Math.Max(1024.0, Math.Ceiling(h / step) * step);
         var gg = new GeometryGroup();
-        for (double x = 0; x <= w; x += GridSpacing)
-            gg.Children.Add(new LineGeometry { StartPoint = new Point(x, 0), EndPoint = new Point(x, h) });
-        for (double y = 0; y <= h; y += GridSpacing)
-            gg.Children.Add(new LineGeometry { StartPoint = new Point(0, y), EndPoint = new Point(w, y) });
+        for (double x = 0; x <= targetW; x += GridSpacing)
+            gg.Children.Add(new LineGeometry { StartPoint = new Point(x, 0), EndPoint = new Point(x, targetH) });
+        for (double y = 0; y <= targetH; y += GridSpacing)
+            gg.Children.Add(new LineGeometry { StartPoint = new Point(0, y), EndPoint = new Point(targetW, y) });
+        _gridBuiltW = targetW;
+        _gridBuiltH = targetH;
         _gridPath.Data = gg;
     }
 
@@ -1206,6 +1301,14 @@ internal sealed class PreviewSurface
 
         _fitMode = keepFit;
         _fitTargetZoom = keepFit ? factor : double.NaN;
+        if (Math.Abs(factor - oldZoom) < 0.001 &&
+            Math.Abs(newOffsetX - _scroll.HorizontalOffset) < 0.5 &&
+            Math.Abs(newOffsetY - _scroll.VerticalOffset) < 0.5)
+        {
+            UpdateZoomLabel(factor);
+            return;
+        }
+
         _applyingFit = keepFit;
         _scroll.ChangeView(newOffsetX, newOffsetY, (float)factor, true);
         _applyingFit = false;
@@ -1214,7 +1317,9 @@ internal sealed class PreviewSurface
 
     private void UpdateZoomLabel(double factor)
     {
-        if (_zoomLabel != null) { _zoomLabel.Text = $"{Math.Round(factor * 100)}%"; }
+        if (_zoomLabel == null) { return; }
+        var text = $"{Math.Round(factor * 100)}%";
+        if (_zoomLabel.Text != text) { _zoomLabel.Text = text; }
     }
 
     private (FrameworkElement Target, Rect Bounds, bool Hidden, double ChromeW, double ChromeH)? _lastChromeLayout;

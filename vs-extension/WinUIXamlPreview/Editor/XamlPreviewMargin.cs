@@ -547,7 +547,7 @@ namespace WinUIXamlPreview.Editor
             return menu;
         }
 
-        private static MenuItem MakeLayoutOption(ImageMoniker moniker, string header, string automationId, bool isChecked, RoutedEventHandler onClick)
+        internal static MenuItem MakeLayoutOption(ImageMoniker moniker, string header, string automationId, bool isChecked, RoutedEventHandler onClick)
         {
             var item = new MenuItem
             {
@@ -561,6 +561,38 @@ namespace WinUIXamlPreview.Editor
             AutomationProperties.SetAutomationId(item, automationId);
             item.Click += onClick;
             return item;
+        }
+
+        /// <summary>
+        /// Docks the preview back into the XAML editor in <paramref name="location"/> when chosen from the
+        /// popped-out tool window's Layout menu. Persists the location, syncs open margins, un-hides the active
+        /// document if needed so the split appears immediately, and closes the tool window so the active margin
+        /// adopts the live surface.
+        /// </summary>
+        internal static void DockInEditor(PreviewLocation location)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            try
+            {
+                PreviewOptions.Location = location;
+                var activePath = PreviewPackageState.GetActiveXamlPath();
+                if (!string.IsNullOrEmpty(activePath))
+                {
+                    PreviewOptions.SetFileHidden(activePath, false);
+                }
+                if (PreviewOptions.Collapsed)
+                {
+                    PreviewOptions.Collapsed = false;
+                }
+                Log.Write($"Preview layout (from tool window) -> {location}.");
+                LocationChanged?.Invoke(null);
+                PreviewPackageState.RequestCloseToolWindow?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Dock-in-editor failed: " + ex);
+                Telemetry.PreviewTelemetry.LogException("DockInEditor", ex);
+            }
         }
 
         private void OnPopOutClick(object sender, RoutedEventArgs e)
@@ -1219,16 +1251,33 @@ namespace WinUIXamlPreview.Editor
             }
         }
 
-        private static event Action<XamlPreviewMargin>? LocationChanged;
+        private static event Action<XamlPreviewMargin?>? LocationChanged;
 
-        private void OnLocationChanged(XamlPreviewMargin source)
+        private void OnLocationChanged(XamlPreviewMargin? source)
         {
             if (_disposed || ReferenceEquals(source, this))
             {
                 return;
             }
 
-            try { SetLocation(PreviewOptions.Location); }
+            try
+            {
+                if (source == null)
+                {
+                    var wasFull = _fullPreview;
+                    _fullPreview = false;
+                    if (!PreviewOptions.IsFileHidden(_path))
+                    {
+                        _locallyCollapsed = false;
+                    }
+                    if (_location == PreviewOptions.Location && wasFull)
+                    {
+                        ApplyLayout();
+                        return;
+                    }
+                }
+                SetLocation(PreviewOptions.Location);
+            }
             catch (Exception ex) { Log.Write("Dock sync failed: " + ex); }
         }
 
@@ -1437,25 +1486,25 @@ namespace WinUIXamlPreview.Editor
             {
                 // Grip on the LEFT edge: dragging left (negative dx) grows the panel.
                 var dx = p.X - _dragAnchor.X;
-                _root.Width = Math.Min(_root.MaxWidth, PreviewOptions.Clamp(_dragStartSize - dx, PreviewOptions.MinWidth, PreviewOptions.MaxWidth));
+                _root.Width = Math.Round(Math.Min(_root.MaxWidth, PreviewOptions.Clamp(_dragStartSize - dx, PreviewOptions.MinWidth, PreviewOptions.MaxWidth)));
             }
             else if (_location == PreviewLocation.Left)
             {
                 // Grip on the RIGHT edge: dragging right (positive dx) grows the panel.
                 var dx = p.X - _dragAnchor.X;
-                _root.Width = Math.Min(_root.MaxWidth, PreviewOptions.Clamp(_dragStartSize + dx, PreviewOptions.MinWidth, PreviewOptions.MaxWidth));
+                _root.Width = Math.Round(Math.Min(_root.MaxWidth, PreviewOptions.Clamp(_dragStartSize + dx, PreviewOptions.MinWidth, PreviewOptions.MaxWidth)));
             }
             else if (_location == PreviewLocation.Bottom)
             {
                 // Grip on the TOP edge: dragging up (negative dy) grows the panel.
                 var dy = p.Y - _dragAnchor.Y;
-                _root.Height = Math.Min(_root.MaxHeight, PreviewOptions.Clamp(_dragStartSize - dy, PreviewOptions.MinHeight, PreviewOptions.MaxHeight));
+                _root.Height = Math.Round(Math.Min(_root.MaxHeight, PreviewOptions.Clamp(_dragStartSize - dy, PreviewOptions.MinHeight, PreviewOptions.MaxHeight)));
             }
             else // Top
             {
                 // Grip on the BOTTOM edge: dragging down (positive dy) grows the panel.
                 var dy = p.Y - _dragAnchor.Y;
-                _root.Height = Math.Min(_root.MaxHeight, PreviewOptions.Clamp(_dragStartSize + dy, PreviewOptions.MinHeight, PreviewOptions.MaxHeight));
+                _root.Height = Math.Round(Math.Min(_root.MaxHeight, PreviewOptions.Clamp(_dragStartSize + dy, PreviewOptions.MinHeight, PreviewOptions.MaxHeight)));
             }
         }
 
