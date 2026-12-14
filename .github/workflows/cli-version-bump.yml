@@ -24,6 +24,7 @@ jobs:
       branch: ${{ steps.check.outputs.branch }}
       pinned: ${{ steps.check.outputs.pinned }}
       tests: ${{ steps.tests.outcome }}
+      download: ${{ steps.download.outcome }}
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,7 +40,10 @@ jobs:
         $pinned = (Get-Content cli-version.json -Raw | ConvertFrom-Json).releaseTag
         $latest = (gh release view --repo microsoft/winappcli --json tagName | ConvertFrom-Json).tagName
         if ($latest -notmatch '^v\d+\.\d+\.\d+$') { throw "Unexpected latest release tag '$latest'." }
-        if ([version]$latest.TrimStart('v') -le [version]$pinned.TrimStart('v')) {
+        # Compare numeric cores; a stable release beats a prerelease pin with the same core.
+        $pinnedCore = [version]($pinned.TrimStart('v') -replace '-.*$', '')
+        $latestCore = [version]$latest.TrimStart('v')
+        if ($latestCore -lt $pinnedCore -or ($latestCore -eq $pinnedCore -and $pinned -notmatch '-')) {
           Write-Host "cli-version.json already pins $pinned; latest stable is $latest."
           exit 0
         }
@@ -122,6 +126,7 @@ jobs:
         PINNED: ${{ needs.test.outputs.pinned }}
         BRANCH: ${{ needs.test.outputs.branch }}
         TESTS: ${{ needs.test.outputs.tests }}
+        DOWNLOAD: ${{ needs.test.outputs.download }}
         REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
@@ -137,8 +142,10 @@ jobs:
         $title = "Bump WinApp CLI to $env:TAG"
         $result = if ($env:TESTS -eq 'success') {
           ':white_check_mark: Unit and CLI contract tests passed against the new CLI.'
+        } elseif ($env:DOWNLOAD -ne 'success') {
+          ":warning: The new CLI could not be downloaded, so nothing was tested. See the [bump run]($env:RUN_URL)."
         } else {
-          ":x: Unit or CLI contract tests **failed** against the new CLI. See the [bump run]($env:RUN_URL). Ask an agent to use the ``cli-bump`` skill to adapt the extension on ``$env:BRANCH``."
+          ":x: Validation **failed** against the new CLI (npm install, compile, schema sync, or unit and CLI contract tests). See the [bump run]($env:RUN_URL) for the failing step. If the tests failed, ask an agent to use the ``cli-bump`` skill to adapt the extension on ``$env:BRANCH``."
         }
         $compare = "$env:REPO_URL/compare/main...$($env:BRANCH)?expand=1&title=$([uri]::EscapeDataString($title))"
         $body = @(

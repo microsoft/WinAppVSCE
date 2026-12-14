@@ -49,7 +49,7 @@ jobs:
             if (issue.pull_request) return;
 
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
-            if (comments.some(c => c.body?.includes(marker))) {
+            if (comments.some(c => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker))) {
               core.info('Already triaged.');
               return;
             }
