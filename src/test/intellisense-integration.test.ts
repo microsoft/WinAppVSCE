@@ -47,6 +47,11 @@ ${body}
 </Package>`;
 }
 
+function applyEdits(text: string, edits: Array<{ offset: number; text: string }> | undefined): string {
+    assert.ok(edits && edits.length > 0, 'expected declaration edits');
+    return [...edits].sort((a, b) => b.offset - a.offset).reduce((s, e) => s.slice(0, e.offset) + e.text + s.slice(e.offset), text);
+}
+
 function makeOpenManifest(body: string, rootNamespaces = `xmlns="${FOUNDATION_NS}" xmlns:uap="${UAP_NS}"`): string {
     return `<?xml version="1.0" encoding="utf-8"?>
 <Package ${rootNamespaces}>
@@ -308,10 +313,9 @@ describe('manifest completion logic', () => {
 
         assert.ok(trustLevel);
         assert.match(trustLevel.detail || '', /adds xmlns:uap10$/);
-        assert.equal(trustLevel.additionalEdits?.length, 1);
-        const edit = trustLevel.additionalEdits[0];
-        const updated = text.slice(0, edit.offset) + edit.text + text.slice(edit.offset);
+        const updated = applyEdits(text, trustLevel.additionalEdits);
         assert.match(updated, new RegExp(`<Package [^>]*xmlns:uap10="${MANIFEST_NAMESPACES['uap10']}"[^>]*>`));
+        assert.match(updated, /<Package [^>]*IgnorableNamespaces="uap10"[^>]*>/);
     });
 
     it('offers child elements from undeclared namespaces with a root xmlns edit (#133)', () => {
@@ -327,9 +331,7 @@ describe('manifest completion logic', () => {
         assert.equal(uap.additionalEdits, undefined);
         assert.ok(desktop, 'undeclared desktop6 namespace should be discoverable');
         assert.ok((desktop.sortText || '') > (uap.sortText || ''), 'undeclared items rank after declared ones');
-        const edit = desktop.additionalEdits?.[0];
-        assert.ok(edit);
-        const updated = text.slice(0, edit.offset) + edit.text + text.slice(edit.offset);
+        const updated = applyEdits(text, desktop.additionalEdits);
         assert.equal(extractDocumentPrefixes(updated).get('desktop6'), MANIFEST_NAMESPACES['desktop6']);
         assert.ok(updated.indexOf('xmlns:desktop6=') < updated.indexOf('<Properties>'));
     });
@@ -342,11 +344,10 @@ describe('manifest completion logic', () => {
         it(`keeps the xmlns edit inside the root tag when ${layout} (#133)`, () => {
             const text = `<?xml version="1.0" encoding="utf-8"?>\n${root}\n  <Properties>\n  </Properties>\n</Package>`;
             const item = getChildCompletions(model, 'Properties', undefined, text).find(i => i.label === 'desktop6:RegistryWriteVirtualization');
-            const edit = item?.additionalEdits?.[0];
-            assert.ok(edit);
-            const updated = text.slice(0, edit.offset) + edit.text + text.slice(edit.offset);
-            const realRoot = updated.lastIndexOf('<Package');
-            assert.ok(edit.offset > realRoot && edit.offset < updated.indexOf('<Properties>'));
+            const updated = applyEdits(text, item?.additionalEdits);
+            const rootTag = /<Package\b[^>]*>/.exec(updated.slice(updated.lastIndexOf('<Package')))![0];
+            assert.ok(rootTag.includes('xmlns:desktop6='), rootTag);
+            assert.match(rootTag, /IgnorableNamespaces="[^"]*\bdesktop6\b[^"]*"/);
             assert.deepEqual(validateManifestText(model, updated).filter(d => d.message.startsWith('XML Error')), []);
         });
     }

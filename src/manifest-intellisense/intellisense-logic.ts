@@ -1,6 +1,6 @@
 import { MANIFEST_NAMESPACES, SchemaAttribute, SchemaElement, SchemaModel, URI_TO_PREFIX } from '../manifest-schema/schema-model';
 import { getXmlContext, splitPrefixedName } from '../manifest-schema/xml-context';
-import { ensureNamespace, findPackageStartTag } from '../manifest-editor/xml-utils';
+import { ensureIgnorableNamespace, ensureNamespace, findPackageStartTag } from '../manifest-editor/xml-utils';
 
 export type ManifestCompletionKind = 'element' | 'attribute' | 'enumValue' | 'closingTag';
 
@@ -27,8 +27,8 @@ export interface ManifestCompletionSuggestion {
 interface InsertablePrefix {
     /** Prefix to use, or '' for the document's default namespace. */
     prefix: string;
-    /** Declaration edit when the prefix is not yet declared in the document. */
-    declaration?: ManifestTextInsertion;
+    /** Edits that declare the prefix (and mark it ignorable) when it is not yet declared. */
+    declarations?: ManifestTextInsertion[];
 }
 
 /** Caches namespace resolution for a single completion request. */
@@ -65,7 +65,33 @@ function resolveInsertablePrefix(
     }
 
     const declaration = getNamespaceDeclarationInsertion(docText, canonicalPrefix, namespace);
-    return declaration ? { prefix: canonicalPrefix, declaration } : undefined;
+    if (!declaration) { return undefined; }
+    // Mark the namespace ignorable too, so older Windows versions skip markup they don't know.
+    const ignorable = diffInsertion(docText, ensureIgnorableNamespace(docText, canonicalPrefix));
+    return { prefix: canonicalPrefix, declarations: mergeInsertions(ignorable ? [declaration, ignorable] : [declaration]) };
+}
+
+/** The single contiguous insertion that turns `before` into `after`, if any. */
+function diffInsertion(before: string, after: string): ManifestTextInsertion | undefined {
+    const length = after.length - before.length;
+    if (length <= 0) { return undefined; }
+    let offset = 0;
+    while (offset < before.length && before[offset] === after[offset]) { offset++; }
+    return { offset, text: after.slice(offset, offset + length) };
+}
+
+/** Sort insertions and combine any at the same offset, so the edits never overlap. */
+function mergeInsertions(edits: ManifestTextInsertion[]): ManifestTextInsertion[] {
+    const merged: ManifestTextInsertion[] = [];
+    for (const edit of [...edits].sort((a, b) => a.offset - b.offset)) {
+        const last = merged[merged.length - 1];
+        if (last && last.offset === edit.offset) {
+            last.text += edit.text;
+        } else {
+            merged.push({ ...edit });
+        }
+    }
+    return merged;
 }
 
 function getNamespaceDeclarationInsertion(
@@ -96,16 +122,16 @@ function withDeclaration(
     namespace: string,
     insertable: InsertablePrefix
 ): ManifestCompletionSuggestion {
-    if (!insertable.declaration) {
+    if (!insertable.declarations) {
         return item;
     }
 
     return {
         ...item,
         detail: `${item.detail ? `${item.detail} ` : ''}adds xmlns:${insertable.prefix}`,
-        documentation: `${item.documentation ? `${item.documentation}\n\n` : ''}Adds \`xmlns:${insertable.prefix}="${namespace}"\` to \`<Package>\`.`,
+        documentation: `${item.documentation ? `${item.documentation}\n\n` : ''}Adds \`xmlns:${insertable.prefix}="${namespace}"\` to \`<Package>\` and lists \`${insertable.prefix}\` in \`IgnorableNamespaces\`.`,
         sortText: `3_${item.label}`,
-        additionalEdits: [insertable.declaration],
+        additionalEdits: insertable.declarations,
     };
 }
 

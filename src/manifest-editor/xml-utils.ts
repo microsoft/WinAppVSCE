@@ -366,6 +366,19 @@ function readPackageAttributes(xmlText: string): Map<string, string> | undefined
     return leftover.trim() === '' ? attributes : undefined;
 }
 
+/** Ensure a prefix is listed in the root Package tag's IgnorableNamespaces attribute. */
+export function ensureIgnorableNamespace(xmlText: string, prefix: string): string {
+    const tag = findPackageStartTag(xmlText);
+    if (!tag) { return xmlText; }
+    const m = /(\sIgnorableNamespaces\s*=\s*)(["'])([^"']*)\2/.exec(xmlText.substring(tag.nameEnd, tag.end));
+    if (!m) {
+        return xmlText.substring(0, tag.nameEnd) + ` IgnorableNamespaces="${prefix}"` + xmlText.substring(tag.nameEnd);
+    }
+    if (m[3].split(/\s+/).includes(prefix)) { return xmlText; }
+    const closeQuote = tag.nameEnd + m.index + m[0].length - 1;
+    return xmlText.substring(0, closeQuote) + (m[3].trim() ? ' ' : '') + prefix + xmlText.substring(closeQuote);
+}
+
 /** Ensure a namespace declaration is present on the Package element. */
 export function ensureNamespace(xmlText: string, prefix: string, uri: string): string {
     const formatted = formatNamespaceDeclaration(xmlText, prefix, uri);

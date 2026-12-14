@@ -46,6 +46,7 @@ import {
     detectIndent,
     buildVisualChildElement,
     useDocumentUapPrefix,
+    ensureIgnorableNamespace,
 } from './xml-utils';
 
 import { insertChildBeforeClose } from './manifest-xml-ops';
@@ -636,7 +637,7 @@ function applyPropertiesChangeString(xml: string, field: string, value: string):
     // Ensure namespace for prefixed elements
     const ns = nsPrefix[field];
     if (ns) {
-        workXml = ensureNamespace(workXml, ns.prefix, ns.uri);
+        workXml = ensureIgnorableNamespace(ensureNamespace(workXml, ns.prefix, ns.uri), ns.prefix);
     }
 
     let propsBounds = findParentBounds(workXml, 'Properties');
@@ -696,7 +697,7 @@ function applyAutoUpdateUri(xml: string, value: string): string {
 
     // No AutoUpdate element — insert one into Properties (guard against duplicate)
     if (/AutoUpdate/i.test(workingXml)) { return xml; }
-    const workXml = ensureNamespace(workingXml, 'uap13', NS.uap13);
+    const workXml = ensureIgnorableNamespace(ensureNamespace(workingXml, 'uap13', NS.uap13), 'uap13');
     const propsBounds = findParentBounds(workXml, 'Properties');
     if (!propsBounds) { return xml; }
     const propIndent = detectIndent(workXml, propsBounds.openStart);
@@ -734,7 +735,7 @@ function applyPackageIntegrityEnforcement(xml: string, value: string): string {
 
     // No PackageIntegrity element — insert one into Properties (guard against duplicate)
     if (/PackageIntegrity/i.test(xml)) { return xml; }
-    let workXml = ensureNamespace(xml, 'uap10', NS.uap10);
+    const workXml = ensureIgnorableNamespace(ensureNamespace(xml, 'uap10', NS.uap10), 'uap10');
     const propsBounds = findParentBounds(workXml, 'Properties');
     if (!propsBounds) { return xml; }
     const propIndent = detectIndent(workXml, propsBounds.openStart);

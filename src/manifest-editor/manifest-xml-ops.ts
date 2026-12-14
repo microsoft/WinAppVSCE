@@ -11,6 +11,7 @@ import {
     findParentBounds,
     findDirectChildElementBounds,
     ensureNamespace,
+    ensureIgnorableNamespace,
     removeNamespaceIfUnused,
     swapAdjacentElements,
     findNthApplicationRegion,
@@ -186,27 +187,6 @@ function addChildToSection(xmlText: string, sectionName: string, childXml: strin
     let lineStart = pkgClose;
     while (lineStart > 0 && result[lineStart - 1] !== '\n') { lineStart--; }
     return result.substring(0, lineStart) + block + result.substring(lineStart);
-}
-
-/** Ensure a prefix is listed in the IgnorableNamespaces attribute on Package. */
-function ensureIgnorableNamespace(xmlText: string, prefix: string): string {
-    const pkgMatch = /<Package\b[^>]*>/s.exec(xmlText);
-    if (!pkgMatch) { return xmlText; }
-    const pkgTag = pkgMatch[0];
-
-    const ignorableMatch = /IgnorableNamespaces="([^"]*)"/.exec(pkgTag);
-    if (ignorableMatch) {
-        const namespaces = ignorableMatch[1].split(/\s+/);
-        if (namespaces.includes(prefix)) { return xmlText; }
-        const newAttr = `IgnorableNamespaces="${ignorableMatch[1]} ${prefix}"`;
-        const newTag = pkgTag.replace(ignorableMatch[0], newAttr);
-        return xmlText.substring(0, pkgMatch.index) + newTag + xmlText.substring(pkgMatch.index + pkgTag.length);
-    }
-
-    // No IgnorableNamespaces attribute — add one
-    const pkgTagInner = /<Package\b/.exec(pkgTag);
-    const newTag = pkgTag.substring(0, pkgTagInner!.index + pkgTagInner![0].length) + ` IgnorableNamespaces="${prefix}"` + pkgTag.substring(pkgTagInner!.index + pkgTagInner![0].length);
-    return xmlText.substring(0, pkgMatch.index) + newTag + xmlText.substring(pkgMatch.index + pkgTag.length);
 }
 
 /** Ensure both the namespace declaration and IgnorableNamespaces entry for a prefix. */

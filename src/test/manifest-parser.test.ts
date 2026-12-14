@@ -379,6 +379,14 @@ describe('applyFieldChange — nested Properties round-trip (#131)', () => {
         assert.equal(read(removed, 'updateWhileInUse'), '');
     });
 
+    it('lists newly declared Properties namespaces in IgnorableNamespaces', () => {
+        for (const c of cases) {
+            const result = applyFieldChange(BASE_MANIFEST, 'properties', c.field, c.first);
+            const ignorable = /IgnorableNamespaces="([^"]*)"/.exec(result)![1].split(/\s+/);
+            assert.ok(ignorable.includes(c.prefix), `${c.field}: ${ignorable.join(' ')}`);
+            assert.deepEqual(ignorable.filter(p => p === c.prefix), [c.prefix], 'listed once');
+        }
+    });
     it('migrates only the uap13 declaration, not other text holding the legacy URI', () => {
         const legacyUri = 'http://schemas.microsoft.com/appx/manifest/uap/windows/10/13';
         const xml = BASE_MANIFEST
