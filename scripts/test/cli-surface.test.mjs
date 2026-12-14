@@ -74,45 +74,74 @@ test("update marks new flags unused, skips new commands, and drops removed unuse
   assert.deepEqual(diffSurface(updated, cli).groups, []);
 });
 
-test("issue text flattens CLI descriptions so they cannot inject markup or mentions", () => {
+
+test("issue text flattens CLI descriptions so they cannot inject markup, mentions, or references", () => {
   const body = renderGroup({
     command: "run",
-    added: [{ kind: "option", path: "run", name: "--watch", description: "Ping @octocat <img src=x> `code`\n[link](y)" }],
+    added: [{ kind: "option", path: "run", name: "--watch", description: "Ping @octocat <img src=x> `code`\n[link](y) see #12 https://x.test" }],
     breaking: [],
   }, "v0.9.0", "v0.8.0");
-  assert.match(body, /`winapp run` option `--watch`: Ping @\u200boctocat img src=x code link\(y\)$/m);
+  assert.match(body, /`winapp run` option `--watch`: Ping @\u200boctocat img src=x code link\(y\) see #\u200b12 https:\/\u200b\/x\.test$/m);
   assert.match(body, /<!-- cli-surface:run -->$/);
 });
 
+const added = (path, name) => ({ kind: "option", path, name, description: "" });
+
+function fakeGh(issues, view = { state: "OPEN", comments: [] }) {
+  const calls = [];
+  const run = (args) => {
+    calls.push(args.join(" "));
+    if (args[1] === "list") { return JSON.stringify(issues); }
+    if (args[1] === "view") { return JSON.stringify(view); }
+    return "";
+  };
+  return { run, calls };
+}
+
 test("publish comments once per version on a linked issue, edits its own issue, and opens new ones", () => {
   const groups = [
-    { command: "package", issue: 322, added: [{ kind: "option", path: "package", name: "--if-exists", description: "" }], breaking: [] },
-    { command: "run", issue: null, added: [{ kind: "option", path: "run", name: "--watch", description: "" }], breaking: [] },
+    { command: "package", issue: 322, added: [added("package", "--if-exists")], breaking: [] },
+    { command: "run", issue: null, added: [added("run", "--watch")], breaking: [] },
     { command: "ask", issue: null, added: [{ kind: "command", path: "ask", name: "ask", description: "" }], breaking: [] },
   ];
   const report = { cliVersion: "v0.9.0", baselineVersion: "v0.8.0", groups };
-  const calls = [];
-  const run = (args) => {
-    calls.push(args.slice(0, 3).join(" "));
-    if (args[1] === "list") { return JSON.stringify([{ number: 7, body: "old\n<!-- cli-surface:run -->" }]); }
-    if (args[1] === "view") { return JSON.stringify({ state: "OPEN", comments: [] }); }
-    return "";
-  };
-  assert.deepEqual(publish(report, { run }), ["comment on #322 for package", "update #7 for run", "open issue for ask"]);
-  assert.ok(calls.includes("issue comment 322"));
+  const gh = fakeGh([{ number: 7, state: "OPEN", body: "old\n<!-- cli-surface:run -->" }]);
+  assert.deepEqual(publish(report, gh), ["comment on #322 for package", "update #7 for run", "open issue for ask"]);
+  assert.ok(gh.calls.some((c) => c.startsWith("issue list --state all")));
 
-  const alreadyCommented = (args) => args[1] === "view"
-    ? JSON.stringify({ state: "OPEN", comments: [{ body: "<!-- cli-surface:package:v0.9.0 -->" }] })
-    : run(args);
-  assert.deepEqual(publish({ ...report, groups: [groups[0]] }, { run: alreadyCommented }), []);
+  const commented = fakeGh([], { state: "OPEN", comments: [{ body: "<!-- cli-surface:package:v0.9.0 -->" }] });
+  assert.deepEqual(publish({ ...report, groups: [groups[0]] }, commented), []);
 });
 
+test("publish leaves a closed issue closed until its items change", () => {
+  const group = { command: "run", issue: null, added: [added("run", "--watch")], breaking: [] };
+  const closedBody = renderGroup(group, "v0.9.0", "v0.8.0");
+  const sameItemsNewerCli = { cliVersion: "v0.9.1", baselineVersion: "v0.8.0", groups: [group] };
+  assert.deepEqual(publish(sameItemsNewerCli, fakeGh([{ number: 7, state: "CLOSED", body: closedBody }])), []);
+
+  const more = { ...sameItemsNewerCli, groups: [{ ...group, added: [...group.added, added("run", "--hot")] }] };
+  assert.deepEqual(publish(more, fakeGh([{ number: 7, state: "CLOSED", body: closedBody }])), ["reopen #7 for run", "update #7 for run"]);
+});
+
+test("publish retitles and labels an issue as a bug when a used item is newly removed", () => {
+  const watch = { command: "run", issue: null, added: [added("run", "--watch")], breaking: [] };
+  const oldBody = renderGroup(watch, "v0.9.0", "v0.8.0");
+  const report = { cliVersion: "v0.10.0", baselineVersion: "v0.8.0", groups: [{ ...watch, breaking: [added("run", "--detach")] }] };
+  const gh = fakeGh([{ number: 7, state: "OPEN", body: oldBody }]);
+  publish(report, gh);
+  const edit = gh.calls.find((c) => c.startsWith("issue edit 7"));
+  assert.match(edit, /--title WinApp CLI v0\.10\.0 removes winapp run surface .* --add-label bug --body-file -/);
+
+  const linked = fakeGh([]);
+  publish({ ...report, groups: [{ ...report.groups[0], issue: 322 }] }, linked);
+  assert.ok(linked.calls.includes("issue edit 322 --add-label bug"));
+});
+
+// Uses whatever CLI is in bin/, so a newer CLI passes unless it removes something the extension uses.
 const cli = ["win-x64", "win-arm64"].map((arch) => resolve("bin", arch, "winapp.exe")).find(existsSync);
-test("cli-surface.json matches the pinned CLI", { skip: cli ? false : 'no winapp.exe in bin/; run "npm run download-cli"' }, () => {
-  const pinned = JSON.parse(readFileSync(resolve("cli-version.json"), "utf8")).releaseTag;
+test("the CLI in bin/ still has every command and flag the extension uses", { skip: cli ? false : 'no winapp.exe in bin/; run "npm run download-cli"' }, () => {
   const reviewed = JSON.parse(readFileSync(baselinePath, "utf8"));
   const current = JSON.parse(execFileSync(cli, ["--cli-schema"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }));
-  const { groups } = diffSurface(reviewed, flattenSchema(current));
-  assert.equal(reviewed.cliVersion, pinned, "run: npm run cli-surface -- update");
-  assert.deepEqual(groups.map((g) => renderGroup(g, pinned, reviewed.cliVersion)), [], "review the new CLI surface, then run: npm run cli-surface -- update");
+  const breaking = diffSurface(reviewed, flattenSchema(current)).groups.flatMap((g) => g.breaking.map((b) => `${b.path} ${b.kind === "command" ? "" : b.name}`.trim()));
+  assert.deepEqual(breaking, [], `winapp ${current.version} removed items cli-surface.json marks as used`);
 });

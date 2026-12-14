@@ -124,7 +124,7 @@ export function updateBaseline(baseline, cli, cliVersion) {
 	const { groups } = diffSurface(baseline, cli);
 	const breaking = groups.flatMap(g => g.breaking);
 	if (breaking.length) {
-		throw new Error(`Fix the extension first; it uses items the CLI removed: ${breaking.map(b => `${b.path} ${b.kind === 'command' ? '' : b.name}`.trim()).join(', ')}`);
+		throw new Error(`The extension uses items the CLI removed: ${breaking.map(b => `${b.path} ${b.kind === 'command' ? '' : b.name}`.trim()).join(', ')}. Stop using them in src/, then mark them "unused" (or remove the command entry or its "invokedAs") in cli-surface.json and run update again.`);
 	}
 	const common = new Set(baseline.commonOptions ?? []);
 	const commands = {};
@@ -146,7 +146,7 @@ export function updateBaseline(baseline, cli, cliVersion) {
 }
 
 function plain(text, max = 200) {
-	const flat = String(text).replace(/\s+/g, ' ').replace(/[<>`|[\]]/g, '').replace(/@(?=\w)/g, '@\u200b').trim();
+	const flat = String(text).replace(/\s+/g, ' ').replace(/[<>`|[\]]/g, '').replace(/[@#](?=\w)/g, '$&\u200b').replace(/:\/\//g, ':/\u200b/').trim();
 	return flat.length > max ? `${flat.slice(0, max - 3)}...` : flat;
 }
 
@@ -180,7 +180,7 @@ export function renderGroup(group, cliVersion, baselineVersion) {
 		lines.push('');
 	}
 	lines.push(
-		'Decide which of these the extension should expose. After the CLI bump, run `npm run cli-surface -- update` to mark them reviewed.',
+		'Decide which of these the extension should expose. Close this issue if none are worth it; it reopens only if this list changes. To mark them reviewed, run `npm run cli-surface -- update` with this CLI in `bin/`.',
 		'',
 		marker(group.command)
 	);
@@ -204,33 +204,51 @@ export function publish(report, { dryRun = false, run = gh } = {}) {
 			run(['label', 'create', issueLabel, '--color', '5319e7', '--description', 'WinApp CLI surface the extension has not reviewed']);
 		} catch { /* the label already exists */ }
 	}
-	const open = JSON.parse(run(['issue', 'list', '--state', 'open', '--label', issueLabel, '--limit', '100', '--json', 'number,body']));
+	// Closed issues count too, so closing one as "won't expose" is not undone every week.
+	const known = JSON.parse(run(['issue', 'list', '--state', 'all', '--label', issueLabel, '--limit', '200', '--json', 'number,state,body']))
+		.sort((a, b) => (a.state === 'OPEN' ? 0 : 1) - (b.state === 'OPEN' ? 0 : 1));
 	for (const group of report.groups) {
 		const body = renderGroup(group, report.cliVersion, report.baselineVersion);
 		const versionMarker = `<!-- cli-surface:${group.command}:${report.cliVersion} -->`;
+		const breaking = group.breaking.length > 0;
+		const bugLabel = breaking ? ['--add-label', 'bug'] : [];
 		if (group.issue) {
 			const tracked = JSON.parse(run(['issue', 'view', String(group.issue), '--json', 'state,comments']));
 			if (tracked.state === 'OPEN') {
 				if (!tracked.comments.some(c => c.body.includes(versionMarker))) {
 					act(`comment on #${group.issue} for ${group.command}`, ['issue', 'comment', String(group.issue), '--body-file', '-'], `${body}\n${versionMarker}`);
+					if (breaking) { act(`label #${group.issue} bug`, ['issue', 'edit', String(group.issue), ...bugLabel]); }
 				}
 				continue;
 			}
 		}
-		const existing = open.find(issue => issue.body.includes(marker(group.command)));
+		const title = breaking
+			? `WinApp CLI ${report.cliVersion} removes winapp ${group.command} surface the extension uses`
+			: `WinApp CLI ${report.cliVersion}: new winapp ${group.command} surface to review`;
+		const existing = known.find(issue => issue.body.includes(marker(group.command)));
 		if (existing) {
+			const number = String(existing.number);
+			if (existing.state !== 'OPEN') {
+				if (sameItems(existing.body, body)) { continue; }
+				act(`reopen #${number} for ${group.command}`, ['issue', 'reopen', number]);
+			}
 			if (existing.body !== body) {
-				act(`update #${existing.number} for ${group.command}`, ['issue', 'edit', String(existing.number), '--body-file', '-'], body);
+				// A body edit sends no notification, so a new removal also retitles and labels the issue.
+				const retitle = breaking && !sameItems(existing.body, body) ? ['--title', title, ...bugLabel] : [];
+				act(`update #${number} for ${group.command}`, ['issue', 'edit', number, ...retitle, '--body-file', '-'], body);
 			}
 			continue;
 		}
-		const title = group.breaking.length
-			? `WinApp CLI ${report.cliVersion} removes winapp ${group.command} surface the extension uses`
-			: `WinApp CLI ${report.cliVersion}: new winapp ${group.command} surface to review`;
-		const labels = [issueLabel, group.breaking.length ? 'bug' : 'enhancement'].join(',');
+		const labels = [issueLabel, breaking ? 'bug' : 'enhancement'].join(',');
 		act(`open issue for ${group.command}`, ['issue', 'create', '--title', title, '--label', labels, '--body-file', '-'], body);
 	}
 	return actions;
+}
+
+/** Compares issue bodies without the first line, which only names the CLI versions. */
+function sameItems(a, b) {
+	const items = (text) => text.replace(/\r\n/g, '\n').split('\n').slice(1).join('\n').trim();
+	return items(a) === items(b);
 }
 
 function readSchema(file) {

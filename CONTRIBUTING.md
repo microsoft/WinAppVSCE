@@ -83,16 +83,19 @@ flag of a command the extension calls is `used` or `unused`, and out-of-scope co
 
 The **WinApp CLI surface watch** workflow runs weekly against the newest CLI release. For each
 command with new flags, new commands, or removed items the extension uses, it opens or updates
-a `cli-surface` issue, or comments on the linked issue. To check locally:
+a `cli-surface` issue, or comments on the linked issue. A removal is labelled `bug`. Close an
+issue to decline its items; it reopens only if the list changes. To check locally:
 
 ```powershell
 npm run download-cli:latest
 npm run cli-surface -- check
+npm run download-cli   # restore the pinned CLI before packaging
 ```
 
-When you bump `cli-version.json`, `npm run test:unit` fails until the file matches the pinned
-CLI. Mark flags you wire up as `used`, then run `npm run cli-surface -- update` to record the rest
-as reviewed. The update refuses to run while a `used` item is missing from the CLI.
+`npm run test:unit` fails if the CLI in `bin/` no longer has a `used` item. To record new
+surface as reviewed, mark flags you wire up as `used` and run `npm run cli-surface -- update`
+with that CLI in `bin/`. The update refuses to run while a `used` item is missing from the CLI.
+Once the extension stops using it, mark it `unused` and run the update again.
 
 ## Package
 
