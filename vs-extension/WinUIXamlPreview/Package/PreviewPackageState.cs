@@ -117,6 +117,9 @@ namespace WinUIXamlPreview
         /// <summary>Set by the package: closes the separate preview tool window. UI thread only.</summary>
         public static Action? RequestCloseToolWindow { get; set; }
 
+        /// <summary>Set by the package: opens (or focuses) a document file in the VS editor. UI thread only.</summary>
+        public static Action<string>? RequestOpenFile { get; set; }
+
         /// <summary>
         /// True while the separate preview tool window is open. "Window" MOVES the preview there: in-editor
         /// margins collapse to their strip and release their surfaces until the window closes, so the same file

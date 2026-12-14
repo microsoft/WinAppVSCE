@@ -122,6 +122,9 @@ internal sealed class RenderHost
     /// <summary>Raised (UI thread) when the user selects a canvas size or orientation flip from the surface pill.</summary>
     public event Action<double, double>? CanvasSizeRequested;
 
+    /// <summary>Raised (UI thread) when the user invokes an element action from the selection chip or right-click menu.</summary>
+    public event Action<string, string?>? ElementActionRequested;
+
     // Supersample bounds for the output frame. We render the tree at canvasDIP × outputScale so the
     // webview can display the frame at its logical DIP size and stay crisp on a HiDPI display. 1.0 =
     // never below logical size; 2.0 covers the common 125–200% display range without ballooning frame
@@ -303,8 +306,21 @@ internal sealed class RenderHost
     /// </summary>
     public bool SampleData { get; set; } = true;
 
+    private string? _documentPath;
+
     /// <summary>Path of the XAML file being previewed (from the client); locates the project source the sample values are typed from. Null: name-based values.</summary>
-    public string? DocumentPath { get; set; }
+    public string? DocumentPath
+    {
+        get => _documentPath;
+        set
+        {
+            _documentPath = value;
+            if (_design is not null)
+            {
+                _design.DocumentPath = value;
+            }
+        }
+    }
 
     /// <summary>
     /// Rule 7 (T2) predicate for <see cref="XamlCleaner"/>: true when the runtime provider chain that
@@ -1185,6 +1201,8 @@ internal sealed class RenderHost
 
     private void OnDesignCanvasSizeRequested(double width, double height) => CanvasSizeRequested?.Invoke(width, height);
 
+    private void OnDesignElementActionRequested(string action, string? path) => ElementActionRequested?.Invoke(action, path);
+
     // ---- Phase B: native HWND reparent (live preview surface) ----------------
     // Instead of RTB→PNG→socket, host the parsed page LIVE in the warm window and hand its HWND to
     // the IDE client, which SetParent()s it into a tool window (zero-copy, real WinUI pixels + input).
@@ -1254,11 +1272,13 @@ internal sealed class RenderHost
             var design = new PreviewSurface(host, Windows.UI.Color.FromArgb(0xFF, 0x3C, 0x3C, 0x3C), _sizeOverride)
             {
                 DesignMode = _designMode,
+                DocumentPath = DocumentPath,
             };
             design.SelectionChanged += OnDesignSelectionChanged;
             design.PropsRefreshed += OnDesignPropsRefreshed;
             design.ViewStateChanged += OnDesignViewStateChanged;
             design.CanvasSizeRequested += OnDesignCanvasSizeRequested;
+            design.ElementActionRequested += OnDesignElementActionRequested;
             design.FocusRequested += OnDesignFocusRequested;
 
             // Flicker-free re-host: mount the new surface ON TOP of the previous one (inside a persistent stage
@@ -1305,6 +1325,7 @@ internal sealed class RenderHost
                 replaced.SelectionChanged -= OnDesignSelectionChanged;
                 replaced.PropsRefreshed -= OnDesignPropsRefreshed;
                 replaced.CanvasSizeRequested -= OnDesignCanvasSizeRequested;
+                replaced.ElementActionRequested -= OnDesignElementActionRequested;
                 replaced.FocusRequested -= OnDesignFocusRequested;
                 replaced.Detach();
             }

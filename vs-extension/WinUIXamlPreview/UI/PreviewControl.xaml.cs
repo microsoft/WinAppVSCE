@@ -1308,6 +1308,7 @@ namespace WinUIXamlPreview.UI
             Action<ContentPropsMsg> contentProps = m => OnContentProps(c, m);
             Action<ViewMsg> view = m => OnView(c, m);
             Action<CanvasSizeMsg> canvasSize = m => OnCanvasSizeFromSurface(c, m);
+            Action<ElementActionMsg> elementAction = m => OnElementActionFromSurface(c, m);
             Action<string> closed = r => OnClosed(c, r);
             Action<bool> appFault = layoutFatal => OnAppCodeFault(c, layoutFatal);
             c.AppCodeFault += appFault;
@@ -1320,6 +1321,7 @@ namespace WinUIXamlPreview.UI
             c.ContentProps += contentProps;
             c.View += view;
             c.CanvasSize += canvasSize;
+            c.ElementAction += elementAction;
             c.Closed += closed;
             _clientWiring[c] = () =>
             {
@@ -1333,6 +1335,7 @@ namespace WinUIXamlPreview.UI
                 c.ContentProps -= contentProps;
                 c.View -= view;
                 c.CanvasSize -= canvasSize;
+                c.ElementAction -= elementAction;
                 c.Closed -= closed;
             };
         }
@@ -2378,6 +2381,35 @@ namespace WinUIXamlPreview.UI
                 }
 
                 SetCanvasSize(msg.Width, msg.Height);
+            });
+        }
+
+        private void OnElementActionFromSurface(SurfaceClient source, ElementActionMsg msg)
+        {
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (_disposed || !ReferenceEquals(source, _client))
+                {
+                    return;
+                }
+
+                switch (msg.Action)
+                {
+                    case "properties":
+                        PreviewerSelection.ShowPropertiesWindow();
+                        break;
+                    case "openXaml":
+                        var currentDoc = _currentPath ?? _pinnedPath;
+                        if (Surface.CustomControlXamlLocator.IsSafeControlXamlPath(msg.Path, currentDoc))
+                        {
+                            PreviewPackageState.RequestOpenFile?.Invoke(System.IO.Path.GetFullPath(msg.Path!));
+                        }
+                        else
+                        {
+                            Log.Write($"ElementAction openXaml rejected path outside project/solution: {msg.Path}");
+                        }
+                        break;
+                }
             });
         }
 

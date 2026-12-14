@@ -337,6 +337,31 @@ internal static class Compatibility
         Check(viewReplies.Length == 1, "view-state change emits one View message");
         Equal(viewReplies[0], WireFixture("view"), "real View serializer");
         Emit("server", "view", viewReplies[0]);
+
+        host.RaiseElementAction("openXaml", @"C:\App\Controls\Card.xaml");
+        host.RaiseElementAction("properties", null);
+        server.Write("{\"type\":\"Ping\"}");
+        var actionReplies = server.ReadUntilPong();
+        Check(actionReplies.Length == 2, "element actions emit ElementAction messages");
+        Check(actionReplies[0]["type"]!.GetValue<string>() == "ElementAction" &&
+              actionReplies[0]["action"]!.GetValue<string>() == "openXaml" &&
+              actionReplies[0]["path"]!.GetValue<string>() == @"C:\App\Controls\Card.xaml",
+            "openXaml ElementAction payload");
+        Check(actionReplies[1]["type"]!.GetValue<string>() == "ElementAction" &&
+              actionReplies[1]["action"]!.GetValue<string>() == "properties" &&
+              actionReplies[1]["path"] == null,
+            "properties ElementAction payload");
+        using (var actionClient = new SurfaceClient("not-launched", null, _ => { }))
+        {
+            var received = new List<ElementActionMsg>();
+            actionClient.ElementAction += received.Add;
+            var dispatch = typeof(SurfaceClient).GetMethod("Dispatch", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            foreach (var reply in actionReplies) dispatch.Invoke(actionClient, new object[] { reply.ToJsonString() });
+            Check(received.Count == 2 &&
+                  received[0].Action == "openXaml" && received[0].Path == @"C:\App\Controls\Card.xaml" &&
+                  received[1].Action == "properties" && received[1].Path == null,
+                "SurfaceClient dispatches ElementAction messages");
+        }
         var renders = host.Renders;
         Silent("{\"type\":\"Resize\",\"width\":900,\"height\":700,\"scale\":2}");
         Check(host.Renders == renders, "native Resize does not render");

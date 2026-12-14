@@ -346,4 +346,15 @@ namespace WinUIXamlPreview.Protocol
         [JsonPropertyName("width")] public double Width { get; set; }
         [JsonPropertyName("height")] public double Height { get; set; }
     }
+
+    /// <summary>
+    /// Surface -> client: the user invoked an action from the selection chip's overflow menu or right-click
+    /// menu in Select mode ("properties" or "openXaml").
+    /// </summary>
+    internal sealed class ElementActionMsg
+    {
+        [JsonPropertyName("type")] public string? Type { get; set; }        // "ElementAction"
+        [JsonPropertyName("action")] public string? Action { get; set; }
+        [JsonPropertyName("path")] public string? Path { get; set; }
+    }
 }

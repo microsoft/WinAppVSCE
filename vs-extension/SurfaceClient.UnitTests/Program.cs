@@ -43,6 +43,7 @@ internal static partial class Program
             Run("ThinHost", ThinHostTests);
             Run("LineDecoder", LineDecoderTests);
             Run("XamlSourceMap", XamlSourceMapTests);
+            Run("CustomControlXamlLocator", CustomControlXamlLocatorTests);
             Run("PreviewerSelection", PreviewerSelectionTests);
             Run("MatchedHostPrebuild", MatchedHostPrebuildTests);
             Run("SurfaceIdentity", SurfaceIdentityTests);

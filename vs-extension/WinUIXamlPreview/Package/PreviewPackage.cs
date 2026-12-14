@@ -125,6 +125,7 @@ namespace WinUIXamlPreview
             // Let the in-editor margin's "Window" button reopen the separate tool window on demand.
             PreviewPackageState.RequestShowToolWindow = () => OnShowPreviewCommand(this, EventArgs.Empty);
             PreviewPackageState.RequestCloseToolWindow = CloseToolWindow;
+            PreviewPackageState.RequestOpenFile = OpenDocumentFile;
 
             // Let a selection in the preview surface open (once) / the toolbar reopen the properties panel.
             PreviewerSelection.RequestShowPropertiesWindow = ShowPropertiesWindow;
@@ -355,6 +356,27 @@ namespace WinUIXamlPreview
                     Telemetry.PreviewTelemetry.LogException("ShowProperties", ex);
                 }
             }).FileAndForget("winuixamlpreview/show-properties");
+        }
+
+        private void OpenDocumentFile(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                return;
+            }
+
+            JoinableTaskFactory.RunAsync(async () =>
+            {
+                await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+                try
+                {
+                    VsShellUtilities.OpenDocument(this, path);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write($"Open-document failed ({path}): {ex.Message}");
+                }
+            }).FileAndForget("winuixamlpreview/open-document");
         }
 
         // ---- async tool window factory (recommended AsyncPackage pattern) ----

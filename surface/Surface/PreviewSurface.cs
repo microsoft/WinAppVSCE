@@ -69,9 +69,11 @@ internal sealed class PreviewSurface
     private readonly TextBlock _tagName;
     private readonly TextBlock _tagSize;
     private readonly TextBlock? _tagHidden;
+    private readonly Button _actionsButton;
     private bool _selectedHidden;
     private readonly Flyout _zoomFlyout;
     private readonly Flyout _sizeFlyout;
+    private readonly Flyout _actionsFlyout;
     private EventHandler<object>? _zoomFlyoutClosed;
     private EventHandler<object>? _sizeFlyoutClosed;
     private readonly FrameworkElement _contentHost; // the preview canvas — the hit-test subtree
@@ -119,6 +121,12 @@ internal sealed class PreviewSurface
 
     /// <summary>Raised (on the UI thread) when the user picks a canvas size preset, custom size, or orientation flip from the bottom-left pill. (0, 0) = Auto.</summary>
     public event Action<double, double>? CanvasSizeRequested;
+
+    /// <summary>Raised (on the UI thread) when the user invokes an element action from the selection chip or right-click menu ("properties" or "openXaml").</summary>
+    public event Action<string, string?>? ElementActionRequested;
+
+    /// <summary>Full path of the previewed XAML document, used to resolve custom control XAML files in the element actions menu.</summary>
+    public string? DocumentPath { get; set; }
 
     /// <summary>Raised on any pointer press inside the preview artboard so the host can transfer Win32 focus.</summary>
     public event Action? FocusRequested;
@@ -249,8 +257,48 @@ internal sealed class PreviewSurface
             Opacity = 0.85,
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
         };
+        _tagType.IsHitTestVisible = false;
+        _tagName.IsHitTestVisible = false;
+        _tagSize.IsHitTestVisible = false;
         tagPanel.Children.Add(_tagHidden);
+
+        _actionsButton = new Button
+        {
+            Content = new FontIcon
+            {
+                Glyph = "\uE712",
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+            },
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(4, 1, 4, 1),
+            Margin = new Thickness(2, 0, -2, 0),
+            MinWidth = 0,
+            MinHeight = 0,
+            CornerRadius = new CornerRadius(2),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsTabStop = false,
+        };
+        AutomationProperties.SetName(_actionsButton, "Element actions");
+        AutomationProperties.SetAutomationId(_actionsButton, "DesignActionsButton");
+        ToolTipService.SetToolTip(_actionsButton, "Element actions");
+        _actionsButton.PointerEntered += (_, _) => _actionsButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
+        _actionsButton.PointerExited += (_, _) => _actionsButton.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _actionsButton.Click += (_, _) =>
+        {
+            FocusRequested?.Invoke();
+            ShowElementActionsFlyout(_actionsButton, null);
+        };
+        tagPanel.Children.Add(_actionsButton);
+
+        _actionsFlyout = new Flyout
+        {
+            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            FlyoutPresenterStyle = BuildOpaqueFlyoutPresenterStyle(),
+        };
 
         _selectionTag = new Border
         {
@@ -259,10 +307,11 @@ internal sealed class PreviewSurface
             Padding = new Thickness(6, 1, 6, 1),
             Child = tagPanel,
             Visibility = Visibility.Collapsed,
-            IsHitTestVisible = false,
+            IsHitTestVisible = true,
         };
+        _selectionTag.PointerPressed += (_, e) => e.Handled = true;
 
-        _chromeCanvas = new Canvas { IsHitTestVisible = false };
+        _chromeCanvas = new Canvas { IsHitTestVisible = true };
         _chromeCanvas.Children.Add(_selectionTag);
 
         _artboard = new Grid { Background = new SolidColorBrush(letterbox) };
@@ -329,6 +378,7 @@ internal sealed class PreviewSurface
         if (_sizeFlyoutClosed != null) { _sizeFlyout.Closed -= _sizeFlyoutClosed; _sizeFlyoutClosed = null; }
         try { _zoomFlyout.Hide(); } catch { }
         try { _sizeFlyout.Hide(); } catch { }
+        try { _actionsFlyout.Hide(); } catch { }
     }
 
     // ---- content popups (BB SF5) ---------------------------------------------------
@@ -968,6 +1018,90 @@ internal sealed class PreviewSurface
         wInput.SelectAll();
     }
 
+    private void ShowElementActionsFlyout(FrameworkElement anchor, Point? position)
+    {
+        if (!_designMode || _selected is not { } target)
+        {
+            return;
+        }
+
+        var p = IdeChrome;
+        var body = new StackPanel { Spacing = 1, MinWidth = 176 };
+        bool hasTopActions = false;
+
+        var targetType = target.GetType();
+        var controlXaml = CustomControlXamlLocator.Find(DocumentPath, targetType.FullName, targetType.Name);
+        if (!string.IsNullOrEmpty(controlXaml))
+        {
+            var pathToOpen = controlXaml!;
+            var fileName = System.IO.Path.GetFileName(pathToOpen);
+            body.Children.Add(MakeFlyoutOptionButton($"Open {fileName}", null, isCurrent: false, enabled: true, onClick: () =>
+            {
+                _actionsFlyout.Hide();
+                ElementActionRequested?.Invoke("openXaml", pathToOpen);
+            }));
+            hasTopActions = true;
+        }
+
+        var parent = AuthoredParentOf(target);
+        if (parent != null)
+        {
+            var parentElement = parent;
+            body.Children.Add(MakeFlyoutOptionButton("Select Parent", parentElement.GetType().Name, isCurrent: false, enabled: true, onClick: () =>
+            {
+                _actionsFlyout.Hide();
+                SelectElement(parentElement);
+            }));
+            hasTopActions = true;
+        }
+
+        if (hasTopActions)
+        {
+            body.Children.Add(new Border
+            {
+                Height = 1,
+                Margin = new Thickness(2, 3, 2, 3),
+                Background = new SolidColorBrush(p.Border),
+                Opacity = 0.65,
+            });
+        }
+
+        body.Children.Add(MakeFlyoutOptionButton("Properties", null, isCurrent: false, enabled: true, onClick: () =>
+        {
+            _actionsFlyout.Hide();
+            ElementActionRequested?.Invoke("properties", null);
+        }));
+
+        _actionsFlyout.FlyoutPresenterStyle = BuildOpaqueFlyoutPresenterStyle();
+        _actionsFlyout.Content = WrapOpaqueFlyoutBody(body);
+        if (position is { } pt)
+        {
+            _actionsFlyout.ShowAt(anchor, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = pt });
+        }
+        else
+        {
+            _actionsFlyout.ShowAt(anchor);
+        }
+    }
+
+    private FrameworkElement? AuthoredParentOf(FrameworkElement element)
+    {
+        AuthoredSet();
+        return _authoredParent.TryGetValue(element, out var parent) &&
+               parent is FrameworkElement fe &&
+               !ReferenceEquals(fe, _contentHost)
+            ? fe
+            : null;
+    }
+
+    private void SelectElement(FrameworkElement element)
+    {
+        _selected = element;
+        _walkLeaf = null;
+        _hoverOutline.Visibility = Visibility.Collapsed;
+        SelectAndReport(element);
+    }
+
     private static Button MakeFlyoutOptionButton(string label, string? detail, bool isCurrent, bool enabled, Action onClick)
     {
         var p = IdeChrome;
@@ -1435,6 +1569,7 @@ internal sealed class PreviewSurface
     {
         _inputOverlay.Visibility = _designMode ? Visibility.Visible : Visibility.Collapsed;
         _inputOverlay.IsHitTestVisible = _designMode;
+        _chromeCanvas.Visibility = _designMode ? Visibility.Visible : Visibility.Collapsed;
         if (_designMode)
         {
             SuppressContentPopups();
@@ -1461,6 +1596,26 @@ internal sealed class PreviewSurface
 
         e.Handled = true; // consume the click so it never reaches the live content
         var cp = e.GetCurrentPoint(_artboard);
+        if (cp.Properties.IsRightButtonPressed)
+        {
+            var chain = AuthoredChain(cp.Position);
+            if (chain.Count == 0)
+            {
+                return;
+            }
+
+            if (_selected == null || !chain.Contains(_selected))
+            {
+                ApplyPick(cp.Position);
+            }
+
+            if (_selected != null)
+            {
+                ShowElementActionsFlyout(_inputOverlay, e.GetCurrentPoint(_inputOverlay).Position);
+            }
+            return;
+        }
+
         if (cp.Properties.IsMiddleButtonPressed || (cp.Properties.IsLeftButtonPressed && IsSpaceHeld()))
         {
             BeginPan(e, cp.Position);
@@ -2382,6 +2537,7 @@ internal sealed class PreviewSurface
         _selectedHidden = false;
         _selectRect.Visibility = Visibility.Collapsed;
         _selectionTag.Visibility = Visibility.Collapsed;
+        try { _actionsFlyout.Hide(); } catch { }
     }
 
     private int GetOrAssignId(FrameworkElement fe)

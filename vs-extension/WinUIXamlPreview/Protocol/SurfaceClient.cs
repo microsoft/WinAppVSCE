@@ -120,6 +120,7 @@ namespace WinUIXamlPreview.Protocol
         public event Action<ContentPropsMsg>? ContentProps;
         public event Action<ViewMsg>? View;
         public event Action<CanvasSizeMsg>? CanvasSize;
+        public event Action<ElementActionMsg>? ElementAction;
         public event Action<string>? Closed;
 
         /// <summary>Stderr marker the surface writes when a packaged user assembly can't load without identity.</summary>
@@ -662,6 +663,13 @@ namespace WinUIXamlPreview.Protocol
                     if (canvasSize != null)
                     {
                         CanvasSize?.Invoke(canvasSize);
+                    }
+                    break;
+                case "ElementAction":
+                    var elementAction = JsonSerializer.Deserialize<ElementActionMsg>(json, ReadOptions);
+                    if (elementAction != null)
+                    {
+                        ElementAction?.Invoke(elementAction);
                     }
                     break;
                 case "Pong":
