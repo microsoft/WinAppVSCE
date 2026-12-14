@@ -29,6 +29,7 @@
             <TextBlock x:Name="FixtureXBindLabel" Text="{x:Bind Title, Mode=OneWay}" />
             <PasswordBox x:Name="FixturePassword" Password="fixture-secret" />
             <Border x:Name="FixtureGradientCard" Style="{StaticResource FixtureGradientStyle}" />
+            <Border x:Name="FixtureResourceCard" Height="16" Background="{StaticResource FixtureGradientBrush}" />
             <FontIcon x:Name="FixtureGlyph" Glyph="&#xE721;" />
             <ContentControl x:Name="FixtureObjectHost">
                 <Rectangle Width="8" Height="8" />

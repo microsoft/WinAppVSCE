@@ -936,10 +936,13 @@ export const PROPERTIES_FRAGMENT = `
             // Resource and binding edits are undone by the engine's own steps, not by writing the old text.
             engine: !!engine,
         };
-        // As the native window does (DevToolsEditUndo.h): a local value with no text form (a StackPanel, a gradient)
-        // can't be written back, so a literal edit over it has no Restore original.
+        // As the native window classifies a prior (DevToolsEditUndo.h): a local resource reference comes back by its
+        // key, and any other local value with no text form (a StackPanel) can't be written back, so has no Restore.
         const record = state.edited[key];
-        record.unwritable = !record.engine && !record.bound && record.wasSet && valueIsMissing(prop);
+        if (!record.engine && !record.bound && prop.valueSource === 'Local' && isResourceAuthored(prop) && prop.authoredKey) {
+            record.resource = { key: prop.authoredKey, theme: prop.authoredKind === 'themeResource' };
+        }
+        record.unwritable = !record.engine && !record.bound && !record.resource && record.wasSet && valueIsMissing(prop);
         const keys = Object.keys(state.edited);
         for (let i = 0; i < keys.length - MAX_EDITED; i++) { delete state.edited[keys[i]]; }
         return true;
@@ -976,6 +979,11 @@ export const PROPERTIES_FRAGMENT = `
         delete state.applied[prop.name];
         if (record.engine) {
             vscode.postMessage({ type: 'undoEdit', handle: handle, name: prop.name });
+        } else if (record.resource) {
+            vscode.postMessage({
+                type: 'assignResource', handle: handle, name: prop.name,
+                key: record.resource.key, theme: record.resource.theme, firstEdit: false,
+            });
         } else if (record.wasSet) {
             vscode.postMessage({
                 type: 'setProperty',

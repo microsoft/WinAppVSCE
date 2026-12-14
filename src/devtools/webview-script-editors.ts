@@ -246,7 +246,9 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             }
 
             // Only a literal over the resource loses it; a live key (or the restored authored one) still follows the theme.
-            if (prop.valueSource === 'DevTools' && isResourceAuthored(prop) && !prop.liveResourceKey) {
+            // A remembered authored key is assigned again by Restore original, so nothing is lost.
+            const restoresKey = !!(state.edited[editKey(payload.handle, prop.name)] || {}).resource;
+            if (prop.valueSource === 'DevTools' && isResourceAuthored(prop) && !prop.liveResourceKey && !restoresKey) {
                 card.appendChild(note('A live value replaced ' + (prop.authored || 'the resource reference')
                     + '. Restore original writes the old value back but cannot reconnect the resource; restart the app for that.'));
             }

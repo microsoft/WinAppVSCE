@@ -664,6 +664,19 @@ test('a gradient set by a style can be replaced with a colour, and Restore origi
     await expect.poll(() => liveValue('FixtureGradientCard', 'Background'), { timeout: 30_000 }).toContain('LinearGradientBrush');
 });
 
+test('a colour over a gradient resource set on the element is undone by Restore original assigning the key again @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureResourceCard', 'Background');
+    await chooseKind(row, 'Background', 'Literal');
+    await row.locator('input.pfield[aria-label="Background"]').fill('#FF0078D4');
+    await row.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect.poll(() => liveValue('FixtureResourceCard', 'Background'), { timeout: 30_000 }).toBe('#FF0078D4');
+    await expect(row.locator('.pexpand')).not.toContainText('cannot reconnect');
+    await row.getByRole('button', { name: 'Restore original value of Background' }).click();
+    await expect.poll(() => liveValue('FixtureResourceCard', 'Background'), { timeout: 30_000 }).toContain('LinearGradientBrush');
+});
+
 test('an icon glyph reads as U+E721 and takes the &#x...; form XAML uses @winui-app', async () => {
     test.setTimeout(120_000);
     const frame = await devToolsFrame();
