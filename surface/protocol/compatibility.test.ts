@@ -10,7 +10,7 @@ interface Fixture { id: string; direction: 'client' | 'server'; wire: WireMessag
 interface Negotiation { id: string; local?: Required<ProtocolRange>; peer: ProtocolRange; compatible: boolean }
 const corpus = JSON.parse(readFileSync(join(directory, 'fixtures.json'), 'utf8')) as { messages: Fixture[]; negotiation: Negotiation[] };
 const clientTypes = ['Hello', 'LoadXaml', 'UpdateXaml', 'Resize', 'EnterNative', 'ExitNative',
-    'SetMode', 'SelectByPath', 'PickAt', 'SetProperty', 'SetTheme', 'SetCanvasSize', 'Ping'];
+    'SetMode', 'SetShowBounds', 'SelectByPath', 'PickAt', 'SetProperty', 'SetTheme', 'SetCanvasSize', 'Ping'];
 const serverTypes = ['Ready', 'Frame', 'Error', 'Hwnd', 'NativeExited', 'Selected', 'ElementProps', 'ContentProps', 'View', 'Pong'];
 
 // These constructions and negative examples are checked by tsc, not merely stripped by tsx.
@@ -19,7 +19,7 @@ const typedClients = [
     { type: 'LoadXaml', xaml: '<Grid />', width: 800, height: 600, scale: 1.5 },
     { type: 'UpdateXaml', xaml: '', sampleData: false }, { type: 'Resize' },
     { type: 'EnterNative', xaml: '<Page />', width: 640.5, paneWidthPx: 800, view: { fit: true, zoom: 1, offsetX: 0, offsetY: 0 } },
-    { type: 'ExitNative' }, { type: 'SetMode', design: false },
+    { type: 'ExitNative' }, { type: 'SetMode', design: false }, { type: 'SetShowBounds', show: true },
     { type: 'SelectByPath', path: null }, { type: 'PickAt', x: 0, y: 0 },
     { type: 'SetProperty', id: 7, name: 'Text', value: null },
     { type: 'SetTheme', theme: 'Default' }, { type: 'SetCanvasSize', width: 0, height: 0 },
@@ -100,6 +100,7 @@ function assertWire(value: unknown): asserts value is WireMessage {
             break;
         case 'SetCanvasSize': number('width', true); number('height', true); break;
         case 'SetMode': boolean('design', true); break;
+        case 'SetShowBounds': boolean('show', true); break;
         case 'SelectByPath': string('path', true, true); break;
         case 'PickAt': number('x'); number('y'); break;
         case 'SetProperty':

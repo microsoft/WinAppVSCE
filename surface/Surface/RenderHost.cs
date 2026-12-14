@@ -51,8 +51,9 @@ internal sealed class RenderHost
 
     // Design-time selection layer (plan §41). The previewer defaults to "design" (select) mode: clicks pick
     // an element instead of interacting with the live app. _design is the layer mounted by the current
-    // native host (null in frame mode); _designMode persists the mode across re-hosts so a toggle sticks.
+    // native host (null in frame mode); _designMode/_showBounds persist across re-hosts so toggles stick.
     private bool _designMode = true;
+    private bool _showBounds;
     private PreviewSurface? _design;
 
     /// <summary>
@@ -1117,6 +1118,19 @@ internal sealed class RenderHost
         }
     }
 
+    /// <summary>
+    /// Toggle the layout bounds overlay ("Show Object Boundaries") on the mounted preview surface.
+    /// Persisted on the host so the next re-host keeps the overlay state. UI thread only.
+    /// </summary>
+    internal void SetShowBounds(bool on)
+    {
+        _showBounds = on;
+        if (_design is not null)
+        {
+            _design.ShowBounds = on;
+        }
+    }
+
     private const string LiteralFallbackCanvasTag = "WinUIXamlPreview.LiteralFallbackCanvas";
 
     private static SolidColorBrush BuildLiteralFallbackBrush(ElementTheme theme)
@@ -1272,6 +1286,7 @@ internal sealed class RenderHost
             var design = new PreviewSurface(host, Windows.UI.Color.FromArgb(0xFF, 0x3C, 0x3C, 0x3C), _sizeOverride)
             {
                 DesignMode = _designMode,
+                ShowBounds = _showBounds,
                 DocumentPath = DocumentPath,
             };
             design.SelectionChanged += OnDesignSelectionChanged;

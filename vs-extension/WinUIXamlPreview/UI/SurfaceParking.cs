@@ -39,6 +39,7 @@ namespace WinUIXamlPreview.UI
         // Settings the rendered content reflects; an adopter whose settings differ starts fresh instead.
         public bool? SampleData { get; set; }
         public bool DesignMode { get; set; }
+        public bool ShowBounds { get; set; }
         public double CanvasWidth { get; set; }
         public double CanvasHeight { get; set; }
         public double DpiScale { get; set; }

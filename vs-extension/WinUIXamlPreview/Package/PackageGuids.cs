@@ -26,5 +26,8 @@ namespace WinUIXamlPreview
 
         /// <summary>ID of the "Focus WinUI XAML Preview Toolbar" command (must match VSCommandTable.vsct).</summary>
         public const int FocusPreviewToolbarCommandId = 0x0101;
+
+        /// <summary>ID of the "Toggle WinUI XAML Preview" command (must match VSCommandTable.vsct).</summary>
+        public const int TogglePreviewCommandId = 0x0102;
     }
 }

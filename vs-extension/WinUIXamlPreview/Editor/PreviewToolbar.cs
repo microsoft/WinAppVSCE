@@ -28,6 +28,7 @@ namespace WinUIXamlPreview.Editor
     {
         private readonly PreviewControl _preview;
         private Button? _dtdButton;
+        private Button? _boundsButton;
         private RadioButton? _selectModeButton;
         private RadioButton? _interactModeButton;
         private bool _updatingModeButtons;
@@ -61,6 +62,7 @@ namespace WinUIXamlPreview.Editor
                 SyncModeButtons();
                 SetMenuButton(_themeButton, KnownMonikers.DarkTheme, ThemeLabel(), ThemeTooltip(), BuildThemeMenu());
                 SetButton(_dtdButton, DtdMoniker(), DtdLabel(), DtdTooltip());
+                SetButton(_boundsButton, BoundsMoniker(), BoundsLabel(), BoundsTooltip());
                 RefreshOverflowMenu();
             }
             catch (Exception ex) { Log.Write("Toolbar label refresh failed: " + ex); }
@@ -127,6 +129,7 @@ namespace WinUIXamlPreview.Editor
             var properties = MakeButton(KnownMonikers.Property, "Properties", "Properties", OnPropertiesClick, "PreviewPropertiesButton");
             _themeButton = MakeMenuButton(KnownMonikers.DarkTheme, ThemeLabel(), ThemeTooltip(), "PreviewThemeButton", BuildThemeMenu());
             _dtdButton = MakeButton(DtdMoniker(), DtdLabel(), DtdTooltip(), OnToggleDtdClick, "PreviewDtdToggle", () => PreviewOptions.DesignTimeData);
+            _boundsButton = MakeButton(BoundsMoniker(), BoundsLabel(), BoundsTooltip(), OnToggleBoundsClick, "PreviewBoundsToggle", () => PreviewOptions.ShowBounds);
 
             _toolbarGroups.Add(new List<ToolbarItem>
             {
@@ -140,6 +143,7 @@ namespace WinUIXamlPreview.Editor
             _toolbarGroups.Add(new List<ToolbarItem>
             {
                 new ToolbarItem(_dtdButton, 5, () => MakeOverflowCommand(DtdMoniker(), DtdLabel(), OnToggleDtdClick, "PreviewOverflowDtd")),
+                new ToolbarItem(_boundsButton, 4, () => MakeOverflowCommand(BoundsMoniker(), BoundsLabel(), OnToggleBoundsClick, "PreviewOverflowBounds")),
             });
             var host = hostGroup?.Invoke(this);
             if (host != null && host.Count > 0)
@@ -1000,6 +1004,26 @@ namespace WinUIXamlPreview.Editor
                 SetButton(_dtdButton, DtdMoniker(), DtdLabel(), DtdTooltip());
             }
             catch (Exception ex) { Log.Write("Toggle design-time data failed: " + ex); }
+        }
+
+        // ---- layout bounds overlay ("Show Object Boundaries") toggle --------
+
+        private static string BoundsLabel() => PreviewOptions.ShowBounds ? "Layout bounds: On" : "Layout bounds: Off";
+
+        private static ImageMoniker BoundsMoniker() => KnownMonikers.Grid;
+
+        private static string BoundsTooltip() => PreviewOptions.ShowBounds
+            ? "Show Object Boundaries: On \u2014 outlines layout containers and Grid tracks"
+            : "Show Object Boundaries: Off \u2014 outline layout containers and Grid tracks";
+
+        private void OnToggleBoundsClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                _preview.SetShowBounds(!PreviewOptions.ShowBounds);
+                SetButton(_boundsButton, BoundsMoniker(), BoundsLabel(), BoundsTooltip());
+            }
+            catch (Exception ex) { Log.Write("Toggle layout bounds failed: " + ex); }
         }
 
 

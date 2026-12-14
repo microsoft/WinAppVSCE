@@ -66,6 +66,7 @@ export interface EnterNative extends Size {
 export interface ExitNative { type: 'ExitNative' }
 export interface Ping { type: 'Ping' }
 export interface SetMode { type: 'SetMode'; design?: boolean }
+export interface SetShowBounds { type: 'SetShowBounds'; show?: boolean }
 export interface SelectByPath { type: 'SelectByPath'; path?: string | null }
 /** Test-only command; coordinates are artboard/host DIPs. */
 export interface PickAt { type: 'PickAt'; x: number; y: number }
@@ -80,7 +81,7 @@ export interface SetTheme { type: 'SetTheme'; theme?: Theme }
 export interface SetCanvasSize { type: 'SetCanvasSize'; width?: number; height?: number }
 
 export type ClientMessage = Hello | LoadXaml | UpdateXaml | Resize | EnterNative
-    | ExitNative | Ping | SetMode | SelectByPath | PickAt | SetProperty | SetTheme | SetCanvasSize;
+    | ExitNative | Ping | SetMode | SetShowBounds | SelectByPath | PickAt | SetProperty | SetTheme | SetCanvasSize;
 
 /** `wasdk` is the Windows App SDK version the surface binary was built against. */
 export interface Ready { type: 'Ready'; protocol: number; minProtocol?: number; caps: Capability[]; wasdk: string }

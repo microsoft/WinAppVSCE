@@ -39,6 +39,15 @@
           <ToolTipText>Move keyboard focus to the preview toolbar of the current XAML editor (Esc returns to the code)</ToolTipText>
         </Strings>
       </Button>
+      <Button guid="guidPreviewCmdSet" id="TogglePreviewCommandId" priority="0x0102" type="Button">
+        <Parent guid="guidPreviewCmdSet" id="ViewOtherWindowsGroup" />
+        <CommandFlag>DefaultDisabled</CommandFlag>
+        <Strings>
+          <ButtonText>Toggle WinUI XAML Preview</ButtonText>
+          <MenuText>Toggle WinUI XAML Preview</MenuText>
+          <ToolTipText>Show or hide the in-editor WinUI XAML preview for the active XAML document (Shift+F7)</ToolTipText>
+        </Strings>
+      </Button>
     </Buttons>
   </Commands>
 
@@ -49,6 +58,7 @@
       <IDSymbol name="ViewOtherWindowsGroup" value="0x1020" />
       <IDSymbol name="ShowPreviewCommandId" value="0x0100" />
       <IDSymbol name="FocusPreviewToolbarCommandId" value="0x0101" />
+      <IDSymbol name="TogglePreviewCommandId" value="0x0102" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

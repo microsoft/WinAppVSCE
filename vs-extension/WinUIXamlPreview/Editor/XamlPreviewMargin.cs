@@ -12,13 +12,16 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.VisualStudio;
+using Microsoft.VisualStudio.Editor;
 using Microsoft.VisualStudio.Imaging;
 using Microsoft.VisualStudio.Imaging.Interop;
+using Microsoft.VisualStudio.OLE.Interop;
 using Microsoft.VisualStudio.PlatformUI;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Editor;
+using Microsoft.VisualStudio.TextManager.Interop;
 using Microsoft.VisualStudio.Utilities;
 using WinUIXamlPreview.Logging;
 using WinUIXamlPreview.Protocol;
@@ -46,15 +49,17 @@ namespace WinUIXamlPreview.Editor
     internal sealed class XamlPreviewRightMarginProvider : IWpfTextViewMarginProvider
     {
         private readonly ITextDocumentFactoryService _docFactory;
+        private readonly IVsEditorAdaptersFactoryService _editorAdapters;
 
         [ImportingConstructor]
-        public XamlPreviewRightMarginProvider(ITextDocumentFactoryService docFactory)
+        public XamlPreviewRightMarginProvider(ITextDocumentFactoryService docFactory, IVsEditorAdaptersFactoryService editorAdapters)
         {
             _docFactory = docFactory;
+            _editorAdapters = editorAdapters;
         }
 
         public IWpfTextViewMargin? CreateMargin(IWpfTextViewHost wpfTextViewHost, IWpfTextViewMargin marginContainer)
-            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Right);
+            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Right, _editorAdapters);
     }
 
     [Export(typeof(IWpfTextViewMarginProvider))]
@@ -68,15 +73,17 @@ namespace WinUIXamlPreview.Editor
     internal sealed class XamlPreviewLeftMarginProvider : IWpfTextViewMarginProvider
     {
         private readonly ITextDocumentFactoryService _docFactory;
+        private readonly IVsEditorAdaptersFactoryService _editorAdapters;
 
         [ImportingConstructor]
-        public XamlPreviewLeftMarginProvider(ITextDocumentFactoryService docFactory)
+        public XamlPreviewLeftMarginProvider(ITextDocumentFactoryService docFactory, IVsEditorAdaptersFactoryService editorAdapters)
         {
             _docFactory = docFactory;
+            _editorAdapters = editorAdapters;
         }
 
         public IWpfTextViewMargin? CreateMargin(IWpfTextViewHost wpfTextViewHost, IWpfTextViewMargin marginContainer)
-            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Left);
+            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Left, _editorAdapters);
     }
 
     [Export(typeof(IWpfTextViewMarginProvider))]
@@ -89,15 +96,17 @@ namespace WinUIXamlPreview.Editor
     internal sealed class XamlPreviewBottomMarginProvider : IWpfTextViewMarginProvider
     {
         private readonly ITextDocumentFactoryService _docFactory;
+        private readonly IVsEditorAdaptersFactoryService _editorAdapters;
 
         [ImportingConstructor]
-        public XamlPreviewBottomMarginProvider(ITextDocumentFactoryService docFactory)
+        public XamlPreviewBottomMarginProvider(ITextDocumentFactoryService docFactory, IVsEditorAdaptersFactoryService editorAdapters)
         {
             _docFactory = docFactory;
+            _editorAdapters = editorAdapters;
         }
 
         public IWpfTextViewMargin? CreateMargin(IWpfTextViewHost wpfTextViewHost, IWpfTextViewMargin marginContainer)
-            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Bottom);
+            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Bottom, _editorAdapters);
     }
 
     [Export(typeof(IWpfTextViewMarginProvider))]
@@ -110,15 +119,17 @@ namespace WinUIXamlPreview.Editor
     internal sealed class XamlPreviewTopMarginProvider : IWpfTextViewMarginProvider
     {
         private readonly ITextDocumentFactoryService _docFactory;
+        private readonly IVsEditorAdaptersFactoryService _editorAdapters;
 
         [ImportingConstructor]
-        public XamlPreviewTopMarginProvider(ITextDocumentFactoryService docFactory)
+        public XamlPreviewTopMarginProvider(ITextDocumentFactoryService docFactory, IVsEditorAdaptersFactoryService editorAdapters)
         {
             _docFactory = docFactory;
+            _editorAdapters = editorAdapters;
         }
 
         public IWpfTextViewMargin? CreateMargin(IWpfTextViewHost wpfTextViewHost, IWpfTextViewMargin marginContainer)
-            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Top);
+            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Top, _editorAdapters);
     }
 
     [Export(typeof(IWpfTextViewMarginProvider))]
@@ -133,15 +144,17 @@ namespace WinUIXamlPreview.Editor
     internal sealed class XamlPreviewFullMarginProvider : IWpfTextViewMarginProvider
     {
         private readonly ITextDocumentFactoryService _docFactory;
+        private readonly IVsEditorAdaptersFactoryService _editorAdapters;
 
         [ImportingConstructor]
-        public XamlPreviewFullMarginProvider(ITextDocumentFactoryService docFactory)
+        public XamlPreviewFullMarginProvider(ITextDocumentFactoryService docFactory, IVsEditorAdaptersFactoryService editorAdapters)
         {
             _docFactory = docFactory;
+            _editorAdapters = editorAdapters;
         }
 
         public IWpfTextViewMargin? CreateMargin(IWpfTextViewHost wpfTextViewHost, IWpfTextViewMargin marginContainer)
-            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Full);
+            => XamlPreviewMargin.TryCreate(wpfTextViewHost, _docFactory, XamlPreviewMargin.MarginSlotKind.Full, _editorAdapters);
     }
 
     /// <summary>
@@ -182,6 +195,8 @@ namespace WinUIXamlPreview.Editor
         private PreviewToolbar _toolbar = null!;
         private string? _path;
         private ITextDocument? _textDocument;
+        private IVsTextView? _vsTextView;
+        private ViewDesignerCommandFilter? _commandFilter;
         private bool _disposed;
 
         // Two-way selection sync (plan §41 #1/#2). The source map bridges the XAML text and the surface's
@@ -217,7 +232,11 @@ namespace WinUIXamlPreview.Editor
         /// the preview panel sits in the active one. The preview is cached per text view (one Surface.exe per
         /// tab); never throws into the editor.
         /// </summary>
-        public static IWpfTextViewMargin? TryCreate(IWpfTextViewHost host, ITextDocumentFactoryService docFactory, MarginSlotKind slot)
+        public static IWpfTextViewMargin? TryCreate(
+            IWpfTextViewHost host,
+            ITextDocumentFactoryService docFactory,
+            MarginSlotKind slot,
+            IVsEditorAdaptersFactoryService? editorAdapters = null)
         {
             try
             {
@@ -260,7 +279,7 @@ namespace WinUIXamlPreview.Editor
                 // Leak-safe singleton: one preview (one surface) per view even under re-entrant CreateMargin.
                 var margin = view.Properties.GetOrCreateSingletonProperty(
                     typeof(XamlPreviewMargin),
-                    () => new XamlPreviewMargin(host, docFactory, PreviewOptions.Location));
+                    () => new XamlPreviewMargin(host, docFactory, PreviewOptions.Location, editorAdapters));
                 documentBuffer.Properties[typeof(XamlPreviewMargin)] = view;
                 return margin._slots[slot];
             }
@@ -273,7 +292,11 @@ namespace WinUIXamlPreview.Editor
             }
         }
 
-        private XamlPreviewMargin(IWpfTextViewHost host, ITextDocumentFactoryService docFactory, PreviewLocation location)
+        private XamlPreviewMargin(
+            IWpfTextViewHost host,
+            ITextDocumentFactoryService docFactory,
+            PreviewLocation location,
+            IVsEditorAdaptersFactoryService? editorAdapters)
         {
             var textView = host.TextView;
             _textViewHost = host;
@@ -305,6 +328,7 @@ namespace WinUIXamlPreview.Editor
             _root.KeyDown += OnRootKeyDown;
             _textView.GotAggregateFocus += OnTextViewGotFocus;
             s_lastFocused = this;
+            AttachViewDesignerCommandFilter(editorAdapters);
             _slots[MarginSlotKind.Right] = new MarginSlot(this, MarginSlotKind.Right);
             _slots[MarginSlotKind.Left] = new MarginSlot(this, MarginSlotKind.Left);
             _slots[MarginSlotKind.Bottom] = new MarginSlot(this, MarginSlotKind.Bottom);
@@ -485,7 +509,7 @@ namespace WinUIXamlPreview.Editor
             _toolbar = new PreviewToolbar(_preview, tb =>
             {
                 _layoutButton = tb.MakeMenuButton(LayoutMoniker(), LayoutLabel(), LayoutTooltip(), "PreviewLayoutButton", MakeLayoutMenu());
-                _hideButton = tb.MakeButton(HideMoniker(), "Hide", "Hide preview", OnHideClick, "PreviewHideButton");
+                _hideButton = tb.MakeButton(HideMoniker(), "Hide", "Hide preview (Shift+F7)", OnHideClick, "PreviewHideButton");
                 return new List<PreviewToolbar.ToolbarItem>
                 {
                     new PreviewToolbar.ToolbarItem(
@@ -758,7 +782,12 @@ namespace WinUIXamlPreview.Editor
         /// <summary>Moves keyboard focus into the most recently focused editor's preview toolbar.</summary>
         internal static bool FocusActiveToolbar() => ActiveMargin?.FocusToolbar() ?? false;
 
+        /// <summary>Shows or hides the in-editor preview for the active WinUI XAML editor (Shift+F7).</summary>
+        internal static bool ToggleActivePreview() => ActiveMargin?.ToggleHidden() ?? false;
+
         internal static bool HasActiveMargin => ActiveMargin != null && !PreviewPackageState.PoppedOut;
+
+        internal static bool HasActiveXamlMargin => ActiveMargin != null;
 
         // BB VS9: the last-focused margin only counts while its document is still the active one (not a .cs tab).
         private static XamlPreviewMargin? ActiveMargin
@@ -775,6 +804,29 @@ namespace WinUIXamlPreview.Editor
                     ? margin
                     : null;
             }
+        }
+
+        internal bool ToggleHidden()
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+
+            if (IsHidden)
+            {
+                OnShowClick(this, new RoutedEventArgs());
+            }
+            else
+            {
+                OnHideClick(this, new RoutedEventArgs());
+                if (_root.IsKeyboardFocusWithin)
+                {
+                    _textView.VisualElement.Focus();
+                }
+            }
+
+            return true;
         }
 
         internal bool FocusToolbar()
@@ -797,6 +849,108 @@ namespace WinUIXamlPreview.Editor
             if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
             {
                 e.Handled = _textView.VisualElement.Focus();
+            }
+            else if (e.Key == Key.F7 && Keyboard.Modifiers == ModifierKeys.Shift)
+            {
+                e.Handled = ToggleHidden();
+            }
+        }
+
+        // Intercepts VS's View.ViewDesigner (Shift+F7) ONLY inside verified WinUI 3 .xaml editors, so
+        // Shift+F7 toggles Show/Hide preview without touching F7 (View Code), .xaml.cs -> .xaml Shift+F7,
+        // or WPF XAML designers.
+        private void AttachViewDesignerCommandFilter(IVsEditorAdaptersFactoryService? editorAdapters, bool allowDefer = true)
+        {
+            if (_disposed || _commandFilter != null || editorAdapters == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var vsView = editorAdapters.GetViewAdapter(_textView);
+                if (vsView == null)
+                {
+                    if (allowDefer)
+                    {
+                        _root.Dispatcher.BeginInvoke(
+                            System.Windows.Threading.DispatcherPriority.Loaded,
+                            new Action(() => AttachViewDesignerCommandFilter(editorAdapters, allowDefer: false)));
+                    }
+                    return;
+                }
+
+                var filter = new ViewDesignerCommandFilter(this);
+                if (ErrorHandler.Succeeded(vsView.AddCommandFilter(filter, out var next)))
+                {
+                    filter.SetNext(next);
+                    _vsTextView = vsView;
+                    _commandFilter = filter;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("ViewDesigner command filter attach failed: " + ex.Message);
+            }
+        }
+
+        private void DetachViewDesignerCommandFilter()
+        {
+            var vsView = _vsTextView;
+            var filter = _commandFilter;
+            _vsTextView = null;
+            _commandFilter = null;
+            if (vsView != null && filter != null)
+            {
+                try { vsView.RemoveCommandFilter(filter); }
+                catch (Exception ex) { Log.Write("ViewDesigner command filter detach failed: " + ex.Message); }
+            }
+        }
+
+        private sealed class ViewDesignerCommandFilter : IOleCommandTarget
+        {
+            private const int OleCmdErrNotSupported = unchecked((int)0x80040100);
+            private readonly XamlPreviewMargin _margin;
+            private IOleCommandTarget? _next;
+
+            public ViewDesignerCommandFilter(XamlPreviewMargin margin) => _margin = margin;
+
+            public void SetNext(IOleCommandTarget? next) => _next = next;
+
+            public int QueryStatus(ref Guid pguidCmdGroup, uint cCmds, OLECMD[] prgCmds, IntPtr pCmdText)
+            {
+                if (!_margin._disposed
+                    && pguidCmdGroup == VSConstants.GUID_VSStandardCommandSet97
+                    && prgCmds != null)
+                {
+                    for (int i = 0; i < cCmds; i++)
+                    {
+                        if (prgCmds[i].cmdID == (uint)VSConstants.VSStd97CmdID.ViewForm)
+                        {
+                            prgCmds[i].cmdf = (uint)(OLECMDF.OLECMDF_SUPPORTED | OLECMDF.OLECMDF_ENABLED);
+                            return VSConstants.S_OK;
+                        }
+                    }
+                }
+
+                return _next != null
+                    ? _next.QueryStatus(ref pguidCmdGroup, cCmds, prgCmds, pCmdText)
+                    : OleCmdErrNotSupported;
+            }
+
+            public int Exec(ref Guid pguidCmdGroup, uint nCmdID, uint nCmdexecopt, IntPtr pvaIn, IntPtr pvaOut)
+            {
+                if (!_margin._disposed
+                    && pguidCmdGroup == VSConstants.GUID_VSStandardCommandSet97
+                    && nCmdID == (uint)VSConstants.VSStd97CmdID.ViewForm)
+                {
+                    _margin.ToggleHidden();
+                    return VSConstants.S_OK;
+                }
+
+                return _next != null
+                    ? _next.Exec(ref pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut)
+                    : OleCmdErrNotSupported;
             }
         }
 
@@ -857,7 +1011,7 @@ namespace WinUIXamlPreview.Editor
             {
                 Style = CollapsedBarButtonStyle,
                 Content = label,
-                ToolTip = "Show WinUI Preview",
+                ToolTip = "Show WinUI Preview (Shift+F7)",
                 Cursor = Cursors.Hand,
                 Padding = new Thickness(2),
             });
@@ -1611,6 +1765,7 @@ namespace WinUIXamlPreview.Editor
             {
                 s_lastFocused = null;
             }
+            DetachViewDesignerCommandFilter();
             _textView.GotAggregateFocus -= OnTextViewGotFocus;
             _root.KeyDown -= OnRootKeyDown;
             PreviewPackageState.PopOutChanged -= OnPopOutChanged;

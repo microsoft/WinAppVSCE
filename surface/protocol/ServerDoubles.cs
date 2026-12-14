@@ -46,6 +46,7 @@ namespace Surface
         public void RaiseViewState(PreviewSurface.ViewState v) => ViewStateChanged?.Invoke(v);
         public (double, double)? Canvas;
         public bool Design;
+        public bool ShowBounds;
         public bool Restored;
         public bool SampleData { get; set; } = true;
         public string? DocumentPath { get; set; }
@@ -91,6 +92,7 @@ namespace Surface
         }
         public void RestoreRenderWindowOffscreen() => Restored = true;
         public void SetDesignMode(bool design) => Design = design;
+        public void SetShowBounds(bool show) => ShowBounds = show;
         public bool SelectByPath(string? path) { Path = path; return false; }
         public bool PickAt(double x, double y) { Point = (x, y); return false; }
         public bool SetProperty(int id, string name, string value) { Property = (id, name, value); return false; }

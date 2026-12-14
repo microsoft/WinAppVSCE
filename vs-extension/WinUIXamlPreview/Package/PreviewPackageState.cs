@@ -20,6 +20,9 @@ namespace WinUIXamlPreview
     {
         public static EditorTracker? EditorTracker { get; set; }
 
+        /// <summary>Package-owned Error List sync for WinUI XAML Preview warnings (<c>WXP001</c>).</summary>
+        public static PreviewErrorList? ErrorList { get; set; }
+
         // Package-level ownership of every live preview session (each PreviewControl owns a SurfaceClient
         // and therefore a surface process). The package disposes the whole set on shutdown so no surface
         // process can outlive Visual Studio even if an individual margin/tool-window teardown is skipped (T7).

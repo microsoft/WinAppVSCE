@@ -27,6 +27,7 @@ namespace WinUIXamlPreview.Editor
         // can't tell a user's choice from the old default. The new key restarts everyone on the default-off setting.
         private const string DesignTimeDataKey = "SampleData";
         private const string DesignModeKey = "DesignMode";
+        private const string ShowBoundsKey = "ShowBounds";
         private const string CollapsedKey = "Collapsed";
         private const string HiddenFilesKey = "HiddenFiles";
         private const string ThemeKey = "PreviewTheme";
@@ -49,6 +50,7 @@ namespace WinUIXamlPreview.Editor
         private static double _bottomHeight = DefaultHeight;
         private static bool _designTimeData; // default OFF — placeholder sample data for {x:Bind} pages (WS2-F6) is opt-in
         private static bool _designMode = true; // default ON — the previewer selects, it doesn't interact (plan §41)
+        private static bool _showBounds; // default OFF — layout container boundary hairlines ("Show Object Boundaries")
         private static bool _collapsed; // legacy global collapse flag (kept for compatibility; Hide is now per-file)
         private static readonly List<string> _hiddenFiles = new List<string>();
         private static string _theme = "Light"; // preview theme: Light (default, historical) | Dark | Default
@@ -148,6 +150,27 @@ namespace WinUIXamlPreview.Editor
                 }
 
                 _designMode = value;
+                Save();
+                PreviewSettingsChanged?.Invoke();
+            }
+        }
+
+        /// <summary>
+        /// When true, the preview surface draws subtle dashed boundary hairlines around authored layout
+        /// containers (Panels, Borders, ScrollViewers, ItemsRepeaters) and Grid row/column split lines.
+        /// </summary>
+        public static bool ShowBounds
+        {
+            get { EnsureLoaded(); return _showBounds; }
+            set
+            {
+                EnsureLoaded();
+                if (_showBounds == value)
+                {
+                    return;
+                }
+
+                _showBounds = value;
                 Save();
                 PreviewSettingsChanged?.Invoke();
             }
@@ -436,6 +459,11 @@ namespace WinUIXamlPreview.Editor
                         _designMode = PreviewSettingsParser.ParseFlag(store.GetString(Collection, DesignModeKey));
                     }
 
+                    if (store.PropertyExists(Collection, ShowBoundsKey))
+                    {
+                        _showBounds = PreviewSettingsParser.ParseFlag(store.GetString(Collection, ShowBoundsKey));
+                    }
+
                     if (store.PropertyExists(Collection, CollapsedKey))
                     {
                         _collapsed = PreviewSettingsParser.ParseFlag(store.GetString(Collection, CollapsedKey));
@@ -494,6 +522,7 @@ namespace WinUIXamlPreview.Editor
                 store.SetString(Collection, BottomHeightKey, PreviewSettingsParser.FormatDouble(_bottomHeight));
                 store.SetString(Collection, DesignTimeDataKey, PreviewSettingsParser.FormatFlag(_designTimeData));
                 store.SetString(Collection, DesignModeKey, PreviewSettingsParser.FormatFlag(_designMode));
+                store.SetString(Collection, ShowBoundsKey, PreviewSettingsParser.FormatFlag(_showBounds));
                 store.SetString(Collection, CollapsedKey, PreviewSettingsParser.FormatFlag(_collapsed));
                 string hiddenFilesSerialized;
                 lock (Gate)

@@ -90,11 +90,15 @@ internal sealed class PreviewSurface
     // (leaf unchanged) walks the selection one level UP instead of re-picking the leaf — see PickForClick.
     private FrameworkElement? _walkLeaf;
     private bool _designMode = true;
+    private bool _showBounds;
 
     // ---- artboard grid backdrop + zoom/pan (previewer polish) ----
     private readonly ScrollViewer _scroll;
     private readonly Border _board;         // the "page": fixed-size preview canvas, floated on the grid
     private readonly Microsoft.UI.Xaml.Shapes.Path _gridPath;        // faint grid backdrop that fills the artboard
+    private readonly Microsoft.UI.Xaml.Shapes.Path _boundsPath;      // optional layout container boundary hairlines
+    private readonly RectangleGeometry _boundsClip = new();
+    private (int Count, long Hash, double ViewW, double ViewH)? _lastBoundsSignature;
     private readonly Border _zoomBar;       // in-surface zoom control (bottom-left corner)
     private TextBlock? _zoomLabel;
     private readonly double _canvasW;
@@ -181,6 +185,17 @@ internal sealed class PreviewSurface
         };
 
         _adornerCanvas = new Canvas { IsHitTestVisible = false };
+
+        _boundsPath = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Stroke = new SolidColorBrush(Color.FromArgb(0x88, 0x2B, 0x9C, 0xFF)),
+            StrokeThickness = 1,
+            StrokeDashArray = new DoubleCollection { 3, 2 },
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Clip = _boundsClip,
+        };
+        _adornerCanvas.Children.Add(_boundsPath);
 
         _hoverOutline = new Border
         {
@@ -351,6 +366,7 @@ internal sealed class PreviewSurface
         if (_detached) { return; }
         UpdateOverlayInset();
         ReflowSelectionChrome();
+        ReflowBoundsOverlay();
     }
 
     private void OnContentHostLayoutUpdated(object? sender, object e)
@@ -379,6 +395,8 @@ internal sealed class PreviewSurface
         try { _zoomFlyout.Hide(); } catch { }
         try { _sizeFlyout.Hide(); } catch { }
         try { _actionsFlyout.Hide(); } catch { }
+        _boundsPath.Data = null;
+        _lastBoundsSignature = null;
     }
 
     // ---- content popups (BB SF5) ---------------------------------------------------
@@ -1374,6 +1392,7 @@ internal sealed class PreviewSurface
         UpdateZoomLabel(_scroll.ZoomFactor);
         UpdateOverlayInset();
         ReflowSelectionChrome();
+        ReflowBoundsOverlay();
         if (!e.IsIntermediate) { ContinueRestore(); }
         if (!e.IsIntermediate && _zoomInitialized) { ScheduleViewStateChanged(); }
     }
@@ -1571,6 +1590,183 @@ internal sealed class PreviewSurface
 
             _designMode = value;
             ApplyMode();
+        }
+    }
+
+    /// <summary>
+    /// Layout bounds overlay ("Show Object Boundaries"): outlines authored layout containers and
+    /// Grid row/column tracks in screen space so hairline thickness stays crisp at any zoom.
+    /// </summary>
+    public bool ShowBounds
+    {
+        get => _showBounds;
+        set
+        {
+            if (_showBounds == value)
+            {
+                return;
+            }
+
+            _showBounds = value;
+            _lastBoundsSignature = null;
+            if (_showBounds)
+            {
+                _authoredSet = null;
+            }
+            ReflowBoundsOverlay();
+        }
+    }
+
+    private static bool IsLayoutContainer(FrameworkElement fe) =>
+        fe is Panel or Border or ScrollViewer or ItemsRepeater or Viewbox or ContentPresenter;
+
+    private static double SnapHalfPixel(double v) => Math.Floor(v) + 0.5;
+
+    private void ReflowBoundsOverlay()
+    {
+        if (_detached || !_showBounds)
+        {
+            if (_boundsPath.Visibility != Visibility.Collapsed || _boundsPath.Data != null)
+            {
+                _boundsPath.Visibility = Visibility.Collapsed;
+                _boundsPath.Data = null;
+                _lastBoundsSignature = null;
+            }
+            return;
+        }
+
+        double vw = _adornerCanvas.ActualWidth, vh = _adornerCanvas.ActualHeight;
+        if (vw <= 0 || vh <= 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var rects = new List<Rect>();
+            var lines = new List<(Point A, Point B)>();
+            var seenRects = new HashSet<(int X, int Y, int W, int H)>();
+
+            foreach (var fe in AuthoredSet())
+            {
+                if (!IsLayoutContainer(fe) || !fe.IsLoaded || fe.Visibility != Visibility.Visible)
+                {
+                    continue;
+                }
+                if (fe.ActualWidth < 1 || fe.ActualHeight < 1)
+                {
+                    continue;
+                }
+
+                var r = BoundsOf(fe);
+                if (r.Width < 2 || r.Height < 2)
+                {
+                    continue;
+                }
+                if (r.X + r.Width < 0 || r.Y + r.Height < 0 || r.X > vw || r.Y > vh)
+                {
+                    continue;
+                }
+
+                double x1 = SnapHalfPixel(r.X);
+                double y1 = SnapHalfPixel(r.Y);
+                double x2 = SnapHalfPixel(r.X + r.Width);
+                double y2 = SnapHalfPixel(r.Y + r.Height);
+                double w = x2 - x1;
+                double h = y2 - y1;
+                if (w >= 2 && h >= 2 && seenRects.Add(((int)Math.Round(x1), (int)Math.Round(y1), (int)Math.Round(w), (int)Math.Round(h))))
+                {
+                    rects.Add(new Rect(x1, y1, w, h));
+                }
+
+                if (fe is Grid grid && (grid.RowDefinitions.Count > 1 || grid.ColumnDefinitions.Count > 1))
+                {
+                    try
+                    {
+                        var gt = grid.TransformToVisual(_adornerCanvas);
+                        if (grid.RowDefinitions.Count > 1)
+                        {
+                            double y = 0;
+                            double spacing = grid.RowSpacing;
+                            for (int i = 0; i < grid.RowDefinitions.Count - 1; i++)
+                            {
+                                y += grid.RowDefinitions[i].ActualHeight;
+                                if (y > 0.5 && y < grid.ActualHeight - 0.5)
+                                {
+                                    var p0 = gt.TransformPoint(new Point(0, y));
+                                    var p1 = gt.TransformPoint(new Point(grid.ActualWidth, y));
+                                    lines.Add((new Point(SnapHalfPixel(p0.X), SnapHalfPixel(p0.Y)),
+                                        new Point(SnapHalfPixel(p1.X), SnapHalfPixel(p1.Y))));
+                                }
+                                y += spacing;
+                            }
+                        }
+
+                        if (grid.ColumnDefinitions.Count > 1)
+                        {
+                            double x = 0;
+                            double spacing = grid.ColumnSpacing;
+                            for (int i = 0; i < grid.ColumnDefinitions.Count - 1; i++)
+                            {
+                                x += grid.ColumnDefinitions[i].ActualWidth;
+                                if (x > 0.5 && x < grid.ActualWidth - 0.5)
+                                {
+                                    var p0 = gt.TransformPoint(new Point(x, 0));
+                                    var p1 = gt.TransformPoint(new Point(x, grid.ActualHeight));
+                                    lines.Add((new Point(SnapHalfPixel(p0.X), SnapHalfPixel(p0.Y)),
+                                        new Point(SnapHalfPixel(p1.X), SnapHalfPixel(p1.Y))));
+                                }
+                                x += spacing;
+                            }
+                        }
+                    }
+                    catch { /* element detached mid-pass */ }
+                }
+            }
+
+            long hash = 17;
+            unchecked
+            {
+                foreach (var r in rects)
+                {
+                    hash = hash * 31 + (long)Math.Round(r.X * 2);
+                    hash = hash * 31 + (long)Math.Round(r.Y * 2);
+                    hash = hash * 31 + (long)Math.Round(r.Width * 2);
+                    hash = hash * 31 + (long)Math.Round(r.Height * 2);
+                }
+                foreach (var (a, b) in lines)
+                {
+                    hash = hash * 31 + (long)Math.Round(a.X * 2);
+                    hash = hash * 31 + (long)Math.Round(a.Y * 2);
+                    hash = hash * 31 + (long)Math.Round(b.X * 2);
+                    hash = hash * 31 + (long)Math.Round(b.Y * 2);
+                }
+            }
+
+            var sig = (rects.Count + lines.Count, hash, Math.Round(vw), Math.Round(vh));
+            if (_lastBoundsSignature is { } prev && prev == sig && _boundsPath.Visibility == Visibility.Visible)
+            {
+                return;
+            }
+
+            var gg = new GeometryGroup();
+            foreach (var r in rects)
+            {
+                gg.Children.Add(new RectangleGeometry { Rect = r });
+            }
+            foreach (var (a, b) in lines)
+            {
+                gg.Children.Add(new LineGeometry { StartPoint = a, EndPoint = b });
+            }
+
+            _boundsClip.Rect = new Rect(0, 0, vw, vh);
+            _boundsPath.Data = gg;
+            _boundsPath.Visibility = Visibility.Visible;
+            _lastBoundsSignature = sig;
+        }
+        catch (Exception ex)
+        {
+            App.Log("ReflowBoundsOverlay failed: " + ex.Message);
         }
     }
 

@@ -16,7 +16,7 @@ internal static class Compatibility
         ["Hello"] = typeof(HelloMsg), ["LoadXaml"] = typeof(LoadXamlMsg),
         ["UpdateXaml"] = typeof(UpdateXamlMsg), ["Resize"] = typeof(ResizeMsg),
         ["EnterNative"] = typeof(EnterNativeMsg), ["ExitNative"] = typeof(ExitNativeMsg),
-        ["SetMode"] = typeof(SetModeMsg), ["SelectByPath"] = typeof(SelectByPathMsg),
+        ["SetMode"] = typeof(SetModeMsg), ["SetShowBounds"] = typeof(SetShowBoundsMsg), ["SelectByPath"] = typeof(SelectByPathMsg),
         ["PickAt"] = typeof(PickAtMsg), ["SetProperty"] = typeof(SetPropertyMsg),
         ["SetTheme"] = typeof(SetThemeMsg), ["SetCanvasSize"] = typeof(SetCanvasSizeMsg),
         ["Ready"] = typeof(ReadyMsg), ["Frame"] = typeof(FrameMsg), ["Error"] = typeof(ErrorMsg),
@@ -413,6 +413,10 @@ internal static class Compatibility
         Check(host.Design, "design true");
         Silent("{\"type\":\"SetMode\",\"design\":\"true\"}");
         Check(!host.Design, "only JSON true enables design mode");
+        Silent("{\"type\":\"SetShowBounds\",\"show\":true}");
+        Check(host.ShowBounds, "showBounds true");
+        Silent("{\"type\":\"SetShowBounds\",\"show\":\"true\"}");
+        Check(!host.ShowBounds, "only JSON true enables showBounds");
         Silent("{\"type\":\"SelectByPath\",\"path\":\"0.1.0\"}");
         Check(host.Path == "0.1.0", "path forwarded unchanged; unresolved host produces no reply");
         Silent("{\"type\":\"SelectByPath\",\"path\":4}");

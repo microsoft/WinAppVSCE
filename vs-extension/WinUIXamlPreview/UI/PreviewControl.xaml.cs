@@ -208,6 +208,7 @@ namespace WinUIXamlPreview.UI
 
         private static readonly TimeSpan SurfaceStartTimeout = TimeSpan.FromSeconds(45);
         private bool _appliedDesignMode = PreviewOptions.DesignMode;
+        private bool _appliedShowBounds = PreviewOptions.ShowBounds;
         private HostResolutionMode _appliedHostMode = PreviewOptions.HostMode;
         private double _appliedCanvasWidth = PreviewOptions.CanvasWidth;
         private double _appliedCanvasHeight = PreviewOptions.CanvasHeight;
@@ -270,6 +271,11 @@ namespace WinUIXamlPreview.UI
                 if (_appliedDesignMode != PreviewOptions.DesignMode)
                 {
                     ApplyDesignMode(PreviewOptions.DesignMode);
+                }
+
+                if (_appliedShowBounds != PreviewOptions.ShowBounds)
+                {
+                    ApplyShowBounds(PreviewOptions.ShowBounds);
                 }
 
                 double w = PreviewOptions.CanvasWidth, h = PreviewOptions.CanvasHeight;
@@ -397,6 +403,10 @@ namespace WinUIXamlPreview.UI
                 ? "Preview suspended (hidden); releasing its surface."
                 : "Preview suspended (shown in the preview window); releasing its surface.");
             PreviewerSelection.Forget(_pinnedPath);
+            if (hidden)
+            {
+                PreviewPackageState.ErrorList?.Clear(SelectionDocument);
+            }
             ParkOrDisposeClient();
             _suspended = true;
             _resumeOnVisible = false;
@@ -545,12 +555,14 @@ namespace WinUIXamlPreview.UI
                 {
                     _outputWatchedPath = newPath; // BB PC3: keep auto-refresh on rebuild following the renamed file
                 }
+                PreviewPackageState.ErrorList?.Rename(oldPath, newPath);
                 _currentPath = newPath;
                 Log.Write($"Rename: now previewing '{newPath}' (same project; preview kept).");
                 return;
             }
 
             Log.Write($"Rename: '{oldPath}' -> '{newPath}' changed project or type; restarting preview.");
+            PreviewPackageState.ErrorList?.Clear(oldPath);
             _renamedAwayPath = newPath.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase) ? null : newPath;
             _currentPath = null;
             ShowDocument(newPath);
@@ -623,6 +635,10 @@ namespace WinUIXamlPreview.UI
 
             if (string.IsNullOrEmpty(path) || !path!.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase))
             {
+                if (_pinnedPath == null && _currentPath != null)
+                {
+                    PreviewPackageState.ErrorList?.Clear(_currentPath);
+                }
                 DisposeClient();
                 _currentPath = null;
                 _hasFrame = false;
@@ -647,6 +663,7 @@ namespace WinUIXamlPreview.UI
                 if (_pinnedPath == null && _currentPath != null)
                 {
                     PreviewerSelection.Forget(_currentPath);
+                    PreviewPackageState.ErrorList?.Clear(_currentPath);
                 }
 
                 DisposeClient();
@@ -660,6 +677,7 @@ namespace WinUIXamlPreview.UI
             if (_pinnedPath == null && _currentPath != null && !IsCurrent(path))
             {
                 PreviewerSelection.Forget(_currentPath); // the surface (and its selection) moves to another file
+                PreviewPackageState.ErrorList?.Clear(_currentPath);
             }
 
             _currentPath = path;
@@ -953,9 +971,11 @@ namespace WinUIXamlPreview.UI
                 _nativeSupported = ready.Caps != null && ready.Caps.Contains("native-hwnd");
                 var (w, h, scale) = await GetViewportAsync();
 
-                // Push the design/interact mode and preview theme BEFORE the first render: the single ordered
-                // TCP stream guarantees both are processed before EnterNative/LoadXaml.
+                // Push the design/interact mode, layout bounds overlay, and preview theme BEFORE the first render:
+                // the single ordered TCP stream guarantees they are processed before EnterNative/LoadXaml.
                 client.SetMode(PreviewOptions.DesignMode);
+                _appliedShowBounds = PreviewOptions.ShowBounds;
+                client.SetShowBounds(_appliedShowBounds);
                 var theme = PreviewOptions.Theme;
                 _activeTheme = theme;
                 client.SetTheme(theme);
@@ -1159,6 +1179,29 @@ namespace WinUIXamlPreview.UI
                 _lastSelected = null;
                 PreviewerSelection.Set(null, SelectionDocument);
             }
+        }
+
+        /// <summary>
+        /// Toggle the layout bounds overlay ("Show Object Boundaries") at runtime. Persists the preference
+        /// and sends <c>SetShowBounds</c> to the active surface — applied live with no re-render. UI thread only.
+        /// </summary>
+        public void SetShowBounds(bool show)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            PreviewOptions.ShowBounds = show;
+            ApplyShowBounds(show);
+        }
+
+        private void ApplyShowBounds(bool show)
+        {
+            _appliedShowBounds = show;
+            Log.Write($"Layout bounds overlay toggled {(show ? "ON" : "off")}.");
+            try { _client?.SetShowBounds(show); }
+            catch (Exception ex) { Log.Write("SetShowBounds send failed: " + ex.Message); }
         }
 
         /// <summary>
@@ -1777,8 +1820,10 @@ namespace WinUIXamlPreview.UI
 
             try
             {
-                // Match the design/interact mode and preview theme before the spare's first render.
+                // Match the design/interact mode, layout bounds overlay, and preview theme before the spare's first render.
                 spare.SetMode(PreviewOptions.DesignMode);
+                _appliedShowBounds = PreviewOptions.ShowBounds;
+                spare.SetShowBounds(_appliedShowBounds);
                 var theme = PreviewOptions.Theme;
                 _activeTheme = theme;
                 spare.SetTheme(theme);
@@ -2111,17 +2156,20 @@ namespace WinUIXamlPreview.UI
         }
 
         // A bundled-host render error held back while a full-fidelity upgrade was in flight (see OnError).
-        private string? _heldError;
+        private (string Display, string? RawMessage, int? Line, int? Column)? _heldError;
 
         /// <summary>The upgrade ended without a matched host: show the held error after all. UI thread.</summary>
         private void ReleaseHeldError()
         {
             var held = _heldError;
             _heldError = null;
-            if (held != null && !_disposed && !_hasFrame && !_hasNative)
+            if (held.HasValue && !_disposed && !_hasFrame && !_hasNative)
             {
                 Log.Write("Full-fidelity host unavailable; showing the held error.");
-                SetStatus("XAML error", spinner: false, detail: held, severity: BannerSeverity.Error);
+                var err = held.Value;
+                SetStatus("XAML error", spinner: false, detail: err.Display, severity: BannerSeverity.Error,
+                    errorLine: err.Line, errorColumn: err.Column);
+                PreviewPackageState.ErrorList?.Report(SelectionDocument, err.RawMessage, err.Line, err.Column);
             }
         }
 
@@ -2177,6 +2225,7 @@ namespace WinUIXamlPreview.UI
                     PerfEnd("frame");
                     OnRenderSucceeded(); // clear death streak; retire any swapped-away surface; warm a spare
                     HideStatus();
+                    PreviewPackageState.ErrorList?.Clear(SelectionDocument);
                     UpdateBuildHint(frame.MissingKeys, frame.UnmappedTypes, frame.DesignValuesSkipped, frame.PlaceholderTypes, frame.PlaceholderReasons);
                     UpdateNewerTypesNote(frame.NewerTypes);
                     Log.Write($"Frame rendered: {frame.Width}x{frame.Height}px ({frame.DipWidth}x{frame.DipHeight} dip).");
@@ -2229,6 +2278,7 @@ namespace WinUIXamlPreview.UI
                     PerfEnd("hwnd");
                     OnRenderSucceeded(); // clear death streak; retire any swapped-away surface; warm a spare
                     HideStatus();
+                    PreviewPackageState.ErrorList?.Clear(SelectionDocument);
                     UpdateBuildHint(msg.MissingKeys, msg.UnmappedTypes, msg.DesignValuesSkipped, msg.PlaceholderTypes, msg.PlaceholderReasons);
                     UpdateNewerTypesNote(msg.NewerTypes);
                     Log.Write($"Native surface hosted: hwnd=0x{msg.Hwnd:X} px={pxW}x{pxH} dip={dipW:0}x{dipH:0} scale={msg.Scale}.");
@@ -2475,6 +2525,7 @@ namespace WinUIXamlPreview.UI
                     TelemetryRenderFailed(err, kind, held: false);
                     var reason = PreviewErrorText.NotDesignableReason(err.Message);
                     Log.Write("Surface reported a non-designable root — " + reason);
+                    PreviewPackageState.ErrorList?.Clear(SelectionDocument);
                     SetNotDesignable(reason);
                     return;
                 }
@@ -2489,12 +2540,13 @@ namespace WinUIXamlPreview.UI
                 if (hold)
                 {
                     Log.Write("Holding the error until the full-fidelity host has tried this page.");
-                    _heldError = display;
+                    _heldError = (display, err.Message, err.Line, err.Column);
                     SetStatus("Preparing full-fidelity preview…", spinner: true, detail: Path.GetFileName(_currentPath ?? _pinnedPath ?? ""));
                     return;
                 }
 
                 _heldError = null;
+                PreviewPackageState.ErrorList?.Report(SelectionDocument, err.Message, err.Line, err.Column);
 
                 if (kind == ErrorDisplay.BannerOverLastRender)
                 {
@@ -2984,6 +3036,7 @@ namespace WinUIXamlPreview.UI
                 UserDllWriteTime = ParkedSurface.DllStamp(_activeUserDll),
                 SampleData = client.SampleData,
                 DesignMode = _appliedDesignMode,
+                ShowBounds = _appliedShowBounds,
                 CanvasWidth = _appliedCanvasWidth,
                 CanvasHeight = _appliedCanvasHeight,
                 DpiScale = dpi,
@@ -3007,6 +3060,7 @@ namespace WinUIXamlPreview.UI
             var theme = PreviewOptions.Theme;
             var sample = PreviewOptions.DesignTimeData;
             var design = PreviewOptions.DesignMode;
+            var showBounds = PreviewOptions.ShowBounds;
             double cw = PreviewOptions.CanvasWidth, ch = PreviewOptions.CanvasHeight;
 
             var wantsMatched = plan != null && (plan.Fidelity == HostFidelity.Matched || plan.Upgrade == HostUpgradeKind.Assemble);
@@ -3048,6 +3102,7 @@ namespace WinUIXamlPreview.UI
                 _activeTheme = theme;
                 _activeUserPri = p.UserPri;
                 _appliedDesignMode = design;
+                _appliedShowBounds = showBounds;
                 _appliedCanvasWidth = cw;
                 _appliedCanvasHeight = ch;
                 _session.OnNewDocument();
@@ -3060,6 +3115,10 @@ namespace WinUIXamlPreview.UI
                 if (p.DesignMode != design)
                 {
                     client.SetMode(design);
+                }
+                if (p.ShowBounds != showBounds)
+                {
+                    client.SetShowBounds(showBounds);
                 }
                 if (!string.Equals(p.Theme, theme, StringComparison.Ordinal))
                 {
@@ -3185,6 +3244,7 @@ namespace WinUIXamlPreview.UI
 
             _disposed = true;
             PreviewerSelection.Forget(SelectionDocument);
+            PreviewPackageState.ErrorList?.Clear(SelectionDocument);
             SurfaceIdentity.FallbackRequested -= OnIdentityFallbackRequested;
             SurfaceClient.IdentityRequired -= OnSurfaceIdentityRequired;
             PreviewOptions.PreviewSettingsChanged -= OnPreviewSettingsChanged;

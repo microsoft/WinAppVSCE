@@ -878,6 +878,13 @@ namespace WinUIXamlPreview.Protocol
             => Send(new SetModeMsg { Design = design });
 
         /// <summary>
+        /// Toggle the layout bounds overlay ("Show Object Boundaries") on the mounted preview surface.
+        /// Applied live with no re-render.
+        /// </summary>
+        public bool SetShowBounds(bool show)
+            => Send(new SetShowBoundsMsg { Show = show });
+
+        /// <summary>
         /// Select the element at an authored-tree index path (editor caret -> previewer, plan §41 #2). The
         /// surface resolves the path to a live element and replies with the usual <c>Selected</c>/props.
         /// </summary>

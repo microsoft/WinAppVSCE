@@ -458,6 +458,36 @@ internal static partial class Program
         Eq("format: only placeholder → fallback", "Line 1, col 1: The XAML could not be loaded.",
             PreviewErrorText.FormatXamlError("The text associated with this error code could not be found.", 1, 1));
 
+        // ---- Error List tracker (WXP001 warnings) ----
+        {
+            var tracker = new PreviewErrorTracker();
+            Check("error tracker: empty path ignored", !tracker.Report("  ", "Bad tag", 3, 5, out _));
+            Eq("error tracker: still empty", 0, tracker.Count);
+
+            Check("error tracker: first report adds entry",
+                tracker.Report(@"C:\App\MainPage.xaml", "Unknown type 'Foo'. [Line: 4 Position: 9]", 4, 9, out var e1));
+            Eq("error tracker: WXP001 text without duplicate line/col", "WXP001: Unknown type 'Foo'.", e1.Text);
+            Eq("error tracker: 1-based line -> 0-based", 3, e1.ZeroBasedLine);
+            Eq("error tracker: 1-based col -> 0-based", 8, e1.ZeroBasedColumn);
+            Eq("error tracker: count = 1", 1, tracker.Count);
+
+            Check("error tracker: identical report deduped (case-insensitive path)",
+                !tracker.Report(@"c:\app\mainpage.xaml", "Unknown type 'Foo'.", 4, 9, out _));
+
+            Check("error tracker: updated line replaces in place",
+                tracker.Report(@"C:\App\MainPage.xaml", "Unknown type 'Foo'.", 5, null, out var e2));
+            Eq("error tracker: updated 0-based line", 4, e2.ZeroBasedLine);
+            Eq("error tracker: null col -> 0", 0, e2.ZeroBasedColumn);
+            Eq("error tracker: still 1 entry per doc", 1, tracker.Count);
+
+            Check("error tracker: rename moves entry",
+                tracker.Rename(@"C:\App\MainPage.xaml", @"C:\App\HomePage.xaml", out var moved));
+            Eq("error tracker: moved path", @"C:\App\HomePage.xaml", moved.DocumentPath);
+            Check("error tracker: old path cleared after rename", !tracker.Clear(@"C:\App\MainPage.xaml"));
+            Check("error tracker: clear removes active entry", tracker.Clear(@"C:\App\HomePage.xaml"));
+            Eq("error tracker: count back to 0", 0, tracker.Count);
+        }
+
         // ---- BB-060/061: page code that ends the surface ----
         Eq("app fatal: layout cycle marker", WinUIXamlPreview.Protocol.AppFatalCause.LayoutCycle,
             WinUIXamlPreview.Protocol.AppFatal.FromStderr("[12:00:01] ERROR: page layout never settled (layout cycle): a control …"));

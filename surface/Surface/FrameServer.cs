@@ -526,6 +526,17 @@ internal sealed class FrameServer
                 break;
             }
 
+            case "SetShowBounds":
+            {
+                // Layout bounds overlay ("Show Object Boundaries"): outlines authored layout containers
+                // and Grid row/column split lines without re-rendering the XAML.
+                bool show = root.TryGetProperty("show", out var sb) && sb.ValueKind == JsonValueKind.True;
+                App.Log($"<- SetShowBounds show={show}");
+                bool ok = _uiDispatcher.TryEnqueue(() => _host.SetShowBounds(show));
+                if (!ok) App.Log("SetShowBounds: UI dispatcher rejected the request.");
+                break;
+            }
+
             case "SelectByPath":
             {
                 // Editor caret -> previewer selection (plan §41 #2). The client resolved the caret to an

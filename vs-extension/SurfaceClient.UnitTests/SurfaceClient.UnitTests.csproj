@@ -45,6 +45,7 @@
     <Compile Include="..\WinUIXamlPreview\UI\ParkingLot.cs" Link="UI\ParkingLot.cs" />
     <Compile Include="..\WinUIXamlPreview\UI\RiskyDocStore.cs" Link="UI\RiskyDocStore.cs" />
     <Compile Include="..\WinUIXamlPreview\UI\PreviewErrorText.cs" Link="UI\PreviewErrorText.cs" />
+    <Compile Include="..\WinUIXamlPreview\UI\PreviewErrorTracker.cs" Link="UI\PreviewErrorTracker.cs" />
     <Compile Include="..\WinUIXamlPreview\UI\BuildHint.cs" Link="UI\BuildHint.cs" />
     <Compile Include="..\WinUIXamlPreview\UI\NewerTypesHint.cs" Link="UI\NewerTypesHint.cs" />
     <Compile Include="..\WinUIXamlPreview\Telemetry\TelemetryEventSource.cs" Link="Telemetry\TelemetryEventSource.cs" />

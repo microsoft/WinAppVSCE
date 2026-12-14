@@ -82,6 +82,8 @@ namespace WinUIXamlPreview
 
             await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
 
+            PreviewPackageState.ErrorList = new PreviewErrorList(this);
+
             var rdt = await GetServiceAsync(typeof(SVsRunningDocumentTable)) as IVsRunningDocumentTable;
             var dte = await GetServiceAsync(typeof(SDTE)) as DTE;
 
@@ -115,6 +117,17 @@ namespace WinUIXamlPreview
                 }, focusId);
                 focusCmd.BeforeQueryStatus += (_, __) => focusCmd.Enabled = Editor.XamlPreviewMargin.HasActiveMargin;
                 mcs.AddCommand(focusCmd);
+
+                var toggleId = new CommandID(PackageGuids.CommandSet, PackageGuids.TogglePreviewCommandId);
+                var toggleCmd = new OleMenuCommand((_, __) =>
+                {
+                    if (!Editor.XamlPreviewMargin.ToggleActivePreview())
+                    {
+                        Log.Write("Toggle-preview command: no active WinUI XAML preview margin.");
+                    }
+                }, toggleId);
+                toggleCmd.BeforeQueryStatus += (_, __) => toggleCmd.Enabled = Editor.XamlPreviewMargin.HasActiveXamlMargin;
+                mcs.AddCommand(toggleCmd);
                 Log.Write("Show-preview command registered.");
             }
             else
@@ -406,6 +419,8 @@ namespace WinUIXamlPreview
             {
                 // Dispose every live preview session first so no surface process outlives VS, then the tracker.
                 PreviewPackageState.ShutdownAll();
+                PreviewPackageState.ErrorList?.Dispose();
+                PreviewPackageState.ErrorList = null;
                 PreviewPackageState.EditorTracker?.Dispose();
                 PreviewPackageState.EditorTracker = null;
                 Log.Flush(1000);

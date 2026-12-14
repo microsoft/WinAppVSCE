@@ -116,6 +116,16 @@ namespace WinUIXamlPreview.Protocol
     }
 
     /// <summary>
+    /// Toggle the layout bounds overlay ("Show Object Boundaries") on the mounted preview surface.
+    /// Applies live with no re-render.
+    /// </summary>
+    internal sealed class SetShowBoundsMsg
+    {
+        [JsonPropertyName("type")] public string Type => "SetShowBounds";
+        [JsonPropertyName("show")] public bool Show { get; set; }
+    }
+
+    /// <summary>
     /// Client -> surface: select the element at an authored-tree index path (editor caret -> previewer, plan
     /// §41 #2). The client computes the path from the XAML source; the surface resolves it to a live element
     /// and replies with the usual <see cref="SelectedMsg"/>/props.
