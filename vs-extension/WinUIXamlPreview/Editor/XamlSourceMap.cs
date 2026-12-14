@@ -425,7 +425,7 @@ namespace WinUIXamlPreview.Editor
                     bool isContent = contentPropByType != null && contentPropByType.TryGetValue(owner, out var cp)
                         ? cp == prop
                         : ContentProps.Contains(prop);
-                    if (isContent)
+                    if (isContent && prop != "ItemTemplate")
                     {
                         foreach (var gc in child.Elements())
                         {
@@ -438,7 +438,12 @@ namespace WinUIXamlPreview.Editor
                 }
                 else
                 {
-                    yield return (child, false);
+                    bool isDirectItemTemplate = child.Name.LocalName == "DataTemplate" &&
+                        (parent.Name.LocalName == "ItemsRepeater" ||
+                         (contentPropByType != null &&
+                          contentPropByType.TryGetValue(parent.Name.LocalName, out var pcp) &&
+                          pcp == "ItemTemplate"));
+                    yield return (child, isDirectItemTemplate);
                 }
             }
 
@@ -455,6 +460,23 @@ namespace WinUIXamlPreview.Editor
                         continue;
                     }
 
+                    if (extra == "ItemTemplate")
+                    {
+                        // Unwrap inline <DataTemplate> so its root element becomes the repeater/list's
+                        // authored template child (mirroring PreviewSurface.AuthoredChildren), even when
+                        // the owner declares [ContentProperty(Name = "ItemTemplate")] like ItemsRepeater.
+                        // Skip DataTemplateSelector or other non-DataTemplate objects.
+                        foreach (var gc in child.Elements())
+                        {
+                            if (!IsSkippedChild(gc) && gc.Name.LocalName == "DataTemplate")
+                            {
+                                yield return (gc, true);
+                            }
+                        }
+
+                        continue;
+                    }
+
                     string owner = local.Substring(0, dot);
                     bool isContent = contentPropByType != null && contentPropByType.TryGetValue(owner, out var cp)
                         ? cp == extra
@@ -468,19 +490,6 @@ namespace WinUIXamlPreview.Editor
                     {
                         if (IsSkippedChild(gc))
                         {
-                            continue;
-                        }
-
-                        if (extra == "ItemTemplate")
-                        {
-                            // Unwrap inline <DataTemplate> so its root element becomes the repeater/list's
-                            // authored template child (mirroring PreviewSurface.AuthoredChildren). Skip
-                            // DataTemplateSelector or other non-DataTemplate objects.
-                            if (gc.Name.LocalName == "DataTemplate")
-                            {
-                                yield return (gc, true);
-                            }
-
                             continue;
                         }
 

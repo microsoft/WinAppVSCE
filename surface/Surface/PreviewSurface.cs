@@ -2197,7 +2197,7 @@ internal sealed class PreviewSurface
             yield break;
         }
 
-        if (cp != null)
+        if (cp != null && cp != "ItemTemplate")
         {
             foreach (var fe in PropertyChildren(obj, cp))
             {
@@ -2241,7 +2241,7 @@ internal sealed class PreviewSurface
             owner = flyout;
         }
 
-        if (cp != "ItemTemplate" && TryGetCanonicalItemTemplateRoot(obj) is { } templateRoot)
+        if (TryGetCanonicalItemTemplateRoot(obj) is { } templateRoot)
         {
             yield return templateRoot;
         }

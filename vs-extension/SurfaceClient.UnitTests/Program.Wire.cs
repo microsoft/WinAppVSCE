@@ -300,19 +300,28 @@ internal static partial class Program
 
         // ItemTemplate unwraps inline <DataTemplate> so items inside ItemsRepeater/ListView/GridView map
         // to their authored template elements; non-DataTemplate values (e.g. DataTemplateSelector) are skipped.
+        // WinUI's ItemsRepeater declares [ContentProperty(Name = "ItemTemplate")], so verify BOTH with and
+        // without ContentProps["ItemsRepeater"] = "ItemTemplate", plus direct <DataTemplate> child shorthand.
         var repeater =
             "<Page " + Pns + " xmlns:c=\"using:Hangar.Controls\"><StackPanel>" +
             "<ItemsRepeater>" +
             "<ItemsRepeater.Layout><UniformGridLayout/></ItemsRepeater.Layout>" +
             "<ItemsRepeater.ItemTemplate><DataTemplate><Button><c:FleetTile/></Button></DataTemplate></ItemsRepeater.ItemTemplate>" +
             "</ItemsRepeater>" +
+            "<ItemsRepeater><DataTemplate><Border><TextBlock/></Border></DataTemplate></ItemsRepeater>" +
             "<ListView><ListView.ItemTemplate><DataTemplate><StackPanel><TextBlock/></StackPanel></DataTemplate></ListView.ItemTemplate></ListView>" +
             "<ListView><ListView.ItemTemplate><c:MyTemplateSelector/></ListView.ItemTemplate></ListView>" +
             "</StackPanel></Page>";
-        Eq("ItemTemplate unwraps inline DataTemplate and skips non-DataTemplate",
+        const string expectedRepeater =
             "0=Page, 0.0=StackPanel, 0.0.0=ItemsRepeater, 0.0.0.0=Button, 0.0.0.0.0=FleetTile, " +
-            "0.0.1=ListView, 0.0.1.0=StackPanel, 0.0.1.0.0=TextBlock, 0.0.2=ListView",
+            "0.0.1=ItemsRepeater, 0.0.1.0=Border, 0.0.1.0.0=TextBlock, " +
+            "0.0.2=ListView, 0.0.2.0=StackPanel, 0.0.2.0.0=TextBlock, 0.0.3=ListView";
+        Eq("ItemTemplate unwraps inline DataTemplate and skips non-DataTemplate",
+            expectedRepeater,
             Names(XamlSourceMap.Build(repeater)));
+        Eq("ItemTemplate unwraps inline DataTemplate when ItemsRepeater reports ContentProperty=ItemTemplate",
+            expectedRepeater,
+            Names(XamlSourceMap.Build(repeater, new Dictionary<string, string> { ["ItemsRepeater"] = "ItemTemplate" })));
 
         // A custom control in a user namespace sharing a text-element name is NOT skipped.
         var custom = "<Page " + Pns + " xmlns:my=\"using:My\"><StackPanel><my:Run/><Run/><Button/></StackPanel></Page>";
