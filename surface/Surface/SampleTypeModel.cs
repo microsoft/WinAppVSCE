@@ -59,12 +59,6 @@ internal sealed class SampleTypeModel
 
             var state = Projects.GetOrAdd(csproj, p => new ProjectState(p));
             var task = state.Refresh();
-            if (state.Last is null && wait < FirstBuildWait)
-            {
-                // The first parse of a large project takes seconds; a name-based first render that changes on the
-                // next edit is worse than a slower first render.
-                wait = FirstBuildWait;
-            }
             if (!task.Wait(wait))
             {
                 App.Log($"SAMPLE: type model for {Path.GetFileName(csproj)} not ready after {wait.TotalMilliseconds:0} ms; using name-based values.");
@@ -78,8 +72,6 @@ internal sealed class SampleTypeModel
             return null;
         }
     }
-
-    private static readonly TimeSpan FirstBuildWait = TimeSpan.FromSeconds(10);
 
     internal static string? FindProject(string? xamlPath)
     {

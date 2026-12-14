@@ -106,6 +106,18 @@ namespace WinUIXamlPreview.UI
             return p;
         }
 
+        /// <summary>Take the newest parked surface (from any document) that <paramref name="usable"/> accepts.</summary>
+        public static ParkedSurface? TryTakeAny(Func<ParkedSurface, bool> usable)
+        {
+            var p = _lot.TryTakeAny(usable);
+            if (p != null)
+            {
+                Release(p);
+            }
+
+            return p;
+        }
+
         /// <summary>Disposes every parked surface (integration tests: no surface carries over between tests).</summary>
         internal static void ReleaseAll()
         {

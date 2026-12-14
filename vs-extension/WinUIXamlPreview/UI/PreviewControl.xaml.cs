@@ -206,6 +206,7 @@ namespace WinUIXamlPreview.UI
         // up and tell the toolbar to refresh its labels. Deferred to the dispatcher so the preview that made
         // the change has finished applying it first; theme and sample-data re-renders wait until visible.
 
+        private static readonly TimeSpan SurfaceStartTimeout = TimeSpan.FromSeconds(45);
         private bool _appliedDesignMode = PreviewOptions.DesignMode;
         private HostResolutionMode _appliedHostMode = PreviewOptions.HostMode;
         private double _appliedCanvasWidth = PreviewOptions.CanvasWidth;
@@ -876,7 +877,7 @@ namespace WinUIXamlPreview.UI
                 {
                     try
                     {
-                        ready = await client.StartAsync(TimeSpan.FromSeconds(25));
+                        ready = await client.StartAsync(SurfaceStartTimeout);
                         if (_disposed || !ReferenceEquals(_client, client))
                         {
                             try { client.Dispose(); } catch { }
@@ -906,10 +907,13 @@ namespace WinUIXamlPreview.UI
 
                         var failedVer = plan?.TargetVersion;
                         var failedProj = plan?.TargetProject ?? _activeProject;
+                        var isTimeout = matchedEx is TimeoutException;
                         Log.Write($"Matched host failed to start ({matchedEx.Message}); falling back to bundled {MatchedHostResolver.BundledVersion}.");
-                        TelemetryFullFidelityBuild("matched", "start-failed", failedVer, startSw);
-                        if (!string.IsNullOrEmpty(failedVer))
+                        TelemetryFullFidelityBuild("matched", isTimeout ? "start-timeout" : "start-failed", failedVer, startSw);
+                        if (!isTimeout && !string.IsNullOrEmpty(failedVer))
                         {
+                            // A startup timeout under CPU/modal-dialog load is transient; don't lock the entire
+                            // VS session onto the bundled host when the matched host itself isn't broken.
                             FailedHostVersions.Add(failedVer!, failedProj);
                         }
                         try { client.Dispose(); } catch { }
@@ -930,7 +934,7 @@ namespace WinUIXamlPreview.UI
                         AttachClient(client);
                         _client = client;
                         _session.OnNewActiveClient();
-                        ready = await client.StartAsync(TimeSpan.FromSeconds(25));
+                        ready = await client.StartAsync(SurfaceStartTimeout);
                         if (_disposed || !ReferenceEquals(_client, client))
                         {
                             return;
@@ -939,7 +943,7 @@ namespace WinUIXamlPreview.UI
                 }
                 else
                 {
-                    ready = await client.StartAsync(TimeSpan.FromSeconds(25));
+                    ready = await client.StartAsync(SurfaceStartTimeout);
                     if (_disposed || !ReferenceEquals(_client, client))
                     {
                         return;
@@ -1548,7 +1552,7 @@ namespace WinUIXamlPreview.UI
                 try
                 {
                     spare = new SurfaceClient(exe, dll, Log.Write, appx, theme, userPri: userPri) { SampleData = PreviewOptions.DesignTimeData, DocumentPathSource = () => _currentPath ?? _pinnedPath };
-                    await spare.StartAsync(TimeSpan.FromSeconds(25));
+                    await spare.StartAsync(SurfaceStartTimeout);
                 }
                 catch (Exception ex)
                 {
@@ -2991,9 +2995,10 @@ namespace WinUIXamlPreview.UI
         }
 
         /// <summary>
-        /// Adopt a parked surface for <paramref name="path"/> when it was launched for the same project and still
-        /// matches the current settings: re-host its window, restore its render state, and catch it up on any edit
-        /// made in between. False (nothing changed) when there is none; the caller then cold-starts.
+        /// Adopt a parked surface when it was launched for the same project and still matches the current
+        /// host/assembly/settings. Exact-document matches re-host their rendered window immediately; same-project
+        /// matches from another XAML tab reuse the warm process and re-host the new page via <c>EnterNative</c>,
+        /// avoiding a cold <c>Surface.exe</c> launch on tab switches.
         /// </summary>
         private bool TryAdoptParked(string path, string xaml, string? userDll, string? userAppXaml, HostSelection? plan)
         {
@@ -3005,17 +3010,28 @@ namespace WinUIXamlPreview.UI
             double cw = PreviewOptions.CanvasWidth, ch = PreviewOptions.CanvasHeight;
 
             var wantsMatched = plan != null && (plan.Fidelity == HostFidelity.Matched || plan.Upgrade == HostUpgradeKind.Assemble);
-            var p = SurfaceParking.TryTake(path, c =>
+            var dllStamp = ParkedSurface.DllStamp(userDll);
+            var targetProject = plan?.TargetProject;
+
+            bool BaseUsable(ParkedSurface c) =>
                 !c.Client.IsFaulted && NativeMethods.IsWindow(c.Hwnd)
                 && string.Equals(c.UserDll, userDll, StringComparison.OrdinalIgnoreCase)
-                && c.UserDllWriteTime == ParkedSurface.DllStamp(userDll)
+                && c.UserDllWriteTime == dllStamp
                 && string.Equals(c.UserAppXaml, userAppXaml, StringComparison.OrdinalIgnoreCase)
-                && c.SampleData == sample && c.DesignMode == design
+                && string.Equals(c.Project, targetProject, StringComparison.OrdinalIgnoreCase)
                 && c.CanvasWidth == cw && c.CanvasHeight == ch
                 && Math.Abs(c.DpiScale - dpi) < 0.01
                 && (wantsMatched
                     ? (plan!.Fidelity == HostFidelity.Matched && string.Equals(c.UserPri, plan.UserPri, StringComparison.OrdinalIgnoreCase))
-                    : c.UserPri == null));
+                    : c.UserPri == null);
+
+            bool sameDocument = true;
+            var p = SurfaceParking.TryTake(path, c => BaseUsable(c) && c.SampleData == sample && c.DesignMode == design);
+            if (p == null)
+            {
+                sameDocument = false;
+                p = SurfaceParking.TryTakeAny(BaseUsable);
+            }
             if (p == null)
             {
                 return false;
@@ -3031,41 +3047,67 @@ namespace WinUIXamlPreview.UI
                 _activeProject = p.Project;
                 _activeTheme = theme;
                 _activeUserPri = p.UserPri;
+                _appliedDesignMode = design;
+                _appliedCanvasWidth = cw;
+                _appliedCanvasHeight = ch;
                 _session.OnNewDocument();
                 _heldError = null;
+                client.SampleData = sample;
                 client.DocumentPathSource = () => _currentPath ?? _pinnedPath;
                 AttachClient(client);
                 _client = client;
                 _session.OnNewActiveClient();
+                if (p.DesignMode != design)
+                {
+                    client.SetMode(design);
+                }
                 if (!string.Equals(p.Theme, theme, StringComparison.Ordinal))
                 {
                     client.SetTheme(theme);
                 }
                 _nativeSupported = true;
-                _lastView = p.View;
-                _contentPropMap = p.ContentPropMap;
-                _lastHosted = p.LastHosted;
 
-                HostNativeWindow(client, p.Hwnd, Math.Max(1, p.PixelWidth), Math.Max(1, p.PixelHeight));
-                _hasNative = true;
-                PerfEnd("adopted");
-                OnRenderSucceeded();
-                HideStatus();
-                if (p.LastHosted is { } hint)
+                if (sameDocument)
                 {
-                    UpdateBuildHint(hint.MissingKeys, hint.UnmappedTypes, hint.DesignValuesSkipped, hint.PlaceholderTypes, hint.PlaceholderReasons);
-                    UpdateNewerTypesNote(hint.NewerTypes);
+                    _lastView = p.View;
+                    _contentPropMap = p.ContentPropMap;
+                    _lastHosted = p.LastHosted;
+
+                    HostNativeWindow(client, p.Hwnd, Math.Max(1, p.PixelWidth), Math.Max(1, p.PixelHeight));
+                    _hasNative = true;
+                    PerfEnd("adopted");
+                    OnRenderSucceeded();
+                    HideStatus();
+                    if (p.LastHosted is { } hint)
+                    {
+                        UpdateBuildHint(hint.MissingKeys, hint.UnmappedTypes, hint.DesignValuesSkipped, hint.PlaceholderTypes, hint.PlaceholderReasons);
+                        UpdateNewerTypesNote(hint.NewerTypes);
+                    }
+
+                    try { ContentPropMapChanged?.Invoke(); }
+                    catch (Exception ex) { Log.Write("ContentPropMapChanged handler failed: " + ex.Message); }
+
+                    Log.Write($"Adopted the parked surface for '{path}' (pid={client.ProcessId}); no restart needed.");
+
+                    // The document changed while the surface was parked (e.g. a dock switch discarded unsaved edits).
+                    if (!string.Equals(p.Xaml, xaml, StringComparison.Ordinal))
+                    {
+                        ReloadCurrent();
+                    }
                 }
-
-                try { ContentPropMapChanged?.Invoke(); }
-                catch (Exception ex) { Log.Write("ContentPropMapChanged handler failed: " + ex.Message); }
-
-                Log.Write($"Adopted the parked surface for '{path}' (pid={client.ProcessId}); no restart needed.");
-
-                // The document changed while the surface was parked (e.g. a dock switch discarded unsaved edits).
-                if (!string.Equals(p.Xaml, xaml, StringComparison.Ordinal))
+                else
                 {
-                    ReloadCurrent();
+                    // Cross-tab adoption within the same project: keep the previous page off-screen until the new
+                    // document finishes rendering so stale pixels never flash, and start with fresh fit-to-view.
+                    _hasNative = false;
+                    _lastView = null;
+                    _contentPropMap = null;
+                    _lastHosted = null;
+                    SetStatus("Hosting native surface…", spinner: true, detail: Path.GetFileName(path));
+                    var (paneW, paneH) = GetPanePixelSize(0, 0);
+                    client.EnterNative(xaml, 0, 0, 1.0, paneW, paneH, view: null);
+                    ArmLoadWatchdog(client);
+                    Log.Write($"Adopted warm same-project surface from '{p.Path}' for '{path}' (pid={client.ProcessId}); re-hosting without process restart.");
                 }
 
                 _fidelityPlan = p.UserPri == null ? plan : null;

@@ -58,6 +58,22 @@ namespace WinUIXamlPreview.UI
             return null;
         }
 
+        /// <summary>Remove and return the newest parked entry (under any key) accepted by <paramref name="usable"/>.</summary>
+        public T? TryTakeAny(Func<T, bool> usable)
+        {
+            for (int i = _items.Count - 1; i >= 0; i--)
+            {
+                if (usable(_items[i].Value))
+                {
+                    var item = _items[i].Value;
+                    _items.RemoveAt(i);
+                    return item;
+                }
+            }
+
+            return null;
+        }
+
         /// <summary>Remove a specific entry (expired or died while parked). False if it was already gone.</summary>
         public bool Remove(T item)
         {

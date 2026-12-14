@@ -29,6 +29,14 @@ internal static partial class Program
             Check("remove: present", lot.Remove("b1"));
             Check("remove: already gone", !lot.Remove("b1"));
             Eq("clear: returns the rest", 1, lot.Clear().Count);
+
+            // Cross-tab adoption: TryTakeAny picks the newest usable entry across keys.
+            lot.Park(@"C:\a.xaml", "proj1-old");
+            lot.Park(@"C:\b.xaml", "proj1-new");
+            Eq("takeAny: rejected stays parked", null, lot.TryTakeAny(_ => false));
+            Eq("takeAny: newest matching entry wins", "proj1-new", lot.TryTakeAny(v => v.StartsWith("proj1")));
+            Eq("takeAny: next matching entry", "proj1-old", lot.TryTakeAny(v => v.StartsWith("proj1")));
+            Eq("takeAny: empty returns null", null, lot.TryTakeAny(_ => true));
         }
 
         // ---- spare warming / staleness ----
