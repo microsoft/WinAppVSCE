@@ -383,6 +383,7 @@ internal sealed class PreviewSurface
         if (_detached) { return; }
         _detached = true;
         _fitPending = false;
+        WatchSelectedSize(null);
         if (_viewStateTimer != null)
         {
             _viewStateTimer.Stop();

@@ -2163,6 +2163,7 @@ namespace WinUIXamlPreview.UI
 
         // A bundled-host render error held back while a full-fidelity upgrade was in flight (see OnError).
         private (string Display, string? RawMessage, int? Line, int? Column)? _heldError;
+        private bool _hasActiveError;
 
         /// <summary>The upgrade ended without a matched host: show the held error after all. UI thread.</summary>
         private void ReleaseHeldError()
@@ -2844,12 +2845,14 @@ namespace WinUIXamlPreview.UI
                 actionText = $"Go to line {targetLine}";
                 tip = $"{text}\nClick to jump to line {targetLine}, col {targetCol}.";
             }
+            _hasActiveError = true;
             _messageBar.Show(BannerSeverity.Error, "XAML error", text + "  (showing the last successful render)",
                 actionText: actionText, onAction: jump, onTextClick: jump, textToolTip: tip);
         }
 
         private void HideMessageBar()
         {
+            _hasActiveError = false;
             _messageBar.Hide();
         }
 
@@ -3054,6 +3057,7 @@ namespace WinUIXamlPreview.UI
                 View = _lastView,
                 ContentPropMap = _contentPropMap,
                 LastHosted = _lastHosted,
+                HasActiveError = _hasActiveError || _heldError != null,
             };
         }
 
@@ -3167,8 +3171,9 @@ namespace WinUIXamlPreview.UI
 
                     Log.Write($"Adopted the parked surface for '{path}' (pid={client.ProcessId}); no restart needed.");
 
-                    // The document changed while the surface was parked (e.g. a dock switch discarded unsaved edits).
-                    if (!string.Equals(p.Xaml, xaml, StringComparison.Ordinal))
+                    // Re-render if the document changed while parked, or if the parked view had an active XAML
+                    // error banner (HideStatus cleared it above so we must re-validate the unchanged broken XAML).
+                    if (p.HasActiveError || !string.Equals(p.Xaml, xaml, StringComparison.Ordinal))
                     {
                         ReloadCurrent();
                     }

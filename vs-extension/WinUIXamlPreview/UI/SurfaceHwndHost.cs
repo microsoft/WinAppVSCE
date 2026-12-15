@@ -152,39 +152,49 @@ namespace WinUIXamlPreview.UI
 
         protected override HandleRef BuildWindowCore(HandleRef hwndParent)
         {
-            // Mixed-mode DPI hosting so a PerMonitorV2 WinUI child composes crisply inside VS's host.
-            NativeMethods.SetThreadDpiHostingBehavior(NativeMethods.DPI_HOSTING_BEHAVIOR.MIXED);
-
-            // HwndHost.BuildWindow throws (and that exception takes down devenv) unless we return a live child of
-            // hwndParent. WPF defers the build while the host is collapsed, so by the time it runs the surface may
-            // have been retired (MarkSurfaceDead after a spare promotion) or its process may have exited. Either
-            // way the replacement surface (or crash recovery) re-hosts into a new SurfaceHwndHost.
-            if (!_surfaceAlive || _surfaceHwnd == IntPtr.Zero || !NativeMethods.IsWindow(_surfaceHwnd))
+            // Mixed-mode DPI hosting so a PerMonitorV2 WinUI child composes crisply inside VS's host;
+            // restore VS's UI-thread behavior once reparenting completes.
+            var previousDpiBehavior = NativeMethods.SetThreadDpiHostingBehavior(NativeMethods.DPI_HOSTING_BEHAVIOR.MIXED);
+            try
             {
-                return BuildPlaceholder(hwndParent, "surface already retired or gone");
+                // HwndHost.BuildWindow throws (and that exception takes down devenv) unless we return a live child of
+                // hwndParent. WPF defers the build while the host is collapsed, so by the time it runs the surface may
+                // have been retired (MarkSurfaceDead after a spare promotion) or its process may have exited. Either
+                // way the replacement surface (or crash recovery) re-hosts into a new SurfaceHwndHost.
+                if (!_surfaceAlive || _surfaceHwnd == IntPtr.Zero || !NativeMethods.IsWindow(_surfaceHwnd))
+                {
+                    return BuildPlaceholder(hwndParent, "surface already retired or gone");
+                }
+
+                // Turn the surface's top-level window into a borderless child of the tool window.
+                long style = NativeMethods.GetWindowLongPtr(_surfaceHwnd, NativeMethods.GWL_STYLE).ToInt64();
+                style &= ~(NativeMethods.WS_POPUP | NativeMethods.WS_CAPTION | NativeMethods.WS_THICKFRAME |
+                           NativeMethods.WS_MINIMIZEBOX | NativeMethods.WS_MAXIMIZEBOX | NativeMethods.WS_SYSMENU);
+                style |= NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE;
+                NativeMethods.SetWindowLongPtr(_surfaceHwnd, NativeMethods.GWL_STYLE, new IntPtr(style));
+
+                NativeMethods.SetParent(_surfaceHwnd, hwndParent.Handle);
+                if (NativeMethods.GetParent(_surfaceHwnd) != hwndParent.Handle)
+                {
+                    return BuildPlaceholder(hwndParent, "SetParent failed");
+                }
+
+                // Place the child where the holder actually is BEFORE showing it. hwndParent is the VS (main or
+                // floating) window's HwndSource, so (0,0) is VS's top-left corner: the child would flash there until
+                // WPF's first layout pass moved it into the pane (visible on every new HWND, e.g. a theme swap).
+                var (x, y) = GetInitialChildOrigin();
+                NativeMethods.MoveWindow(_surfaceHwnd, x, y, _pixelW, _pixelH, true);
+                NativeMethods.ShowWindow(_surfaceHwnd, NativeMethods.SW_SHOWNA);
+                HookParent(hwndParent.Handle);
+                return new HandleRef(this, _surfaceHwnd);
             }
-
-            // Turn the surface's top-level window into a borderless child of the tool window.
-            long style = NativeMethods.GetWindowLongPtr(_surfaceHwnd, NativeMethods.GWL_STYLE).ToInt64();
-            style &= ~(NativeMethods.WS_POPUP | NativeMethods.WS_CAPTION | NativeMethods.WS_THICKFRAME |
-                       NativeMethods.WS_MINIMIZEBOX | NativeMethods.WS_MAXIMIZEBOX | NativeMethods.WS_SYSMENU);
-            style |= NativeMethods.WS_CHILD | NativeMethods.WS_VISIBLE;
-            NativeMethods.SetWindowLongPtr(_surfaceHwnd, NativeMethods.GWL_STYLE, new IntPtr(style));
-
-            NativeMethods.SetParent(_surfaceHwnd, hwndParent.Handle);
-            if (NativeMethods.GetParent(_surfaceHwnd) != hwndParent.Handle)
+            finally
             {
-                return BuildPlaceholder(hwndParent, "SetParent failed");
+                if (previousDpiBehavior != NativeMethods.DPI_HOSTING_BEHAVIOR.INVALID)
+                {
+                    NativeMethods.SetThreadDpiHostingBehavior(previousDpiBehavior);
+                }
             }
-
-            // Place the child where the holder actually is BEFORE showing it. hwndParent is the VS (main or
-            // floating) window's HwndSource, so (0,0) is VS's top-left corner: the child would flash there until
-            // WPF's first layout pass moved it into the pane (visible on every new HWND, e.g. a theme swap).
-            var (x, y) = GetInitialChildOrigin();
-            NativeMethods.MoveWindow(_surfaceHwnd, x, y, _pixelW, _pixelH, true);
-            NativeMethods.ShowWindow(_surfaceHwnd, NativeMethods.SW_SHOWNA);
-            HookParent(hwndParent.Handle);
-            return new HandleRef(this, _surfaceHwnd);
         }
 
         // ---- IDE shortcuts typed while the preview has focus (BB VS1) ----------

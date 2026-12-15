@@ -329,5 +329,69 @@ internal static partial class Program
             !secPlan.TrustedToolFolders.Any(f => string.Equals(f, secOutsideCache, StringComparison.OrdinalIgnoreCase))
             && !secPlan.TrustedToolFolders.Any(f => string.Equals(f, secEvilCache, StringComparison.OrdinalIgnoreCase)));
         Check("Security TryPlan drops escaping third-party PRI path", secPlan.ThirdPartyPris.Count == 0);
+
+        // Concurrent in-flight cancellation isolation: cancelling the first caller must not abort a second waiter.
+        var cancelPlanned = ThinHostAssembler.TryPlan(
+            csproj, "2.7.0", engineDir, "stamp-cancel-iso", rid,
+            out var cancelPlan, out var cancelReason, cacheRootOverride: cacheRoot);
+        Check("Cancel-isolation TryPlan succeeds", cancelPlanned && cancelPlan != null, cancelReason);
+        var startedFlag = Path.Combine(dir, "mt-started.flag");
+        var releaseFlag = Path.Combine(dir, "mt-release.flag");
+        var gatedMtStub = Path.Combine(dir, "mt-gated.cmd");
+        File.WriteAllText(gatedMtStub,
+            "@echo off\r\n" +
+            $"echo started>\"{startedFlag}\"\r\n" +
+            ":wait\r\n" +
+            $"if exist \"{releaseFlag}\" goto run\r\n" +
+            "ping -n 1 -w 50 127.0.0.1 >nul\r\n" +
+            "goto wait\r\n" +
+            ":run\r\n" +
+            "for %%A in (%*) do (\r\n" +
+            "  echo %%~A | findstr /b \"-out:\" >nul && (\r\n" +
+            "    set \"arg=%%~A\"\r\n" +
+            "    call echo merged>\"%%arg:~5%%\"\r\n" +
+            "  )\r\n" +
+            ")\r\n" +
+            "exit /b 0\r\n");
+
+        using (var cts1 = new System.Threading.CancellationTokenSource())
+        using (var cts2 = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15)))
+        {
+            try
+            {
+                var t1 = ThinHostAssembler.EnsureAssembledAsync(
+                    cancelPlan!, _ => { }, mtExeOverride: gatedMtStub, makePriExeOverride: priStub, cancellation: cts1.Token);
+                var spinSw = System.Diagnostics.Stopwatch.StartNew();
+                while (!File.Exists(startedFlag) && spinSw.Elapsed < TimeSpan.FromSeconds(5))
+                {
+                    System.Threading.Thread.Sleep(25);
+                }
+                Check("Cancel-isolation: first caller entered mt stub", File.Exists(startedFlag));
+
+                var t2 = ThinHostAssembler.EnsureAssembledAsync(
+                    cancelPlan!, _ => { }, mtExeOverride: gatedMtStub, makePriExeOverride: priStub, cancellation: cts2.Token);
+                cts1.Cancel();
+
+                bool t1Canceled = false;
+                try
+                {
+                    t1.GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    t1Canceled = true;
+                }
+                Check("Cancel-isolation: first caller observed cancellation", t1Canceled);
+
+                File.WriteAllText(releaseFlag, "go");
+                var res2 = t2.GetAwaiter().GetResult();
+                Check("Cancel-isolation: second caller still succeeded after first canceled",
+                    res2.Success && ThinHostAssembler.IsCached(cancelPlan!), res2.FallbackReason);
+            }
+            finally
+            {
+                try { File.WriteAllText(releaseFlag, "go"); } catch { }
+            }
+        }
     }
 }

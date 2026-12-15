@@ -486,15 +486,24 @@ namespace WinUIXamlPreview.Protocol
             }
 
             _connecting = true;
-            var token = _lifetimeCts.Token;
+            CancellationToken token;
+            try
+            {
+                token = _lifetimeCts.Token;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
             _ = Task.Run(async () =>
             {
                 var tcp = new TcpClient();
                 // net472 TcpClient.ConnectAsync has no CancellationToken overload; closing the socket
                 // from the token callback aborts a hung connect the instant we fault or dispose (T2).
-                using var reg = token.Register(() => { try { tcp.Close(); } catch { } });
                 try
                 {
+                    using var reg = token.Register(() => { try { tcp.Close(); } catch { } });
                     await tcp.ConnectAsync("127.0.0.1", port).ConfigureAwait(false);
                     _tcp = tcp;
                     _stream = tcp.GetStream();
@@ -504,11 +513,13 @@ namespace WinUIXamlPreview.Protocol
                 }
                 catch (Exception ex)
                 {
-                    if (token.IsCancellationRequested)
+                    if (_disposed || token.IsCancellationRequested)
                     {
+                        try { tcp.Close(); } catch { }
                         return; // Intentional teardown aborted the connect; Fault already ran (or Dispose owns it).
                     }
 
+                    try { tcp.Close(); } catch { }
                     Fault($"Surface connection failed: {ex.Message}", ex);
                 }
             });
@@ -578,7 +589,7 @@ namespace WinUIXamlPreview.Protocol
             switch (type)
             {
                 case "Ready":
-                    _timeoutCts?.Cancel();
+                    try { _timeoutCts?.Cancel(); } catch (ObjectDisposedException) { }
                     if (_startSw != null)
                     {
                         _log($"PERF client.ready ms={_startSw.ElapsedMilliseconds} spawnAt={_spawnMs} privateRun={(_privateRun != null ? "yes" : "no")}");
@@ -932,7 +943,7 @@ namespace WinUIXamlPreview.Protocol
                 return;
             }
 
-            _timeoutCts?.Cancel();
+            try { _timeoutCts?.Cancel(); } catch (ObjectDisposedException) { }
             IsProtocolMismatch = true;
             Fault(reason, new SurfaceProtocolException(reason));
         }

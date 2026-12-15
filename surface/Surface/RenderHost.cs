@@ -1492,7 +1492,7 @@ internal sealed class RenderHost
     /// </summary>
     private static async Task<byte[]> EncodePngAsync(byte[] bgraPixels, int width, int height)
     {
-        var stream = new InMemoryRandomAccessStream();
+        using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
         encoder.SetPixelData(
             BitmapPixelFormat.Bgra8,
@@ -1506,7 +1506,8 @@ internal sealed class RenderHost
         await encoder.FlushAsync();
 
         var size = (uint)stream.Size;
-        var reader = new DataReader(stream.GetInputStreamAt(0));
+        using var input = stream.GetInputStreamAt(0);
+        using var reader = new DataReader(input);
         await reader.LoadAsync(size);
         var outBytes = new byte[size];
         reader.ReadBytes(outBytes);

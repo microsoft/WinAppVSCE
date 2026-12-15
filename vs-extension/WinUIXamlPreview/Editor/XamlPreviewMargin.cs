@@ -921,15 +921,39 @@ namespace WinUIXamlPreview.Editor
             {
                 if (!_margin._disposed
                     && pguidCmdGroup == VSConstants.GUID_VSStandardCommandSet97
-                    && prgCmds != null)
+                    && prgCmds != null
+                    && cCmds > 0)
                 {
+                    bool matched = false;
+                    bool hasOther = false;
                     for (int i = 0; i < cCmds; i++)
                     {
                         if (prgCmds[i].cmdID == (uint)VSConstants.VSStd97CmdID.ViewForm)
                         {
-                            prgCmds[i].cmdf = (uint)(OLECMDF.OLECMDF_SUPPORTED | OLECMDF.OLECMDF_ENABLED);
-                            return VSConstants.S_OK;
+                            matched = true;
                         }
+                        else
+                        {
+                            hasOther = true;
+                        }
+                    }
+
+                    if (matched)
+                    {
+                        if (hasOther && _next != null)
+                        {
+                            _next.QueryStatus(ref pguidCmdGroup, cCmds, prgCmds, pCmdText);
+                        }
+
+                        for (int i = 0; i < cCmds; i++)
+                        {
+                            if (prgCmds[i].cmdID == (uint)VSConstants.VSStd97CmdID.ViewForm)
+                            {
+                                prgCmds[i].cmdf = (uint)(OLECMDF.OLECMDF_SUPPORTED | OLECMDF.OLECMDF_ENABLED);
+                            }
+                        }
+
+                        return VSConstants.S_OK;
                     }
                 }
 

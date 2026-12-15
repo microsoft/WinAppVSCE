@@ -49,6 +49,7 @@ namespace WinUIXamlPreview.UI
         public ViewMsg? View { get; set; }
         public IReadOnlyDictionary<string, string>? ContentPropMap { get; set; }
         public HwndMsg? LastHosted { get; set; }
+        public bool HasActiveError { get; set; }
 
         internal DispatcherTimer? Expiry;
         internal Action<string>? ClosedHandler;

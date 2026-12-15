@@ -138,9 +138,17 @@ namespace WinUIXamlPreview.Protocol
             "Microsoft.Windows.Widgets.dll",
         };
 
+        private sealed class InFlightEntry
+        {
+            public readonly CancellationTokenSource Cts = new CancellationTokenSource();
+            public Task<ThinHostResult> Task = null!;
+            public int Waiters;
+            public bool Completed;
+        }
+
         private static readonly object InFlightGate = new object();
-        private static readonly Dictionary<string, Task<ThinHostResult>> InFlight =
-            new Dictionary<string, Task<ThinHostResult>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, InFlightEntry> InFlight =
+            new Dictionary<string, InFlightEntry>(StringComparer.OrdinalIgnoreCase);
 
         private const string DefaultAppManifest =
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
@@ -401,30 +409,90 @@ namespace WinUIXamlPreview.Protocol
             int maxCacheEntries,
             CancellationToken cancellation)
         {
+            if (cancellation.IsCancellationRequested)
+            {
+                return Task.FromCanceled<ThinHostResult>(cancellation);
+            }
+
+            InFlightEntry entry;
             lock (InFlightGate)
             {
-                if (InFlight.TryGetValue(plan.CacheKey, out var existing))
+                if (InFlight.TryGetValue(plan.CacheKey, out var existing)
+                    && !existing.Completed
+                    && !existing.Cts.IsCancellationRequested)
                 {
-                    return existing;
+                    existing.Waiters++;
+                    entry = existing;
+                }
+                else
+                {
+                    entry = new InFlightEntry { Waiters = 1 };
+                    var sharedToken = entry.Cts.Token;
+                    entry.Task = Task.Run(
+                        () => AssembleCore(plan, log, appManifestPath, mtExeOverride, makePriExeOverride, maxCacheEntries, sharedToken),
+                        sharedToken);
+                    InFlight[plan.CacheKey] = entry;
+                    var captured = entry;
+                    _ = captured.Task.ContinueWith(
+                        _ =>
+                        {
+                            lock (InFlightGate)
+                            {
+                                captured.Completed = true;
+                                if (InFlight.TryGetValue(plan.CacheKey, out var current) && ReferenceEquals(current, captured))
+                                {
+                                    InFlight.Remove(plan.CacheKey);
+                                }
+                                try { captured.Cts.Dispose(); } catch { }
+                            }
+                        },
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
+            }
+
+            return AwaitWithCallerCancellationAsync(plan.CacheKey, entry, cancellation);
+        }
+
+        private static async Task<ThinHostResult> AwaitWithCallerCancellationAsync(
+            string cacheKey,
+            InFlightEntry entry,
+            CancellationToken cancellation)
+        {
+            try
+            {
+                if (!cancellation.CanBeCanceled)
+                {
+                    return await entry.Task.ConfigureAwait(false);
                 }
 
-                var task = Task.Run(() => AssembleCore(plan, log, appManifestPath, mtExeOverride, makePriExeOverride, maxCacheEntries, cancellation), cancellation);
-                InFlight[plan.CacheKey] = task;
-                _ = task.ContinueWith(
-                    completed =>
+                var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using (cancellation.Register(() => tcs.TrySetResult(true)))
+                {
+                    var winner = await Task.WhenAny(entry.Task, tcs.Task).ConfigureAwait(false);
+                    if (!ReferenceEquals(winner, entry.Task))
                     {
-                        lock (InFlightGate)
+                        cancellation.ThrowIfCancellationRequested();
+                    }
+                }
+
+                return await entry.Task.ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (InFlightGate)
+                {
+                    entry.Waiters--;
+                    if (entry.Waiters <= 0 && !entry.Completed)
+                    {
+                        if (InFlight.TryGetValue(cacheKey, out var current) && ReferenceEquals(current, entry))
                         {
-                            if (InFlight.TryGetValue(plan.CacheKey, out var current) && ReferenceEquals(current, completed))
-                            {
-                                InFlight.Remove(plan.CacheKey);
-                            }
+                            InFlight.Remove(cacheKey);
                         }
-                    },
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
-                return task;
+                        try { entry.Cts.Cancel(); } catch (ObjectDisposedException) { }
+                    }
+                }
             }
         }
 
