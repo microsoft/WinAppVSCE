@@ -647,12 +647,12 @@ namespace WinUIXamlPreview.UI
                 return;
             }
 
-            if (IsCurrent(path) && _client != null)
+            if (IsCurrent(path) && _client != null && !_client.IsFaulted)
             {
                 return;
             }
 
-            if (_client != null && IsCurrent(_pendingRenameFrom) && string.Equals(path, _pendingRenameTo, StringComparison.OrdinalIgnoreCase))
+            if (_client != null && !_client.IsFaulted && IsCurrent(_pendingRenameFrom) && string.Equals(path, _pendingRenameTo, StringComparison.OrdinalIgnoreCase))
             {
                 return; // the in-flight rename of the current preview decides whether to keep or restart it
             }
@@ -1104,11 +1104,11 @@ namespace WinUIXamlPreview.UI
                 return;
             }
 
-            if (_client != null && IsCurrent(path) && _outputWatcher?.HasChanged == true)
+            if (_client != null && !_client.IsFaulted && IsCurrent(path) && _outputWatcher?.HasChanged == true)
             {
                 RestartForProjectChange(path!, assetsChanged: true);
             }
-            else if (_client != null && IsCurrent(path))
+            else if (_client != null && !_client.IsFaulted && IsCurrent(path))
             {
                 ReloadCurrent();
             }
@@ -1507,6 +1507,12 @@ namespace WinUIXamlPreview.UI
         {
             if (_disposed || _client == null || _currentPath == null)
             {
+                return;
+            }
+
+            if (_client.IsFaulted)
+            {
+                Reload(caller);
                 return;
             }
 
@@ -2595,6 +2601,7 @@ namespace WinUIXamlPreview.UI
                 if (action == ActiveDeathAction.ProtocolMismatch)
                 {
                     TelemetrySurfaceCrashed(reason, action, usedSpare: false, hadRender);
+                    DisposeClient();
                     ShowProtocolMismatch(reason);
                     return;
                 }
@@ -2608,6 +2615,7 @@ namespace WinUIXamlPreview.UI
                     TelemetrySurfaceCrashed(reason, action, usedSpare: false, hadRender);
                     Log.Write($"Surface ended by the page's code ({source.FatalCause}" +
                         (source.FatalControl != null ? $", in {source.FatalControl}" : "") + "); not restarting.");
+                    DisposeClient();
                     ShowReconnectBanner(PreviewErrorText.AppFatalDetail(source.FatalCause, source.FatalControl), PreviewErrorText.AppFatalTitle);
                     return;
                 }
@@ -2644,6 +2652,7 @@ namespace WinUIXamlPreview.UI
                 }
 
                 TelemetrySurfaceCrashed(reason, action, usedSpare: false, hadRender);
+                DisposeClient();
                 ShowReconnectBanner(PreviewErrorText.DisconnectedDetail(restarts.Exhausted, restarts.Deaths));
             });
         }
@@ -2960,6 +2969,7 @@ namespace WinUIXamlPreview.UI
             _hasNative = false;
             if (host != null)
             {
+                host.ForwardedKey -= OnSurfaceForwardedKey;
                 // When the surface process is (about to be) killed, mark the handle dead so the host's
                 // DestroyWindowCore does NOT reparent it back to the desktop (which would flash on screen).
                 if (surfaceDead)
@@ -3081,10 +3091,12 @@ namespace WinUIXamlPreview.UI
 
             bool sameDocument = true;
             var p = SurfaceParking.TryTake(path, c => BaseUsable(c) && c.SampleData == sample && c.DesignMode == design);
-            if (p == null)
+            if (p == null && !_session.IsRisky(path))
             {
+                // Plan §36: never adopt an already-used surface for a risky document (or from a risky
+                // document's process), because a 2nd render in the same process can fail-fast WinUI.
                 sameDocument = false;
-                p = SurfaceParking.TryTakeAny(BaseUsable);
+                p = SurfaceParking.TryTakeAny(c => BaseUsable(c) && !_session.IsRisky(c.Path));
             }
             if (p == null)
             {
@@ -3111,7 +3123,14 @@ namespace WinUIXamlPreview.UI
                 client.DocumentPathSource = () => _currentPath ?? _pinnedPath;
                 AttachClient(client);
                 _client = client;
-                _session.OnNewActiveClient();
+                if (sameDocument)
+                {
+                    _session.OnNewActiveClient();
+                }
+                else
+                {
+                    _session.OnCrossTabAdopted();
+                }
                 if (p.DesignMode != design)
                 {
                     client.SetMode(design);
@@ -3243,6 +3262,13 @@ namespace WinUIXamlPreview.UI
             }
 
             _disposed = true;
+            if (_tracker != null)
+            {
+                _tracker.ActiveDocumentChanged -= OnActiveDocumentChanged;
+                _tracker.ActiveDocumentSaved -= OnActiveDocumentSaved;
+                _tracker.DocumentRenamed -= OnTrackerDocumentRenamed;
+                _tracker = null;
+            }
             PreviewerSelection.Forget(SelectionDocument);
             PreviewPackageState.ErrorList?.Clear(SelectionDocument);
             SurfaceIdentity.FallbackRequested -= OnIdentityFallbackRequested;

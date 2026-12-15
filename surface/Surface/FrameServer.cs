@@ -485,9 +485,22 @@ internal sealed class FrameServer
                 // Return to frame-streaming mode: unmount + re-cloak the warm window off-screen.
                 App.Log("<- ExitNative — restoring off-screen frame mode");
                 _nativeMode = false;
-                bool ok = _uiDispatcher.TryEnqueue(() => _host.RestoreRenderWindowOffscreen());
+                var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                bool ok = _uiDispatcher.TryEnqueue(() =>
+                {
+                    try { _host.RestoreRenderWindowOffscreen(); }
+                    catch (Exception ex) { App.Log("ExitNative restore failed: " + ex.Message); }
+                    finally { tcs.TrySetResult(true); }
+                });
+                if (ok)
+                {
+                    tcs.Task.Wait(TimeSpan.FromSeconds(2));
+                }
+                else
+                {
+                    App.Log("ExitNative: UI dispatcher rejected the restore request.");
+                }
                 Send(new { type = "NativeExited" });
-                if (!ok) App.Log("ExitNative: UI dispatcher rejected the restore request.");
                 break;
             }
 

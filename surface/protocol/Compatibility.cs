@@ -23,6 +23,7 @@ internal static class Compatibility
         ["Hwnd"] = typeof(HwndMsg), ["NativeExited"] = typeof(NativeExitedMsg),
         ["Selected"] = typeof(SelectedMsg), ["ElementProps"] = typeof(ElementPropsMsg),
         ["ContentProps"] = typeof(ContentPropsMsg), ["View"] = typeof(ViewMsg),
+        ["CanvasSize"] = typeof(CanvasSizeMsg), ["ElementAction"] = typeof(ElementActionMsg),
     };
     private static int _assertions;
     private static JsonArray _fixtures = null!;
@@ -122,6 +123,8 @@ internal static class Compatibility
         client.ElementProps += Capture;
         client.ContentProps += Capture;
         client.View += Capture;
+        client.CanvasSize += Capture;
+        client.ElementAction += Capture;
         client.NativeExited += () => received.Add(new JsonObject { ["type"] = "NativeExited" });
         var dispatch = typeof(SurfaceClient).GetMethod("Dispatch", BindingFlags.Instance | BindingFlags.NonPublic)!;
         void Dispatch(string json) => dispatch.Invoke(client, new object[] { json });
@@ -338,15 +341,20 @@ internal static class Compatibility
         Equal(viewReplies[0], WireFixture("view"), "real View serializer");
         Emit("server", "view", viewReplies[0]);
 
+        host.RaiseCanvasSize(390.5, 844);
+        server.Write("{\"type\":\"Ping\"}");
+        var canvasReplies = server.ReadUntilPong();
+        Check(canvasReplies.Length == 1, "canvas-size request emits one CanvasSize message");
+        Equal(canvasReplies[0], WireFixture("canvas-size"), "real CanvasSize serializer");
+        Emit("server", "canvas-size", canvasReplies[0]);
+
         host.RaiseElementAction("openXaml", @"C:\App\Controls\Card.xaml");
         host.RaiseElementAction("properties", null);
         server.Write("{\"type\":\"Ping\"}");
         var actionReplies = server.ReadUntilPong();
         Check(actionReplies.Length == 2, "element actions emit ElementAction messages");
-        Check(actionReplies[0]["type"]!.GetValue<string>() == "ElementAction" &&
-              actionReplies[0]["action"]!.GetValue<string>() == "openXaml" &&
-              actionReplies[0]["path"]!.GetValue<string>() == @"C:\App\Controls\Card.xaml",
-            "openXaml ElementAction payload");
+        Equal(actionReplies[0], WireFixture("element-action"), "openXaml ElementAction payload");
+        Emit("server", "element-action", actionReplies[0]);
         Check(actionReplies[1]["type"]!.GetValue<string>() == "ElementAction" &&
               actionReplies[1]["action"]!.GetValue<string>() == "properties" &&
               actionReplies[1]["path"] == null,
@@ -371,7 +379,9 @@ internal static class Compatibility
         Check(host.Canvas == null, "either nonpositive canvas dimension clears both");
         var hosts = host.Hosts;
         Silent("{\"type\":\"SetTheme\",\"theme\":\"Dark\"}");
-        Check(host.Hosts == hosts && host.Renders == renders, "SetTheme is a compatibility no-op");
+        Check(host.Theme == "Dark" && host.Hosts == hosts && host.Renders == renders, "native SetTheme applies live in-process without rehost");
+        Silent("{\"type\":\"SetTheme\",\"theme\":\"Default\"}");
+        Check(host.Theme == "Default", "SetTheme preserves Default");
         One("{\"type\":\"LoadXaml\",\"xaml\":\"frame-even-when-native\"}");
         Check(host.LastRender == ("frame-even-when-native", 900d, 700d, 2d), "LoadXaml always frames, including native mode");
         Check(Request("{\"type\":\"UpdateXaml\",\"xaml\":\"still-native\"}").Length == 2, "LoadXaml does not clear native flag");
@@ -379,6 +389,8 @@ internal static class Compatibility
         Check(host.Restored, "ExitNative dispatches restoration");
         One("{\"type\":\"UpdateXaml\",\"xaml\":\"frame-again\"}");
         Check(host.LastRender == ("frame-again", 900d, 700d, 2d), "ExitNative resumes frames and native Resize persisted viewport");
+        Equal(One("{\"type\":\"SetTheme\",\"theme\":\"Light\"}"), WireFixture("frame"), "frame-mode SetTheme re-renders a Frame");
+        Check(host.Theme == "Light", "frame-mode SetTheme updates host theme");
         Silent("{\"type\":\"SetCanvasSize\",\"width\":400,\"height\":300}");
         Check(host.Canvas == (400d, 300d), "canvas override stored without frame reply");
 

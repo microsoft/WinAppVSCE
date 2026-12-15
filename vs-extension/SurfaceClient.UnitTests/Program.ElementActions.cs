@@ -61,6 +61,19 @@ internal static partial class Program
             string.Equals(foundSibling, siblingCard, StringComparison.OrdinalIgnoreCase),
             $"got={foundSibling}");
 
+        // Cache poisoning regression: inspecting a control's own .xaml must return null without
+        // poisoning the cache for a later lookup from another page in the same warm process.
+        CustomControlXamlLocator.ClearCache();
+        Check("self-document lookup returns null for AircraftCard.xaml",
+            CustomControlXamlLocator.Find(localCard, "App.Controls.AircraftCard", "AircraftCard") == null);
+        var foundAfterSelf = CustomControlXamlLocator.Find(pageXaml, "App.Controls.AircraftCard", "AircraftCard");
+        Check("subsequent lookup from MainPage.xaml still resolves AircraftCard.xaml",
+            string.Equals(foundAfterSelf, localCard, StringComparison.OrdinalIgnoreCase),
+            $"got={foundAfterSelf}");
+
+        Check("skips CommunityToolkit built-in types without scanning",
+            CustomControlXamlLocator.IsBuiltInType("CommunityToolkit.WinUI.Controls.SettingsCard"));
+
         Check("skips bin/ directory",
             CustomControlXamlLocator.Find(pageXaml, "App.Controls.OnlyInBin", "OnlyInBin") == null);
 

@@ -259,5 +259,75 @@ internal static partial class Program
         {
             Environment.SetEnvironmentVariable("WINUI_SURFACE_EXE", prevSurfaceEnv);
         }
+
+        // Security hardening: reject untrusted project.assets.json folders, traversal segments, and PRI escapes.
+        Check("IsSafePackageSegment: accepts valid package id and semver",
+            ThinHostAssembler.IsSafePackageSegment("Microsoft.WindowsAppSDK.WinUI")
+            && ThinHostAssembler.IsSafePackageSegment("2.7.0-preview.1"));
+        Check("IsSafePackageSegment: rejects traversal and separators",
+            !ThinHostAssembler.IsSafePackageSegment("..")
+            && !ThinHostAssembler.IsSafePackageSegment(".")
+            && !ThinHostAssembler.IsSafePackageSegment("../evil")
+            && !ThinHostAssembler.IsSafePackageSegment(@"a\b")
+            && !ThinHostAssembler.IsSafePackageSegment("C:evil"));
+
+        var secRepo = Path.Combine(dir, "sec-repo");
+        var secProj = Path.Combine(secRepo, "App");
+        var secEvilCache = Path.Combine(secRepo, "evil-nuget");
+        var secOutsideCache = Path.Combine(dir, "sec-outside-nuget");
+        Directory.CreateDirectory(Path.Combine(secRepo, ".git"));
+        Directory.CreateDirectory(Path.Combine(secProj, "obj"));
+        Directory.CreateDirectory(secEvilCache);
+        Directory.CreateDirectory(secOutsideCache);
+        Check("IsAllowedAssetsPackageFolder: rejects UNC path",
+            !ThinHostAssembler.IsAllowedAssetsPackageFolder(@"\\attacker\share\nuget", secRepo));
+        Check("IsAllowedAssetsPackageFolder: rejects relative path",
+            !ThinHostAssembler.IsAllowedAssetsPackageFolder(@"..\evil-nuget", secRepo));
+        Check("IsAllowedAssetsPackageFolder: rejects folder inside repo root",
+            !ThinHostAssembler.IsAllowedAssetsPackageFolder(secEvilCache, secRepo));
+        Check("IsAllowedAssetsPackageFolder: allows external local cache",
+            ThinHostAssembler.IsAllowedAssetsPackageFolder(secOutsideCache, secRepo));
+
+        // Populate a valid NuGet cache outside the repo, plus a malicious project.assets.json pointing at
+        // an in-repo cache and containing traversal package/PRI entries.
+        foreach (var comp in new[] { "Microsoft.WindowsAppSDK.Foundation", "Microsoft.WindowsAppSDK.InteractiveExperiences", "Microsoft.WindowsAppSDK.WinUI" })
+        {
+            var pkgDir = Path.Combine(secOutsideCache, comp.ToLowerInvariant(), "2.7.0");
+            Directory.CreateDirectory(Path.Combine(pkgDir, "runtimes-framework", rid, "native"));
+            File.Copy(frag, Path.Combine(pkgDir, "runtimes-framework", "package.appxfragment"), overwrite: true);
+        }
+        var escapedPri = Path.Combine(secOutsideCache, "escaped.pri");
+        File.WriteAllText(escapedPri, "escape-target");
+        var benignPkg = Path.Combine(secOutsideCache, "benign.pkg", "1.0.0");
+        Directory.CreateDirectory(benignPkg);
+
+        var secCsproj = Path.Combine(secProj, "App.csproj");
+        File.WriteAllText(secCsproj, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        File.WriteAllText(Path.Combine(secProj, "obj", "project.assets.json"), $$"""
+{
+  "packageFolders": {
+    "{{secEvilCache.Replace("\\", "\\\\")}}\\": {},
+    "\\\\attacker\\share\\": {},
+    "{{secOutsideCache.Replace("\\", "\\\\")}}\\": {}
+  },
+  "libraries": {
+    "Microsoft.WindowsAppSDK.Foundation/2.7.0": { "type": "package", "files": [] },
+    "Microsoft.WindowsAppSDK.InteractiveExperiences/2.7.0": { "type": "package", "files": [] },
+    "Microsoft.WindowsAppSDK.WinUI/2.7.0": { "type": "package", "files": [] },
+    "Benign.Pkg/1.0.0": { "type": "package", "files": ["../../escaped.pri"] },
+    "../Evil.Pkg/1.0.0": { "type": "package", "files": ["lib/net8.0/x.pri"] }
+  }
+}
+""");
+        var secPlanned = ThinHostAssembler.TryPlan(
+            secCsproj, "2.7.0", engineDir, "stamp-sec", rid, out var secPlan, out var secReason, cacheRootOverride: cacheRoot);
+        Check("Security TryPlan succeeds using external cache", secPlanned && secPlan != null, secReason);
+        Check("Security TryPlan drops in-repo and UNC packageFolders",
+            !secPlan!.PackageFolders.Any(f => string.Equals(f, secEvilCache, StringComparison.OrdinalIgnoreCase))
+            && !secPlan.PackageFolders.Any(f => f.StartsWith(@"\\", StringComparison.Ordinal)));
+        Check("Security TryPlan excludes project.assets.json folders from TrustedToolFolders",
+            !secPlan.TrustedToolFolders.Any(f => string.Equals(f, secOutsideCache, StringComparison.OrdinalIgnoreCase))
+            && !secPlan.TrustedToolFolders.Any(f => string.Equals(f, secEvilCache, StringComparison.OrdinalIgnoreCase)));
+        Check("Security TryPlan drops escaping third-party PRI path", secPlan.ThirdPartyPris.Count == 0);
     }
 }

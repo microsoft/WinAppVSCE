@@ -16,11 +16,12 @@ internal static partial class KeyboardForwarder
     internal const int SysKeyFlag = 0x10000;
 
     private static Func<IntPtr>? s_renderHwnd;
+    private static Func<bool>? s_hasOpenFlyout;
     private static HookProc? s_proc; // rooted: the hook calls it for the life of the process
     private static uint s_message;
 
     /// <summary>Install on the UI thread (the thread that owns the render window).</summary>
-    internal static void Install(Func<IntPtr> renderHwnd)
+    internal static void Install(Func<IntPtr> renderHwnd, Func<bool>? hasOpenFlyout = null)
     {
         if (s_proc != null)
         {
@@ -28,6 +29,7 @@ internal static partial class KeyboardForwarder
         }
 
         s_renderHwnd = renderHwnd;
+        s_hasOpenFlyout = hasOpenFlyout;
         s_message = RegisterWindowMessage(MessageName);
         s_proc = GetMsgProc;
         if (s_message == 0 || SetWindowsHookEx(WH_GETMESSAGE, s_proc, IntPtr.Zero, GetCurrentThreadId()) == IntPtr.Zero)
@@ -73,6 +75,12 @@ internal static partial class KeyboardForwarder
 
         var parent = GetAncestor(root, GA_PARENT);
         int vk = (int)msg.wParam & 0xFFFF;
+        // Let Escape dismiss/cancel our own Zoom/Size/Actions flyouts inside WinUI instead of
+        // returning focus to VS (which would light-dismiss the flyout and commit on close).
+        if (vk == VK_ESCAPE && s_hasOpenFlyout?.Invoke() == true)
+        {
+            return false;
+        }
         bool ctrl = GetKeyState(VK_CONTROL) < 0;
         bool alt = msg.message == WM_SYSKEYDOWN || GetKeyState(VK_MENU) < 0;
         if (parent == IntPtr.Zero || !ShouldForward(vk, ctrl, alt))

@@ -71,22 +71,25 @@ internal static class CustomControlXamlLocator
             {
                 return null;
             }
-            if (File.Exists(cached) && !PathsEqual(cached, docFull))
+            if (File.Exists(cached))
             {
-                return cached;
+                return PathsEqual(cached, docFull) ? null : cached;
             }
             Cache.TryRemove(cacheKey, out _);
         }
 
+        // Cache the canonical authoring .xaml for (searchRoot, fullTypeName) without excluding docFull;
+        // self-document exclusion is applied on return so inspecting MyControl.xaml doesn't poison the
+        // cache with null when the warm surface is later reused for MainPage.xaml.
         string? found = null;
         if (!string.IsNullOrEmpty(projectDir))
         {
-            found = SearchDirectory(projectDir!, docFull, fullTypeName!, shortTypeName!);
+            found = SearchDirectory(projectDir!, fullTypeName!, shortTypeName!);
         }
 
         if (found == null && !string.IsNullOrEmpty(solutionDir) && !PathsEqual(solutionDir!, projectDir))
         {
-            found = SearchDirectory(solutionDir!, docFull, fullTypeName!, shortTypeName!);
+            found = SearchDirectory(solutionDir!, fullTypeName!, shortTypeName!, skipDir: projectDir);
         }
 
         if (Cache.Count >= MaxCacheEntries)
@@ -94,7 +97,7 @@ internal static class CustomControlXamlLocator
             Cache.Clear();
         }
         Cache[cacheKey] = found;
-        return found;
+        return PathsEqual(found, docFull) ? null : found;
     }
 
     internal static void ClearCache() => Cache.Clear();
@@ -155,7 +158,10 @@ internal static class CustomControlXamlLocator
     internal static bool IsBuiltInType(string fullTypeName) =>
         fullTypeName.StartsWith("Microsoft.UI.Xaml.", StringComparison.Ordinal) ||
         fullTypeName.StartsWith("Windows.UI.Xaml.", StringComparison.Ordinal) ||
-        fullTypeName.StartsWith("System.", StringComparison.Ordinal);
+        fullTypeName.StartsWith("System.", StringComparison.Ordinal) ||
+        fullTypeName.StartsWith("CommunityToolkit.", StringComparison.Ordinal) ||
+        fullTypeName.StartsWith("WinRT.", StringComparison.Ordinal) ||
+        fullTypeName.StartsWith("ABI.", StringComparison.Ordinal);
 
     internal static (string? ProjectDir, string? SolutionDir) FindSearchRoots(string documentFullPath)
     {
@@ -198,7 +204,7 @@ internal static class CustomControlXamlLocator
         return (projectDir, solutionDir);
     }
 
-    private static string? SearchDirectory(string rootDir, string excludeDocFull, string fullTypeName, string shortTypeName)
+    private static string? SearchDirectory(string rootDir, string fullTypeName, string shortTypeName, string? skipDir = null)
     {
         string expectedFileName = shortTypeName + ".xaml";
         string suffix = "." + shortTypeName;
@@ -227,11 +233,6 @@ internal static class CustomControlXamlLocator
                 if (++scanned > MaxFilesScanned)
                 {
                     break;
-                }
-
-                if (PathsEqual(file, excludeDocFull))
-                {
-                    continue;
                 }
 
                 string? xClass = ReadXClass(file);
@@ -263,7 +264,7 @@ internal static class CustomControlXamlLocator
             foreach (var sub in subDirs)
             {
                 var name = Path.GetFileName(sub);
-                if (string.IsNullOrEmpty(name) || SkippedDirs.Contains(name))
+                if (string.IsNullOrEmpty(name) || SkippedDirs.Contains(name) || PathsEqual(sub, skipDir))
                 {
                     continue;
                 }

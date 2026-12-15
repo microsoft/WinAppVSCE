@@ -235,6 +235,17 @@ internal static partial class Program
             Eq("death: recovers again after reload", ActiveDeathAction.Recover, s.OnActiveDied(@"C:\a\Page.xaml", false, false));
         }
 
+        // Cross-tab warm adoption preserves ActiveProcessRendered so a §36 crash on the adopted 2nd render learns risky.
+        {
+            var s = new PreviewSessionState();
+            s.OnNewDocument();
+            s.OnCrossTabAdopted();
+            Check("cross-tab adopt: ActiveProcessRendered stays true", s.ActiveProcessRendered);
+            Eq("cross-tab adopt: crash on adopted page recovers and learns risky",
+                ActiveDeathAction.Recover, s.OnActiveDied(@"C:\a\AdoptedPage.xaml", false, false));
+            Check("cross-tab adopt: adopted page marked risky", s.IsRisky(@"C:\a\AdoptedPage.xaml"));
+        }
+
         {
             var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var s = new PreviewSessionState(clock: () => now);

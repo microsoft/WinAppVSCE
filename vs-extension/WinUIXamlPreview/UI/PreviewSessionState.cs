@@ -178,6 +178,18 @@ namespace WinUIXamlPreview.UI
             SuppressAutoRestart = false;
         }
 
+        /// <summary>
+        /// A warm client from another XAML tab was adopted. Because that process has already rendered
+        /// a previous document, keep <see cref="ActiveProcessRendered"/> true so a §36 crash on the
+        /// adopted second render still classifies the document as risky.
+        /// </summary>
+        public void OnCrossTabAdopted()
+        {
+            ActiveProcessRendered = true;
+            SuppressAutoRestart = false;
+            PromotedRenderPending = false;
+        }
+
         /// <summary>The spare was promoted and sent the latest text, which satisfies any held edit.</summary>
         public void OnSparePromoted()
         {

@@ -68,6 +68,8 @@ namespace WinUIXamlPreview.Protocol
         public ResolvedPackage? WebView2 { get; init; }
         public IReadOnlyList<ResolvedPriFile> ThirdPartyPris { get; init; } = Array.Empty<ResolvedPriFile>();
         public IReadOnlyList<string> PackageFolders { get; init; } = Array.Empty<string>();
+        /// <summary>Trusted NuGet caches (env/default/explicit overrides) eligible for locating SDK tools; excludes untrusted project.assets.json folders.</summary>
+        public IReadOnlyList<string> TrustedToolFolders { get; init; } = Array.Empty<string>();
         public string? BuildToolsVersion { get; init; }
         public string CacheKey { get; init; } = "";
         public string CacheEntryDir { get; init; } = "";
@@ -191,6 +193,7 @@ namespace WinUIXamlPreview.Protocol
             }
 
             var packageFolders = new List<string>();
+            var trustedToolFolders = new List<string>();
             var resolvedCsproj = ProjectFiles.ResolveCsproj(csprojPath) ?? csprojPath;
             var projectDir = File.Exists(resolvedCsproj)
                 ? (Path.GetDirectoryName(resolvedCsproj) ?? string.Empty)
@@ -198,16 +201,25 @@ namespace WinUIXamlPreview.Protocol
             var assetsPath = string.IsNullOrEmpty(projectDir)
                 ? null
                 : ProjectFiles.FindAssetsFile(projectDir, File.Exists(resolvedCsproj) ? resolvedCsproj : null);
+            var repoOrProjectRoot = ResolveRepoOrProjectRoot(projectDir);
             var componentVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var thirdPartyPris = new List<ResolvedPriFile>();
             string? webView2Version = null;
             string? buildToolsVersion = null;
 
+            // Build TrustedToolFolders exclusively from explicit overrides + trusted global NuGet env/default
+            // paths so untrusted project.assets.json entries can never supply SDK executables (mt.exe/makepri.exe).
+            AddDefaultPackageFolders(trustedToolFolders, extraPackageFolders);
+
+            // For package payload lookup (DLLs/PRIs), honor explicit overrides first, then sanitized external
+            // local folders from project.assets.json (UNC paths and in-repo folders are rejected), then global defaults.
+            AddDefaultPackageFolders(packageFolders, extraPackageFolders, includeDefaults: false);
+
             if (assetsPath != null && File.Exists(assetsPath))
             {
                 try
                 {
-                    ReadProjectAssets(assetsPath, rid, packageFolders, componentVersions, thirdPartyPris,
+                    ReadProjectAssets(assetsPath, rid, repoOrProjectRoot, packageFolders, componentVersions, thirdPartyPris,
                         out webView2Version, out buildToolsVersion);
                 }
                 catch (Exception ex)
@@ -217,7 +229,7 @@ namespace WinUIXamlPreview.Protocol
                 }
             }
 
-            AddDefaultPackageFolders(packageFolders, extraPackageFolders);
+            AddDefaultPackageFolders(packageFolders, null, includeDefaults: true);
             if (packageFolders.Count == 0)
             {
                 fallbackReason = "no NuGet package folders found";
@@ -279,21 +291,21 @@ namespace WinUIXamlPreview.Protocol
                 }
             }
 
-            // Resolve absolute paths for third-party PRI files and drop any that aren't present on disk.
+            // Resolve absolute paths for third-party PRI files and drop any that escape their package root or aren't present on disk.
             var resolvedPris = new List<ResolvedPriFile>();
             foreach (var pri in thirdPartyPris)
             {
                 var pkgDir = FindPackageDir(packageFolders, pri.PackageId, pri.Version);
                 if (pkgDir == null) continue;
                 var full = Path.Combine(pkgDir, pri.RelativePath.Replace('/', Path.DirectorySeparatorChar));
-                if (File.Exists(full))
+                if (IsPathUnderRoot(full, pkgDir) && File.Exists(full))
                 {
                     resolvedPris.Add(new ResolvedPriFile
                     {
                         PackageId = pri.PackageId,
                         Version = pri.Version,
                         RelativePath = pri.RelativePath,
-                        FullPath = full,
+                        FullPath = Path.GetFullPath(full),
                     });
                 }
             }
@@ -321,6 +333,7 @@ namespace WinUIXamlPreview.Protocol
                 WebView2 = webView2,
                 ThirdPartyPris = resolvedPris,
                 PackageFolders = packageFolders,
+                TrustedToolFolders = trustedToolFolders,
                 BuildToolsVersion = buildToolsVersion,
                 CacheKey = key,
                 CacheEntryDir = entryDir,
@@ -473,8 +486,8 @@ namespace WinUIXamlPreview.Protocol
                 return ThinHostResult.Ok(plan.CacheEntryDir, cacheHit: true, totalSw.ElapsedMilliseconds);
             }
 
-            var mtExe = mtExeOverride ?? FindSdkTool("mt.exe", plan.PackageFolders, plan.BuildToolsVersion, plan.Rid);
-            var makePriExe = makePriExeOverride ?? FindSdkTool("makepri.exe", plan.PackageFolders, plan.BuildToolsVersion, plan.Rid);
+            var mtExe = mtExeOverride ?? FindSdkTool("mt.exe", plan.TrustedToolFolders, plan.BuildToolsVersion, plan.Rid);
+            var makePriExe = makePriExeOverride ?? FindSdkTool("makepri.exe", plan.TrustedToolFolders, plan.BuildToolsVersion, plan.Rid);
             if (mtExe == null || makePriExe == null)
             {
                 var missing = mtExe == null && makePriExe == null ? "mt.exe and makepri.exe"
@@ -802,7 +815,7 @@ namespace WinUIXamlPreview.Protocol
 
         internal static string? FindSdkTool(
             string toolName,
-            IEnumerable<string> packageFolders,
+            IEnumerable<string> trustedPackageFolders,
             string? preferredBuildToolsVersion,
             string rid)
         {
@@ -810,31 +823,7 @@ namespace WinUIXamlPreview.Protocol
                 ? new[] { "arm64", "x64" }
                 : new[] { "x64", "arm64" };
 
-            // 1. Project's resolved Microsoft.Windows.SDK.BuildTools package.
-            if (!string.IsNullOrWhiteSpace(preferredBuildToolsVersion))
-            {
-                var dir = FindPackageDir(packageFolders, "Microsoft.Windows.SDK.BuildTools", preferredBuildToolsVersion!);
-                var hit = dir != null ? SearchBuildToolsBin(dir, toolName, archOrder) : null;
-                if (hit != null) return hit;
-            }
-
-            // 2. Any Microsoft.Windows.SDK.BuildTools version in the NuGet package folders (newest first).
-            foreach (var folder in packageFolders)
-            {
-                var btRoot = Path.Combine(folder, "microsoft.windows.sdk.buildtools");
-                if (!Directory.Exists(btRoot)) continue;
-                try
-                {
-                    foreach (var verDir in Directory.EnumerateDirectories(btRoot).OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
-                    {
-                        var hit = SearchBuildToolsBin(verDir, toolName, archOrder);
-                        if (hit != null) return hit;
-                    }
-                }
-                catch { }
-            }
-
-            // 3. Installed Windows Kits 10.
+            // 1. Installed Windows Kits 10 (OS-trusted SDK installation).
             var kitsBin = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
                 "Windows Kits", "10", "bin");
@@ -849,6 +838,30 @@ namespace WinUIXamlPreview.Protocol
                             var candidate = Path.Combine(verDir, arch, toolName);
                             if (File.Exists(candidate)) return candidate;
                         }
+                    }
+                }
+                catch { }
+            }
+
+            // 2. Project's resolved Microsoft.Windows.SDK.BuildTools in trusted global NuGet folders only.
+            if (!string.IsNullOrWhiteSpace(preferredBuildToolsVersion))
+            {
+                var dir = FindPackageDir(trustedPackageFolders, "Microsoft.Windows.SDK.BuildTools", preferredBuildToolsVersion!);
+                var hit = dir != null ? SearchBuildToolsBin(dir, toolName, archOrder) : null;
+                if (hit != null) return hit;
+            }
+
+            // 3. Any Microsoft.Windows.SDK.BuildTools version in trusted global NuGet folders (newest first).
+            foreach (var folder in trustedPackageFolders)
+            {
+                var btRoot = Path.Combine(folder, "microsoft.windows.sdk.buildtools");
+                if (!Directory.Exists(btRoot)) continue;
+                try
+                {
+                    foreach (var verDir in Directory.EnumerateDirectories(btRoot).OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
+                    {
+                        var hit = SearchBuildToolsBin(verDir, toolName, archOrder);
+                        if (hit != null) return hit;
                     }
                 }
                 catch { }
@@ -879,6 +892,7 @@ namespace WinUIXamlPreview.Protocol
         private static void ReadProjectAssets(
             string assetsPath,
             string rid,
+            string? repoOrProjectRoot,
             List<string> packageFolders,
             Dictionary<string, string> componentVersions,
             List<ResolvedPriFile> thirdPartyPris,
@@ -895,8 +909,10 @@ namespace WinUIXamlPreview.Protocol
             {
                 foreach (var prop in foldersEl.EnumerateObject())
                 {
-                    var folder = prop.Name.TrimEnd('\\', '/');
-                    if (Directory.Exists(folder) && !packageFolders.Contains(folder, StringComparer.OrdinalIgnoreCase))
+                    var folder = prop.Name.Trim().TrimEnd('\\', '/');
+                    if (IsAllowedAssetsPackageFolder(folder, repoOrProjectRoot)
+                        && Directory.Exists(folder)
+                        && !packageFolders.Contains(folder, StringComparer.OrdinalIgnoreCase))
                     {
                         packageFolders.Add(folder);
                     }
@@ -919,6 +935,7 @@ namespace WinUIXamlPreview.Protocol
                 if (slash <= 0 || slash >= lib.Name.Length - 1) continue;
                 var id = lib.Name.Substring(0, slash);
                 var ver = lib.Name.Substring(slash + 1);
+                if (!IsSafePackageSegment(id) || !IsSafePackageSegment(ver)) continue;
 
                 if (id.StartsWith("Microsoft.WindowsAppSDK.", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1051,7 +1068,7 @@ namespace WinUIXamlPreview.Protocol
             return s.TrimEnd(']', ')', ' ');
         }
 
-        private static void AddDefaultPackageFolders(List<string> packageFolders, IEnumerable<string>? extra)
+        private static void AddDefaultPackageFolders(List<string> packageFolders, IEnumerable<string>? extra, bool includeDefaults = true)
         {
             void Add(string? dir)
             {
@@ -1068,6 +1085,11 @@ namespace WinUIXamlPreview.Protocol
                 foreach (var dir in extra) Add(dir);
             }
 
+            if (!includeDefaults)
+            {
+                return;
+            }
+
             Add(Environment.GetEnvironmentVariable("NUGET_PACKAGES"));
             var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             if (!string.IsNullOrEmpty(profile))
@@ -1076,16 +1098,120 @@ namespace WinUIXamlPreview.Protocol
             }
         }
 
+        internal static bool IsSafePackageSegment(string segment)
+        {
+            if (string.IsNullOrWhiteSpace(segment) || segment == "." || segment == "..")
+            {
+                return false;
+            }
+            foreach (var ch in segment)
+            {
+                if (ch < 0x20 || ch == '/' || ch == '\\' || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal static bool IsPathUnderRoot(string candidatePath, string rootDir)
+        {
+            if (string.IsNullOrWhiteSpace(candidatePath) || string.IsNullOrWhiteSpace(rootDir))
+            {
+                return false;
+            }
+            try
+            {
+                var fullCandidate = Path.GetFullPath(candidatePath);
+                var fullRoot = Path.GetFullPath(rootDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                return fullCandidate.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string? ResolveRepoOrProjectRoot(string? projectDir)
+        {
+            if (string.IsNullOrWhiteSpace(projectDir))
+            {
+                return null;
+            }
+            string fullProj;
+            try { fullProj = Path.GetFullPath(projectDir); }
+            catch { return null; }
+
+            var dir = fullProj;
+            for (int depth = 0; depth < 8 && !string.IsNullOrEmpty(dir); depth++)
+            {
+                try
+                {
+                    if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git"))
+                        || Directory.EnumerateFiles(dir, "*.sln").Any()
+                        || Directory.EnumerateFiles(dir, "*.slnx").Any())
+                    {
+                        return dir;
+                    }
+                }
+                catch { }
+                dir = Path.GetDirectoryName(dir) ?? string.Empty;
+            }
+            return fullProj;
+        }
+
+        internal static bool IsAllowedAssetsPackageFolder(string folder, string? repoOrProjectRoot)
+        {
+            if (string.IsNullOrWhiteSpace(folder))
+            {
+                return false;
+            }
+            // Reject UNC paths (\\server\share) and relative paths.
+            if (folder.StartsWith(@"\\", StringComparison.Ordinal) || folder.StartsWith("//", StringComparison.Ordinal)
+                || !Path.IsPathRooted(folder))
+            {
+                return false;
+            }
+            try
+            {
+                var full = Path.GetFullPath(folder);
+                if (full.StartsWith(@"\\", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+                if (!string.IsNullOrWhiteSpace(repoOrProjectRoot))
+                {
+                    var fullRoot = Path.GetFullPath(repoOrProjectRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    var fullClean = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if (string.Equals(fullClean, fullRoot, StringComparison.OrdinalIgnoreCase)
+                        || fullClean.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static string? FindPackageDir(IEnumerable<string> folders, string id, string version)
         {
+            if (!IsSafePackageSegment(id) || !IsSafePackageSegment(version))
+            {
+                return null;
+            }
             var lowerId = id.ToLowerInvariant();
             var lowerVer = version.ToLowerInvariant();
             foreach (var folder in folders)
             {
                 var candidate = Path.Combine(folder, lowerId, lowerVer);
-                if (Directory.Exists(candidate)) return candidate;
+                if (IsPathUnderRoot(candidate, folder) && Directory.Exists(candidate)) return Path.GetFullPath(candidate);
                 var exact = Path.Combine(folder, id, version);
-                if (Directory.Exists(exact)) return exact;
+                if (IsPathUnderRoot(exact, folder) && Directory.Exists(exact)) return Path.GetFullPath(exact);
             }
             return null;
         }

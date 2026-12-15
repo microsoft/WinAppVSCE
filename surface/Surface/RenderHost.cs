@@ -1118,6 +1118,9 @@ internal sealed class RenderHost
         }
     }
 
+    /// <summary>True while one of our own surface flyouts (Zoom, Size, Element Actions) is open. UI thread.</summary>
+    internal bool HasOpenSurfaceFlyout => _design?.HasOpenFlyout ?? false;
+
     /// <summary>
     /// Toggle the layout bounds overlay ("Show Object Boundaries") on the mounted preview surface.
     /// Persisted on the host so the next re-host keeps the overlay state. UI thread only.
@@ -1247,6 +1250,12 @@ internal sealed class RenderHost
                 : LiveResult.Fail(phase!, message!, line, column);
         }
 
+        var previousCanvasHost = _designCanvasHost;
+        var previousLiteralFallback = _designCanvasUsesLiteralFallback;
+        PreviewSurface? mountedDesign = null;
+        PreviewSurface? replacedDesign = null;
+        Grid? mountedStage = null;
+        UIElement? mountedRoot = null;
         try
         {
             var window = _renderWindow;
@@ -1262,12 +1271,21 @@ internal sealed class RenderHost
 
             if (prepareWindow)
             {
-                // First entry: the window is still a normal top-level, so AppWindow APIs apply. Size it to the
-                // client's pane when known (the child is always sized to the pane once reparented), so the design
-                // surface fits the canvas to the FINAL viewport here — no visible re-fit jump after the reparent.
+                // First entry (or warm cross-tab adoption of a parked HWND): ensure the window is a normal
+                // top-level before touching AppWindow, then size it to the client's pane when known so the
+                // design surface fits the canvas to the FINAL viewport here — no visible re-fit jump.
                 PrepareRenderWindowForReparent();
                 bool havePane = panePixelW > 0 && panePixelH > 0;
-                window.AppWindow.Resize(havePane ? new SizeInt32(panePixelW, panePixelH) : new SizeInt32(pixelW, pixelH));
+                int targetW = havePane ? panePixelW : pixelW;
+                int targetH = havePane ? panePixelH : pixelH;
+                if (window.AppWindow is { } appWindow)
+                {
+                    appWindow.Resize(new SizeInt32(targetW, targetH));
+                }
+                else
+                {
+                    MoveWindow(RenderWindowHwnd, -32000, -32000, targetW, targetH, false);
+                }
             }
             // else: live re-host of an already-reparented window. It is now a WS_CHILD whose geometry is
             // owned by the client/WPF parent — Window.AppWindow is null (Resize would NRE) and a
@@ -1332,17 +1350,16 @@ internal sealed class RenderHost
             {
                 replaced.ViewStateChanged -= OnDesignViewStateChanged;
             }
+            mountedDesign = design;
+            replacedDesign = replaced;
+            mountedStage = stage;
+            mountedRoot = newRoot;
             _design = design;
             host.UpdateLayout();
             await PumpFramesAsync(4);
             if (replaced is not null)
             {
-                replaced.SelectionChanged -= OnDesignSelectionChanged;
-                replaced.PropsRefreshed -= OnDesignPropsRefreshed;
-                replaced.CanvasSizeRequested -= OnDesignCanvasSizeRequested;
-                replaced.ElementActionRequested -= OnDesignElementActionRequested;
-                replaced.FocusRequested -= OnDesignFocusRequested;
-                replaced.Detach();
+                DetachDesign(replaced);
             }
             if (staged)
             {
@@ -1364,9 +1381,39 @@ internal sealed class RenderHost
         }
         catch (Exception ex)
         {
+            if (mountedDesign is not null)
+            {
+                try { DetachDesign(mountedDesign); } catch { }
+                if (mountedStage is not null && mountedRoot is not null)
+                {
+                    try { mountedStage.Children.Remove(mountedRoot); } catch { }
+                }
+                if (ReferenceEquals(_design, mountedDesign))
+                {
+                    _design = replacedDesign;
+                    _designCanvasHost = previousCanvasHost;
+                    _designCanvasUsesLiteralFallback = previousLiteralFallback;
+                    if (replacedDesign is not null)
+                    {
+                        replacedDesign.ViewStateChanged += OnDesignViewStateChanged;
+                    }
+                }
+            }
             App.Log($"HostLive error: {ex}");
             return LiveResult.Fail("render", Flatten(ex));
         }
+    }
+
+    private void DetachDesign(PreviewSurface? surface)
+    {
+        if (surface is null) return;
+        surface.SelectionChanged -= OnDesignSelectionChanged;
+        surface.PropsRefreshed -= OnDesignPropsRefreshed;
+        surface.ViewStateChanged -= OnDesignViewStateChanged;
+        surface.CanvasSizeRequested -= OnDesignCanvasSizeRequested;
+        surface.ElementActionRequested -= OnDesignElementActionRequested;
+        surface.FocusRequested -= OnDesignFocusRequested;
+        surface.Detach();
     }
 
     /// <summary>
@@ -1377,7 +1424,10 @@ internal sealed class RenderHost
     internal void PrepareRenderWindowForReparent()
     {
         if (_renderWindow is null) return;
-        if (_renderWindow.AppWindow.Presenter is OverlappedPresenter p)
+        // A parked warm surface adopted by another tab still has WS_CHILD set from its previous host;
+        // strip WS_CHILD before touching AppWindow (which returns null while WS_CHILD is set).
+        DetachFromParent();
+        if (_renderWindow.AppWindow?.Presenter is OverlappedPresenter p)
         {
             p.SetBorderAndTitleBar(false, false);
             p.IsResizable = false;
@@ -1396,6 +1446,10 @@ internal sealed class RenderHost
     internal void RestoreRenderWindowOffscreen()
     {
         if (_renderWindow is null) return;
+        DetachDesign(_design);
+        _design = null;
+        _designCanvasHost = null;
+        _liveStage = null;
         _renderWindow.Content = null;
         SetCloaked(RenderWindowHwnd, true);
         // Re-detach from any foreign parent and drop WS_CHILD so this is a valid top-level window again

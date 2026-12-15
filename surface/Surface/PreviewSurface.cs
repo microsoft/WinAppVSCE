@@ -374,6 +374,9 @@ internal sealed class PreviewSurface
         if (!_fitPending) { SuppressContentPopups(); }
     }
 
+    /// <summary>True while one of this surface's own flyouts is open so Escape cancels/dismisses it instead of jumping to VS.</summary>
+    internal bool HasOpenFlyout => _zoomFlyout.IsOpen || _sizeFlyout.IsOpen || _actionsFlyout.IsOpen;
+
     /// <summary>Unsubscribes global LayoutUpdated hooks and closes any open surface flyouts when unmounted.</summary>
     internal void Detach()
     {

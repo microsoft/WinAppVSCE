@@ -12,9 +12,9 @@
 
   <Commands package="guidPreviewPackage">
     <Groups>
-      <!-- Our own group, parented to the View -> Other Windows menu group. -->
+      <!-- Our own group, parented to the View -> Other Windows submenu (a Menu, not a Group). -->
       <Group guid="guidPreviewCmdSet" id="ViewOtherWindowsGroup" priority="0x0600">
-        <Parent guid="guidSHLMainMenu" id="IDG_VS_WNDO_OTRWNDWS1" />
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_CSCD_WINDOWS" />
       </Group>
     </Groups>
 

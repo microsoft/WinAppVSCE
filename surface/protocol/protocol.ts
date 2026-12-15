@@ -76,16 +76,26 @@ export interface SetProperty {
     name: string;
     value?: string | null;
 }
-/** Compatibility no-op. Apply themes by restarting the process, not this message. */
+/** Live theme change. Applies immediately in native mode (silent); re-renders a Frame/Error in frame mode when loaded. */
 export interface SetTheme { type: 'SetTheme'; theme?: Theme }
 export interface SetCanvasSize { type: 'SetCanvasSize'; width?: number; height?: number }
 
 export type ClientMessage = Hello | LoadXaml | UpdateXaml | Resize | EnterNative
     | ExitNative | Ping | SetMode | SetShowBounds | SelectByPath | PickAt | SetProperty | SetTheme | SetCanvasSize;
 
+/** Optional fidelity hints attached to render/host replies (Frame, Hwnd, and renderer Error). */
+export interface FidelityHints {
+    missingKeys?: string[];
+    unmappedTypes?: string[];
+    placeholderTypes?: string[];
+    placeholderReasons?: string[];
+    newerTypes?: string[];
+    designValuesSkipped?: boolean;
+}
+
 /** `wasdk` is the Windows App SDK version the surface binary was built against. */
 export interface Ready { type: 'Ready'; protocol: number; minProtocol?: number; caps: Capability[]; wasdk: string }
-export interface Frame {
+export interface Frame extends FidelityHints {
     type: 'Frame';
     format: 'png';
     width: number;
@@ -96,7 +106,7 @@ export interface Frame {
 }
 /** `protocol`: the Hello was rejected (no shared version); fatal for this process, sent instead of Ready. */
 export type KnownErrorPhase = 'parse' | 'activation' | 'render' | 'nonpage' | 'protocol';
-export interface ErrorMessage {
+export interface ErrorMessage extends FidelityHints {
     type: 'Error';
     phase: string; // Display unknown phases rather than treating them as malformed.
     message: string;
@@ -104,7 +114,7 @@ export interface ErrorMessage {
     column?: number | null;
     notDesignable?: boolean;
 }
-export interface Hwnd {
+export interface Hwnd extends FidelityHints {
     type: 'Hwnd';
     /** JSON signed Int64; JS consumers must reject values outside the safe integer range. */
     hwnd: number;
@@ -139,6 +149,10 @@ export interface ElementProps { type: 'ElementProps'; id: number; props: PropIte
 export interface ContentProps { type: 'ContentProps'; map: Record<string, string> }
 /** Zoom/scroll changed in the native preview surface; the client stores it to carry across process swaps. */
 export interface View extends ViewState { type: 'View' }
+/** User chose a canvas size preset/custom size from the surface's viewport pill (<= 0 means Auto). */
+export interface CanvasSize { type: 'CanvasSize'; width: number; height: number }
+/** User invoked an action from the surface's element selection/context menu (e.g. "properties" or "openXaml"). */
+export interface ElementAction { type: 'ElementAction'; action: string; path?: string | null }
 export type ServerMessage = Ready | Frame | ErrorMessage | Hwnd | NativeExited | Pong
-    | Selected | ElementProps | ContentProps | View;
+    | Selected | ElementProps | ContentProps | View | CanvasSize | ElementAction;
 export type WireMessage = ClientMessage | ServerMessage;

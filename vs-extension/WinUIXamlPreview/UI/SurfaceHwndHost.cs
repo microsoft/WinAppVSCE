@@ -317,6 +317,16 @@ namespace WinUIXamlPreview.UI
             return (-32000, -32000);
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                LayoutUpdated -= OnLayoutUpdated;
+                UnhookParent();
+            }
+            base.Dispose(disposing);
+        }
+
         protected override void DestroyWindowCore(HandleRef hwnd)
         {
             LayoutUpdated -= OnLayoutUpdated;

@@ -35,7 +35,10 @@ namespace Surface
         public event Action<double, double>? CanvasSizeRequested;
         public event Action<string, string?>? ElementActionRequested;
         public string? Theme;
-        public static string ParseTheme(string? name) => string.Equals(name, "Dark", StringComparison.OrdinalIgnoreCase) ? "Dark" : "Light";
+        public static string ParseTheme(string? name) =>
+            string.Equals(name, "Dark", StringComparison.OrdinalIgnoreCase) ? "Dark"
+            : string.Equals(name, "Default", StringComparison.OrdinalIgnoreCase) ? "Default"
+            : "Light";
         public void SetTheme(string theme) => Theme = theme;
         public void RaiseCanvasSize(double w, double h) => CanvasSizeRequested?.Invoke(w, h);
         public void RaiseElementAction(string action, string? path) => ElementActionRequested?.Invoke(action, path);

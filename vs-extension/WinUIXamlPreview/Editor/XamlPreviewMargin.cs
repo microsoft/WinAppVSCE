@@ -1813,6 +1813,7 @@ namespace WinUIXamlPreview.Editor
                 _preview.ContentPropMapChanged -= OnContentPropMapChanged;
                 _preview.ContentRerendered -= OnContentRerendered;
                 _preview.ErrorLocationClicked -= OnErrorLocationClicked;
+                _preview.ReclaimFocus = null;
                 _textView.Caret.PositionChanged -= OnCaretPositionChanged;
             }
             catch (Exception ex) { Log.Write("Margin teardown (selection sync) failed: " + ex); }

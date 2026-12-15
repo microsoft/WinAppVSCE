@@ -709,7 +709,7 @@ public partial class App : Application, IXamlMetadataProvider
             _server = new FrameServer(_renderHost);
             _server.Start();
             var renderHost = _renderHost;
-            KeyboardForwarder.Install(() => renderHost.RenderWindowHwnd);
+            KeyboardForwarder.Install(() => renderHost.RenderWindowHwnd, () => renderHost.HasOpenSurfaceFlyout);
             Program.Boot("StartServer: server started");
         }
         catch (Exception ex)

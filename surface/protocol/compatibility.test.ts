@@ -11,7 +11,7 @@ interface Negotiation { id: string; local?: Required<ProtocolRange>; peer: Proto
 const corpus = JSON.parse(readFileSync(join(directory, 'fixtures.json'), 'utf8')) as { messages: Fixture[]; negotiation: Negotiation[] };
 const clientTypes = ['Hello', 'LoadXaml', 'UpdateXaml', 'Resize', 'EnterNative', 'ExitNative',
     'SetMode', 'SetShowBounds', 'SelectByPath', 'PickAt', 'SetProperty', 'SetTheme', 'SetCanvasSize', 'Ping'];
-const serverTypes = ['Ready', 'Frame', 'Error', 'Hwnd', 'NativeExited', 'Selected', 'ElementProps', 'ContentProps', 'View', 'Pong'];
+const serverTypes = ['Ready', 'Frame', 'Error', 'Hwnd', 'NativeExited', 'Selected', 'ElementProps', 'ContentProps', 'View', 'CanvasSize', 'ElementAction', 'Pong'];
 
 // These constructions and negative examples are checked by tsc, not merely stripped by tsx.
 const typedClients = [
@@ -35,6 +35,8 @@ const typedServers = [
     { type: 'ElementProps', id: 7, props: [{ name: 'Tag', category: 'Common', type: 'String', value: '', readOnly: false }] },
     { type: 'ContentProps', map: { ControlExample: 'Example' } },
     { type: 'View', fit: false, zoom: 2, offsetX: -10, offsetY: 4.5 },
+    { type: 'CanvasSize', width: 390.5, height: 844 },
+    { type: 'ElementAction', action: 'openXaml', path: 'C:\\App\\Controls\\Card.xaml' },
 ] satisfies ServerMessage[];
 // @ts-expect-error XAML is required even though C# DTO construction defaults to "".
 const missingXaml: ClientMessage = { type: 'LoadXaml' };
@@ -115,6 +117,8 @@ function assertWire(value: unknown): asserts value is WireMessage {
             number('protocol', false, true); number('minProtocol', true, true); strings('caps'); string('wasdk');
             break;
         case 'View': assertView(object, false); break;
+        case 'CanvasSize': number('width'); number('height'); break;
+        case 'ElementAction': string('action'); string('path', true, true); break;
         case 'Frame':
             assert.equal(object.format, 'png');
             for (const key of ['width', 'height', 'dipWidth', 'dipHeight']) {
@@ -123,15 +127,21 @@ function assertWire(value: unknown): asserts value is WireMessage {
             }
             string('data');
             assert.match(String(object.data), /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/, 'base64 payload');
+            for (const key of ['missingKeys', 'unmappedTypes', 'placeholderTypes', 'placeholderReasons', 'newerTypes']) strings(key, true);
+            boolean('designValuesSkipped', true);
             break;
         case 'Error':
             string('phase'); string('message'); boolean('notDesignable', true);
             for (const key of ['line', 'column']) if (object[key] !== null) number(key, true, true);
+            for (const key of ['missingKeys', 'unmappedTypes', 'placeholderTypes', 'placeholderReasons', 'newerTypes']) strings(key, true);
+            boolean('designValuesSkipped', true);
             break;
         case 'Hwnd':
             number('hwnd', false, true);
             number('pixelWidth', false, true); number('pixelHeight', false, true);
             for (const key of ['dipWidth', 'dipHeight', 'scale']) number(key);
+            for (const key of ['missingKeys', 'unmappedTypes', 'placeholderTypes', 'placeholderReasons', 'newerTypes']) strings(key, true);
+            boolean('designValuesSkipped', true);
             break;
         case 'Selected':
             number('id', false, true); string('elementType'); string('name', true, true); string('path', true, true);
@@ -235,7 +245,7 @@ test('linked production C# readers/writers consume TS JSON and return compatible
         assert.deepEqual(output.message, fixture.normalized ?? fixture.wire, `C# serialized content: ${output.id}`);
     }
     const server = outputs.filter(x => x.kind === 'server');
-    assert.deepEqual(server.map(x => x.id), ['ready', 'error-protocol', 'error-helper', 'frame', 'hwnd', 'content', 'view', 'selected', 'props']);
+    assert.deepEqual(server.map(x => x.id), ['ready', 'error-protocol', 'error-helper', 'frame', 'hwnd', 'content', 'view', 'canvas-size', 'element-action', 'selected', 'props']);
     for (const output of server) {
         const fixture = structuredClone(corpus.messages.find(x => x.id === output.id)!.wire);
         if (fixture.type === 'Ready') fixture.caps = ['frame-stream', 'native-hwnd'];

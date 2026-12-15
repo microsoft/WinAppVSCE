@@ -163,10 +163,9 @@ namespace WinUIXamlPreview.Protocol
     }
 
     /// <summary>
-    /// Client -> surface: legacy theme request (Light/Dark/Default). Kept only so the wire contract and older
-    /// clients stay valid — the surface logs it and does nothing. Theme is per-process (<c>SURFACE_THEME</c> at
-    /// launch); the client changes theme by warm-swapping to a surface started in the new theme
-    /// (<c>PreviewControl.SetTheme</c>). This client never sends it.
+    /// Client -> surface: live theme request (Light/Dark/Default). In native mode the surface flips
+    /// <c>RequestedTheme</c> in place with no restart or reply; in frame mode it re-renders a fresh
+    /// <see cref="FrameMsg"/> if a document is loaded.
     /// </summary>
     internal sealed class SetThemeMsg
     {
