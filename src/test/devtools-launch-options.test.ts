@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-    devToolsSourceRoot, devToolsSpawnArgs, requestsDevTools, shouldAttachDebugger, shouldUseDevTools, unsupportedAppTypeReason, withDevToolsOff,
+    devToolsConfigError, devToolsSourceRoot, devToolsSpawnArgs, requestsDevTools, shouldAttachDebugger, shouldUseDevTools, unsupportedAppTypeReason, withDevToolsOff,
 } from '../devtools/launch-options';
 import { checkAppFramework, unsupportedFramework, type ProjectEvaluator, type ProjectFacts } from '../devtools/app-framework';
 
@@ -25,8 +25,17 @@ test('devTools passes its mode straight to winapp run --devtools', () => {
     assert.strictEqual(requestsDevTools({ devTools: 'off' }), false);
 });
 
-test('a value the CLI would reject is ignored rather than passed through', () => {
-    for (const devTools of [true, 'ON', 'none', 1]) {
+test('a mode in another case or with spaces is still that mode', () => {
+    assert.deepStrictEqual(devToolsSpawnArgs({ devTools: 'On' }), ['--devtools', 'on']);
+    assert.deepStrictEqual(devToolsSpawnArgs({ devTools: 'headless ' }), ['--devtools', 'headless']);
+    assert.strictEqual(shouldUseDevTools({ devTools: ' OFF' }), false);
+    assert.strictEqual(devToolsConfigError({ devTools: 'On' }), undefined);
+    assert.strictEqual(devToolsConfigError({}), undefined);
+});
+
+test('any other devTools value is a launch.json error naming the valid modes', () => {
+    for (const devTools of [true, 'none', 1, '', null]) {
+        assert.match(devToolsConfigError({ devTools }) ?? '', /"devTools" must be one of "on", "headless", "off"/, `devTools: ${JSON.stringify(devTools)}`);
         assert.deepStrictEqual(devToolsSpawnArgs({ devTools }), [], `devTools: ${JSON.stringify(devTools)}`);
     }
 });

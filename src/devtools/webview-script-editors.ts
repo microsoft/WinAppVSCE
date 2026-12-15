@@ -148,9 +148,14 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             } else if (ev.key === 'Enter' || ev.key === ' ') {
                 if (!isOpen) { open(); } else if (rows[focused]) { rows[focused].click(); }
             } else {
+                // Tab moves on: an open list left behind would cover the next field.
+                if (ev.key === 'Tab' && isOpen) { closeDrop(); }
                 return;
             }
             ev.preventDefault();
+        });
+        root.addEventListener('focusout', function (ev) {
+            if (openDrop && openDrop.root === root && ev.relatedTarget && !root.contains(ev.relatedTarget)) { closeDrop(); }
         });
 
         return root;
@@ -173,11 +178,13 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
 
         // A brush row edits as a whole colour; its sub-properties cannot be written over the RPC.
         // As in the native window, a value the engine can't show (a gradient, null) still takes a new one of writeType.
+        // No writeType is the engine's read-only signal (ActualWidth, DesiredSize): such a row shows no editor.
         const writableWhenMissing = !!prop.writeType && valueIsMissing(prop);
         const editable = payload.canEdit
             && state.caps.canEdit
             && !prop.redacted
             && !prop.parent
+            && !!prop.writeType
             && (!READONLY_EDIT_KINDS.has(prop.editKind || '') || writableWhenMissing)
             && (!(prop.children && prop.children.length) || prop.editKind === 'color' || writableWhenMissing);
 
@@ -254,6 +261,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             }
 
             card.appendChild(buildValueActions(prop, payload));
+        } else if (payload.canEdit && state.caps.canEdit && !prop.redacted && !prop.parent && !prop.writeType) {
+            card.appendChild(note('Read-only: ' + prop.name + ' can\\u2019t be set on this element.'));
         }
 
         const derived = buildDerived(prop, payload);
@@ -540,6 +549,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         input.addEventListener('keydown', function (event) {
             if (event.key === 'Enter' && !(multiline && event.shiftKey && !event.ctrlKey)) {
                 event.preventDefault();
+                // As in the native window, an unchanged value is not written: it would replace a Style or resource value.
+                if (!wasStaged && input.value === shown) { return; }
                 input.dataset.committed = '1';
                 commit(payload.handle, prop, input.value);
             } else if (event.key === 'Escape') {
@@ -610,6 +621,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         text.setAttribute('aria-label', prop.name);
         text.dataset.draft = prop.name;
         host.appendChild(text);
+        const seedText = text.value;
 
         let originalText;
         swatch.addEventListener('coloropen', function () { originalText = text.value; });
@@ -623,6 +635,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         text.addEventListener('keydown', function (event) {
             if (event.key === 'Enter') {
                 event.preventDefault();
+                if (!state.staged[prop.name] && text.value === seedText) { return; }
                 commit(payload.handle, prop, text.value);
             }
         });
@@ -713,7 +726,9 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             if (typed.length === 2 && names[0] === 'Left') { return [typed[0], typed[1], typed[0], typed[1]].join(','); }
             return typed.join(',');
         }
+        const unchanged = joined();
         function send() {
+            if (!state.staged[prop.name] && joined() === unchanged) { return; }
             commit(payload.handle, prop, joined());
         }
         for (const input of inputs) {
@@ -824,9 +839,14 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         }
         host.appendChild(resolved);
 
+        // The key the value follows now, in the flavour it follows it; applying that again changes nothing.
+        const following = currentKind(prop) === 'resource' ? input.value : '';
+        const followsTheme = assigned ? !!assigned.theme
+            : prop.liveResourceKey ? /theme/i.test(prop.liveResourceKind || '') : prop.authoredKind === 'themeResource';
         const apply = function () {
             const value = input.value.trim();
             if (!value || state.editsInFlight[key]) { return; }
+            if (value === following && theme === followsTheme) { return; }
             const previous = state.assigned[key];
             state.assigned[key] = { key: value, theme: theme };
             state.applied[prop.name] = 'resource';

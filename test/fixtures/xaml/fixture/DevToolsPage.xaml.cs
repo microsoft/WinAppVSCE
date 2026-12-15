@@ -38,6 +38,15 @@ public sealed partial class DevToolsPage : Page, INotifyPropertyChanged
     {
         InitializeComponent();
         DataContext = this;
+        _clock.Tick += (_, _) => FixtureLiveClock.Text = DateTime.Now.ToString("HH:mm:ss");
+    }
+
+    /// <summary>A clock rewriting <c>FixtureLiveClock</c> every second while on: a live element for the panel to follow.</summary>
+    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    private void OnClockToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_clock.IsEnabled) { _clock.Stop(); } else { _clock.Start(); }
     }
 
     /// <summary>Moves keyboard focus from inside the app, which works while its window is in the background.</summary>

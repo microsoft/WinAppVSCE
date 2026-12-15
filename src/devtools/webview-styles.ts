@@ -782,6 +782,7 @@ select.pfield { font-family: var(--vscode-font-family); }
 .comment-text {
     font-size: 13px;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -817,7 +818,7 @@ select.pfield { font-family: var(--vscode-font-family); }
 .comment-box-status { font-size: 11px; color: var(--vscode-descriptionForeground); }
 .comment-card {
     display: grid;
-    grid-template-columns: auto 1fr auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     gap: 10px;
     align-items: start;
     margin: 6px 0 10px;
@@ -838,7 +839,7 @@ select.pfield { font-family: var(--vscode-font-family); }
     background: var(--vscode-button-background);
     color: var(--vscode-button-foreground);
 }
-.comment-card-text { font-size: 13px; white-space: pre-wrap; }
+.comment-card-text { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .comment-card-meta { font-size: 11px; color: var(--vscode-descriptionForeground); word-break: break-all; }
 
 .pbtn.needs-confirm { border-color: var(--vscode-editorWarning-foreground); }

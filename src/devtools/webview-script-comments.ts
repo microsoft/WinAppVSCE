@@ -39,7 +39,7 @@ export const COMMENTS_FRAGMENT = `
             const empty = document.createElement('div');
             empty.className = 'props-empty';
             empty.textContent = resolved.length
-                ? 'No open comments (' + resolved.length + ' resolved). See them all with \u2018winapp devtools comments list --all\u2019.'
+                ? 'No open comments (' + resolved.length + ' resolved).'
                 : 'No comments for this app yet. Pick an element and use Comment in its header; they are saved in your '
                     + 'project. An agent can read them with \u2018winapp devtools comments list --status open --json\u2019.';
             el.commentsHost.appendChild(empty);
@@ -120,10 +120,15 @@ export const COMMENTS_FRAGMENT = `
         return fileLabel(comment.file) + (comment.line ? ':' + comment.line : '');
     }
 
+    function commentSubject(comment) {
+        const text = comment.text || '';
+        return text.length > 40 ? text.slice(0, 40) + '\u2026' : text;
+    }
+
     function buildComment(comment) {
         const done = comment.status === 'resolved';
         const live = !done && !!comment.handle;
-        const subject = (comment.text || '').length > 40 ? comment.text.slice(0, 40) + '\u2026' : (comment.text || '');
+        const subject = commentSubject(comment);
         const box = document.createElement('div');
         box.className = 'comment' + (done ? ' resolved' : '');
         box.setAttribute('role', 'listitem');
@@ -197,7 +202,7 @@ export const COMMENTS_FRAGMENT = `
         if (comment.status === 'open') {
             const resolve = commentButton(comment, 'resolve', 'Resolve', subject);
             resolve.title = 'Mark this comment resolved';
-            resolve.addEventListener('click', function () { resolveComment(comment.id); });
+            resolve.addEventListener('click', function () { resolveComment(comment); });
             actions.appendChild(resolve);
         }
         const remove = commentButton(comment, 'delete', 'Delete', subject);
@@ -219,25 +224,50 @@ export const COMMENTS_FRAGMENT = `
                 // Not loaded (outside Just my XAML, or deeper than the first read); the host fetches it.
                 vscode.postMessage({ type: 'revealElement', handle: comment.handle, keepView: true });
             }
-            setStatus('Selected the element for ' + comment.id, 'info');
+            setStatus('Selected ' + (comment.element || 'the element') + ' for \u201C' + commentSubject(comment) + '\u201D.', 'info', false, true);
             return;
         }
         setStatus('That element isn\u2019t on this screen right now. '
             + (comment.file ? 'Its actions are on the row.' : 'This comment has no source file.'), 'info');
     }
 
-    function resolveComment(id) {
-        setStatus('Resolving ' + id + '\u2026', 'info');
-        vscode.postMessage({ type: 'resolveComment', id: id });
+    /** The banner of the resolve in flight, so it goes once the comment leaves the open list. */
+    let resolving = null;
+
+    function resolveComment(comment) {
+        resolving = { id: comment.id, text: 'Resolving \u201C' + commentSubject(comment) + '\u201D\u2026' };
+        setStatus(resolving.text, 'info');
+        vscode.postMessage({ type: 'resolveComment', id: comment.id });
+    }
+
+    /** Clears the resolve banner when the list shows it done, or when a failure replaces it. */
+    function settleResolve(failed) {
+        if (!resolving) { return; }
+        const id = resolving.id;
+        if (!failed && state.comments.some(function (c) { return c.id === id && c.status === 'open'; })) { return; }
+        if (el.statusText.textContent === resolving.text) { setStatus(''); }
+        resolving = null;
     }
 
     // ───────────────── the selected element's comment, under Source ─────────────────
 
     const COMMENT_HINT = 'Enter to save \u00B7 Shift+Enter for a new line \u00B7 Esc to close';
+    const NOT_LINKED_HINT = 'Not linked to source: this element has no XAML line, so the comment is saved without one.';
+
+    /** Comments this pane saved, by element: one the engine could not place has no handle to find it by. */
+    const savedHere = {};
 
     /** The element's open comment, so the pane edits it rather than starting a second one. */
     function elementComment(handle) {
-        return state.comments.find(function (c) { return c.status === 'open' && !!handle && c.handle === handle; }) || null;
+        return state.comments.find(function (c) {
+            return c.status === 'open' && !!handle && (c.handle === handle || (!c.handle && savedHere[handle] === c.id));
+        }) || null;
+    }
+
+    /** The shown element has no declaration to anchor a comment to, as the header's missing source link says. */
+    function elementUnlinked(handle) {
+        const shown = state.properties;
+        return !!shown && shown.handle === handle && !(shown.source && shown.source.file);
     }
 
     /** Whether the comment a box was opened to edit has since been resolved or deleted. */
@@ -316,7 +346,7 @@ export const COMMENTS_FRAGMENT = `
         status.className = 'comment-box-status';
         status.setAttribute('role', 'status');
         status.setAttribute('aria-live', 'polite');
-        status.textContent = box.status || COMMENT_HINT;
+        status.textContent = box.status || (elementUnlinked(handle) ? NOT_LINKED_HINT + ' ' + COMMENT_HINT : COMMENT_HINT);
         host.appendChild(status);
         return host;
     }
@@ -339,7 +369,7 @@ export const COMMENTS_FRAGMENT = `
         main.appendChild(text);
         const meta = document.createElement('div');
         meta.className = 'comment-card-meta';
-        meta.textContent = 'Open \u00B7 ' + comment.id;
+        meta.textContent = 'Open \u00B7 ' + comment.id + (comment.anchored === false ? ' \u00B7 not linked to source' : '');
         main.appendChild(meta);
         card.appendChild(main);
 
@@ -356,7 +386,7 @@ export const COMMENTS_FRAGMENT = `
         resolve.className = 'pbtn';
         resolve.textContent = '\u2713 Resolve';
         resolve.setAttribute('aria-label', 'Resolve comment');
-        resolve.addEventListener('click', function () { resolveComment(comment.id); });
+        resolve.addEventListener('click', function () { resolveComment(comment); });
         card.appendChild(resolve);
         return card;
     }
@@ -364,7 +394,7 @@ export const COMMENTS_FRAGMENT = `
     const SAVE_FAILED = 'Couldn\u2019t save the comment: ';
 
     /** Answers a save from the comment box; another element's box may be open by now. */
-    function commentSaved(requestId, failure) {
+    function commentSaved(requestId, failure, id) {
         const saving = state.commentSaving;
         if (!saving || saving.requestId !== requestId) { return; }
         state.commentSaving = null;
@@ -374,8 +404,10 @@ export const COMMENTS_FRAGMENT = `
             else { setStatus(SAVE_FAILED + failure, 'error'); }
         } else {
             delete state.commentDrafts[saving.handle];
+            if (id) { savedHere[saving.handle] = id; }
             if (box) { state.commentBox = null; }
-            if (el.statusText.textContent.indexOf(SAVE_FAILED) === 0) { setStatus(''); }
+            if (elementUnlinked(saving.handle)) { setStatus('Saved. Not linked to source.', 'info', false, true); }
+            else if (el.statusText.textContent.indexOf(SAVE_FAILED) === 0) { setStatus(''); }
         }
         renderProperties();
     }

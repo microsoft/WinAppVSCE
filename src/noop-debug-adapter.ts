@@ -48,6 +48,13 @@ class SimpleEventEmitter<T> {
 	}
 }
 
+export interface WinAppSessionHooks {
+	/** Starts the app; the launch response waits for it, and a rejection ends the session without a dialog. */
+	launch?(): Promise<void>;
+	/** The user stopped or restarted the session. */
+	stop?(): void;
+}
+
 /**
  * Minimal debug adapter for the parent `winapp` session. The real debugging
  * happens in the child coreclr/node session, but this adapter must still
@@ -60,6 +67,8 @@ export class NoOpDebugAdapter implements vscode.DebugAdapter {
 	readonly onDidSendMessage: vscode.Event<vscode.DebugProtocolMessage> = this.sendMessageEmitter.event;
 	private seq = 1;
 
+	constructor(private readonly hooks: WinAppSessionHooks = {}) { }
+
 	private sendResponse(request: DebugRequest, body?: unknown): void {
 		this.sendMessageEmitter.fire({
 			seq: this.seq++,
@@ -68,6 +77,19 @@ export class NoOpDebugAdapter implements vscode.DebugAdapter {
 			success: true,
 			command: request.command,
 			body
+		} as vscode.DebugProtocolMessage);
+	}
+
+	/** The failure was already reported (or was a cancel); `showUser: false` keeps VS Code from adding a dialog. */
+	private sendQuietFailure(request: DebugRequest): void {
+		this.sendMessageEmitter.fire({
+			seq: this.seq++,
+			type: 'response',
+			request_seq: request.seq,
+			success: false,
+			command: request.command,
+			message: 'Canceled',
+			body: { error: { id: 1, format: 'Canceled', showUser: false } }
 		} as vscode.DebugProtocolMessage);
 	}
 
@@ -97,12 +119,18 @@ export class NoOpDebugAdapter implements vscode.DebugAdapter {
 			case 'attach':
 				// Acknowledge the launch/attach — this is the response VS Code
 				// keys `startDebugging`'s truthy result on.
-				this.sendResponse(msg);
+				if (!this.hooks.launch) {
+					this.sendResponse(msg);
+					break;
+				}
+				this.hooks.launch().then(() => this.sendResponse(msg), () => this.sendQuietFailure(msg));
 				break;
 			case 'configurationDone':
 				this.sendResponse(msg);
 				break;
 			case 'disconnect':
+			case 'terminate':
+				this.hooks.stop?.();
 				this.sendResponse(msg);
 				break;
 			default:

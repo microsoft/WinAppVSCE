@@ -144,6 +144,50 @@ export const PROPERTIES_FRAGMENT = `
             .concat(Array.from(el.propsViewport.querySelectorAll('[data-draft]')));
     }
 
+    /** Group sections and bodies are merged row by row; any other node is kept whole or replaced. */
+    const MERGED_PARTS = new Set(['pgroup-section', 'pgroup-body']);
+
+    /** Moves a fresh render into the pane, keeping each node that renders the same as before. */
+    function keepUnchanged(live, built) {
+        const fresh = Array.from(built.childNodes);
+        const old = Array.from(live.childNodes);
+        fresh.forEach(function (node, i) {
+            const prev = old[i];
+            if (!prev) { live.appendChild(node); return; }
+            if (sameRender(prev, node)) { return; }
+            if (MERGED_PARTS.has(node.className) && prev.className === node.className) { keepUnchanged(prev, node); return; }
+            live.replaceChild(node, prev);
+        });
+        for (let i = fresh.length; i < old.length; i++) { live.removeChild(old[i]); }
+    }
+
+    /** Equal markup and equal text in its boxes, which markup alone does not carry. */
+    function sameRender(a, b) {
+        if (!a.isEqualNode(b)) { return false; }
+        if (a.nodeType !== 1) { return true; }
+        const before = a.querySelectorAll('input, textarea');
+        const after = b.querySelectorAll('input, textarea');
+        for (let i = 0; i < before.length; i++) {
+            if (before[i].value !== after[i].value || before[i].checked !== after[i].checked) { return false; }
+        }
+        return true;
+    }
+
+    /** Where a focused control sits in the pane, so its rebuilt counterpart can take the focus. */
+    function pathInPane(node) {
+        const root = [el.propsHeader, el.propsViewport].find(function (r) { return node && r !== node && r.contains(node); });
+        if (!root) { return null; }
+        const steps = [];
+        for (let n = node; n !== root; n = n.parentNode) { steps.unshift(Array.prototype.indexOf.call(n.parentNode.children, n)); }
+        return { node: node, root: root, steps: steps };
+    }
+
+    function refocusPath(path) {
+        let node = path.root;
+        for (const i of path.steps) { node = node && node.children[i]; }
+        if (node && node.tagName === path.node.tagName) { node.focus(); }
+    }
+
     function renderProperties() {
         // Rebuilding would destroy an open menu under the pointer; redraw once it closes.
         if (((openDrop && el.propsViewport.contains(openDrop.root)) || document.querySelector('.wcp-pop'))
@@ -164,22 +208,38 @@ export const PROPERTIES_FRAGMENT = `
                         return (box.dataset.draftGroup || box.dataset.draft)
                             === (active.dataset.draftGroup || active.dataset.draft);
                     })
-                    .map(function (box) { return { key: box.dataset.draft, value: box.value }; }),
+                    .map(function (box) { return { key: box.dataset.draft, value: box.value, typed: box.value !== box.renderedValue }; }),
+                typed: active.value !== active.renderedValue,
                 committed: active.dataset.committed === '1',
                 save: active.saveDraft,
                 start: active.selectionStart,
                 end: active.selectionEnd,
             }
             : null;
+        const handle = state.properties && state.properties.handle;
+        const sameElement = !!handle && handle === renderedHandle;
+        const focusPath = !draft && sameElement ? pathInPane(active) : null;
 
         propsRendering = true;
         try {
-            renderPropertiesNow();
+            if (sameElement) {
+                // Built aside and merged, so unchanged nodes, and the focus in them, stay put.
+                const header = document.createElement('div');
+                const viewport = document.createElement('div');
+                renderPropertiesNow(header, viewport);
+                keepUnchanged(el.propsHeader, header);
+                keepUnchanged(el.propsViewport, viewport);
+            } else {
+                renderPropertiesNow(el.propsHeader, el.propsViewport);
+            }
         } finally {
             propsRendering = false;
         }
-        const handle = state.properties && state.properties.handle;
         renderedHandle = handle || null;
+        for (const box of draftBoxes()) {
+            if (box.renderedValue === undefined) { box.renderedValue = box.value; }
+        }
+        if (focusPath && !focusPath.node.isConnected) { refocusPath(focusPath); }
 
         if (!draft) { return; }
         if (handle !== draft.handle) {
@@ -187,17 +247,18 @@ export const PROPERTIES_FRAGMENT = `
             return;
         }
         const boxes = draftBoxes();
+        // Only what the user typed is carried; an untouched box shows the app's new value.
         if (!draft.committed) {
             for (const box of boxes) {
                 const saved = draft.values.find(function (value) { return value.key === box.dataset.draft; });
-                if (saved) { box.value = saved.value; }
+                if (saved && saved.typed) { box.value = saved.value; }
             }
         }
         for (const box of boxes) {
             if (box.dataset.draft !== draft.prop) { continue; }
             // A committed value is the app's to report back, not ours to keep.
             // Carry the flag so the stale box is not later restored as a draft.
-            if (!draft.committed) { box.value = draft.value; } else { box.dataset.committed = '1'; }
+            if (!draft.committed) { if (draft.typed) { box.value = draft.value; } } else { box.dataset.committed = '1'; }
             box.focus();
             if (draft.committed) { break; }
             try { box.setSelectionRange(draft.start, draft.end); } catch (e) { /* not a text box */ }
@@ -210,9 +271,9 @@ export const PROPERTIES_FRAGMENT = `
         if (propsRenderPending) { renderProperties(); }
     });
 
-    function renderPropertiesNow() {
-        el.propsHeader.textContent = '';
-        el.propsViewport.textContent = '';
+    function renderPropertiesNow(header, viewport) {
+        header.textContent = '';
+        viewport.textContent = '';
         const payload = state.properties;
 
         if (!payload || payload.error) {
@@ -222,35 +283,35 @@ export const PROPERTIES_FRAGMENT = `
             empty.textContent = payload && payload.error
                 ? payload.error
                 : 'Select an element to inspect its properties.';
-            el.propsViewport.appendChild(empty);
+            viewport.appendChild(empty);
             return;
         }
 
-        el.propsHeader.appendChild(buildPropsIdentity());
+        header.appendChild(buildPropsIdentity());
 
         if (payload.source && payload.source.file) {
-            el.propsHeader.appendChild(buildSourceLink(payload.source));
+            header.appendChild(buildSourceLink(payload.source));
         }
         if (payload.authoredNote) {
             const authored = note(payload.authoredNote);
             authored.classList.add('authored-note');
-            el.propsHeader.appendChild(authored);
+            header.appendChild(authored);
         }
         if (payload.templateNote) {
             const template = note(payload.templateNote);
             template.classList.add('authored-note');
-            el.propsHeader.appendChild(template);
+            header.appendChild(template);
         }
 
         const comment = buildCommentBlock(payload.handle);
-        if (comment) { el.propsHeader.appendChild(comment); }
+        if (comment) { header.appendChild(comment); }
 
         const references = buildReferences(payload.references);
-        if (references) { el.propsHeader.appendChild(references); }
+        if (references) { header.appendChild(references); }
 
-        if (payload.reactor) { el.propsHeader.appendChild(buildReactorComponent(payload)); }
+        if (payload.reactor) { header.appendChild(buildReactorComponent(payload)); }
 
-        el.propsHeader.appendChild(buildLayoutSection(payload));
+        header.appendChild(buildLayoutSection(payload));
 
         const all = payload.props || [];
         if (all.length === 0) {
@@ -258,7 +319,7 @@ export const PROPERTIES_FRAGMENT = `
             const empty = document.createElement('div');
             empty.className = 'props-empty';
             empty.textContent = 'This element reported no properties.';
-            el.propsViewport.appendChild(empty);
+            viewport.appendChild(empty);
             return;
         }
 
@@ -275,7 +336,7 @@ export const PROPERTIES_FRAGMENT = `
             if (members.length === 0) { continue; }
             members.sort(compareProps);
             shown += members.length;
-            el.propsViewport.appendChild(buildPropGroup(groupTitle(g), members, payload));
+            viewport.appendChild(buildPropGroup(groupTitle(g), members, payload));
         }
 
         if (shown === 0) {
@@ -292,16 +353,18 @@ export const PROPERTIES_FRAGMENT = `
                 clear.addEventListener('click', clearPropFilter);
                 empty.appendChild(clear);
             }
-            el.propsViewport.appendChild(empty);
+            viewport.appendChild(empty);
         }
 
         // A filter typed for one element stays for the next, so the count says it is still applied.
-        el.propCount.textContent = state.propFilter
+        const count = state.propFilter
             ? shown + ' of ' + all.length + (all.length === 1 ? ' property matches ' : ' properties match ')
                 + '\\u201C' + el.propFilter.value.trim() + '\\u201D'
             : shown + (shown === 1 ? ' property' : ' properties');
-        el.propCount.title = el.propCount.textContent;
-        el.propsViewport.appendChild(buildShowAllLink(all.length));
+        // A live region: rewriting the same text would announce it again on every refresh.
+        if (el.propCount.textContent !== count) { el.propCount.textContent = count; }
+        el.propCount.title = count;
+        viewport.appendChild(buildShowAllLink(all.length));
     }
 
     function clearPropFilter() {

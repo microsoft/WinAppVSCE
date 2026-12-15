@@ -184,7 +184,8 @@ export type ExtensionToWebviewMessage =
     | { type: 'layout'; layout: LayoutPayload }
     /** `notice` replaces the usual "Focus moved to" text; without a handle the selection stays where it is. */
     | { type: 'focusChanged'; handle?: string; label?: string; notice?: string }
-    | { type: 'commentAdded'; requestId: number }
+    /** `id` is the saved comment's, so the pane can show a comment the engine could not place on its element. */
+    | { type: 'commentAdded'; requestId: number; id?: string }
     | { type: 'capabilities'; canEdit: boolean; canPick: boolean; canHighlight: boolean }
     /** Headless: nothing is drawn in the app until its toolbar is shown. */
     | { type: 'headless'; on: boolean };

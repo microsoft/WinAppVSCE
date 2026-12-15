@@ -58,6 +58,11 @@ function fixtureProcessId(): number {
     return app!.processId!;
 }
 
+function fixtureRunning(): boolean {
+    const result = spawnSync('tasklist', ['/FI', 'IMAGENAME eq SmokeFixture.exe', '/NH'], { encoding: 'utf-8', timeout: 30_000 });
+    return /SmokeFixture\.exe/i.test(result.stdout ?? '');
+}
+
 function readNativeWindowOpen(): boolean {
     const result = spawnSync(
         devToolsCliPath(),
@@ -343,6 +348,38 @@ test('a comment added from the header shows as a card and in the list, and Edit 
     await frame.locator('#comments-host .comment', { hasText: note }).getByRole('button', { name: /^Delete:/ }).click();
     await confirmDelete();
     await expect(frame.locator('#comments-host .comment', { hasText: note })).toHaveCount(0, { timeout: 30_000 });
+    await frame.locator('#tab-tree').click();
+});
+
+test('a long comment wraps in its card, and resolving it clears the banner and lists it as resolved @winui-app', async () => {
+    test.setTimeout(180_000);
+    const frame = await devToolsFrame();
+    await frame.locator('#filter').fill('FixtureHeading');
+    await frame.locator('.tree-row', { hasText: 'FixtureHeading' }).last().click();
+    await expect(frame.locator('#props-header .props-name')).toHaveText('#FixtureHeading');
+
+    const tag = `E2E long ${Date.now()}`;
+    await frame.locator('#props-header').getByRole('button', { name: 'Add comment' }).click();
+    const box = frame.locator('#props-header .comment-box-text');
+    await box.fill(tag + ' ' + 'x'.repeat(3000));
+    await box.press('Enter');
+    const card = frame.locator('#props-header .comment-card');
+    await expect(card.locator('.comment-card-text')).toContainText(tag, { timeout: 30_000 });
+    const widths = await frame.locator('#props-header').evaluate(header => ({ scroll: header.scrollWidth, client: header.clientWidth }));
+    expect(widths.scroll, 'the card wraps instead of widening the header').toBeLessThanOrEqual(widths.client + 1);
+    await expect(card.getByRole('button', { name: 'Resolve comment' })).toBeInViewport();
+
+    await card.getByRole('button', { name: 'Resolve comment' }).click();
+    await expect(frame.locator('#status')).toHaveClass(/hidden/, { timeout: 30_000 });
+    await frame.locator('#tab-comments').click();
+    await expect(frame.locator('#comments-host .comments-caption', { hasText: /^RESOLVED/ })).toBeVisible({ timeout: 30_000 });
+    const row = frame.locator('#comments-host .comment.resolved', { hasText: tag });
+    await expect(row).toHaveCount(1);
+    expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'a list row wraps too').toBe(true);
+
+    await row.getByRole('button', { name: /^Delete:/ }).click();
+    await confirmDelete();
+    await expect(row).toHaveCount(0, { timeout: 30_000 });
     await frame.locator('#tab-tree').click();
 });
 
@@ -744,6 +781,70 @@ test('a whole Thickness typed into one Margin field is applied as XAML reads it 
     await expect.poll(() => liveValue('FixturePanel', 'Margin'), { timeout: 30_000 }).toBe('24,24,24,24');
 });
 
+test('a box clicked into but not typed in never writes back a value the app replaced @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureStaleText', 'Text');
+    const box = row.locator('input[aria-label="Text"]');
+    await box.click();
+    const write = spawnSync(devToolsCliPath(), ['devtools', 'set-property', 'FixtureStaleText', 'Text', 'Newer from CLI',
+        '-a', 'SmokeFixture'], { encoding: 'utf8' });
+    expect(write.status, write.stderr).toBe(0);
+    await expect(box).toHaveValue('Newer from CLI', { timeout: 15_000 });
+    await expect(box).toBeFocused();
+    await frame.locator('#prop-filter').click();
+    await ctx!.page.waitForTimeout(2_000);
+    expect(liveValue('FixtureStaleText', 'Text')).toBe('Newer from CLI');
+});
+
+test('Enter on an unchanged FontSize set by a Style writes nothing, so the Style still supplies it @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureStyledButton', 'FontSize');
+    const box = row.locator('input[aria-label="FontSize"]');
+    await expect(box).toHaveValue('18');
+    await box.press('Enter');
+    await ctx!.page.waitForTimeout(2_000);
+    const read = JSON.parse(readLiveProperty('FixtureStyledButton', 'FontSize')) as { properties?: { valueSource?: string }[] };
+    expect(read.properties?.[0]?.valueSource).toBe('Style');
+    await expect(row.locator('.pdot')).toBeHidden();
+});
+
+test('a read-only property such as ActualWidth expands with no editor @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureHeading', 'ActualWidth');
+    await expect(row.locator('.pexpand')).toContainText('Read-only');
+    await expect(row.locator('.pexpand input, .pexpand .pdrop-btn')).toHaveCount(0);
+});
+
+test('a live element refreshing every second keeps keyboard focus and leaves the property count alone @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    await frame.locator('#prop-filter').fill('');
+    await selectRow(frame, 'FixtureLiveClock');
+    invokeInApp('FixtureClockToggle');
+    try {
+        const text = frame.locator('.prow[data-prop="Text"] .pvalue');
+        await expect(text).toHaveText(/^\d\d:\d\d:\d\d$/, { timeout: 15_000 });
+        const comment = frame.locator('#props-header button[aria-label="Add comment"]');
+        await comment.focus();
+        const rewrites = await frame.locator('#prop-count').evaluate(count => new Promise<number>(resolve => {
+            let seen = 0;
+            new MutationObserver(records => { seen += records.length; })
+                .observe(count, { childList: true, characterData: true, subtree: true });
+            setTimeout(() => resolve(seen), 3_500);
+        }));
+        expect(rewrites).toBe(0);
+        await expect(comment).toBeFocused();
+        await text.focus();
+        await ctx!.page.waitForTimeout(2_500);
+        await expect(text).toBeFocused();
+    } finally {
+        invokeInApp('FixtureClockToggle');
+    }
+});
+
 test('a working binding shows its value without the engine\u2019s caveat paragraph @winui-app', async () => {
     test.setTimeout(120_000);
     const frame = await devToolsFrame();
@@ -949,16 +1050,19 @@ test('after the panel is closed, the app toolbar opens it in VS Code, not the na
     await frame.locator('#tab-tree').click();
 });
 
-// Reload ends the debug session but not the app; the panel must come back connected to it.
-test('after Reload Window the panel returns, connected to the running app @winui-app', async () => {
-    test.setTimeout(300_000);
+// Reload stops the apps the window launched, as closing it does, so no panel is left behind; F5 starts over.
+test('after Reload Window the app stops and its panel closes, and F5 brings both back @winui-app', async () => {
+    test.setTimeout(420_000);
     await devToolsFrame();
     await runCommand(ctx!.page, 'Developer: Reload Window');
-    await ctx!.page.waitForTimeout(5_000);
-    const frame = await devToolsFrame(180_000);
+    const tab = ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' });
+    await expect.poll(() => fixtureRunning(), { timeout: 60_000 }).toBe(false);
+    await expect(tab).toHaveCount(0, { timeout: 60_000 });
+    await ctx!.page.keyboard.press('F5');
+    const frame = await devToolsFrame(240_000);
     await expect(frame.locator('.tree-row').first()).toBeVisible({ timeout: 120_000 });
     expect(readNativeWindowOpen()).toBe(false);
-    await expect(ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' })).toHaveCount(1);
+    await expect(tab).toHaveCount(1);
 });
 
 // Last: it ends the shared app.

@@ -51,6 +51,8 @@ export class PanelComments {
     private rerun: boolean | undefined;
     private lastJson = '';
     private lastLiveJson = '';
+    /** The comments the engine lists; it refuses to change any other, such as a resolved one. */
+    private liveIds = new Set<string>();
     /** The CLI's view of each comment (current line, placement note), keyed by id. */
     private details = new Map<string, CommentPayload>();
     private detailsStale = true;
@@ -107,6 +109,7 @@ export class PanelComments {
                 line: row.line,
             })) ?? [];
             if (!this.host.connected()) { return; }
+            this.liveIds = new Set(comments.map(comment => comment.id));
             const changed = JSON.stringify(comments) !== this.lastLiveJson;
             this.lastLiveJson = JSON.stringify(comments);
             // While the store is broken, every read re-checks it, so fixing the file clears the error.
@@ -129,6 +132,9 @@ export class PanelComments {
                     diagnostic: detail.diagnostic,
                 };
             });
+            // The engine lists only open comments; the CLI's read has the resolved ones the tab lists after them.
+            const resolved = storeError ? [] : [...this.details.values()].filter(detail => detail.status === 'resolved' && !this.liveIds.has(detail.id));
+            comments = comments.concat(resolved);
         } else {
             try {
                 comments = await this.host.cli.comments(this.host.sourceRoot());
@@ -179,14 +185,14 @@ export class PanelComments {
                     this.host.post({ type: 'commentError', requestId: message.requestId, message: 'Not connected to the app, so the comment cannot be anchored.' });
                     return;
                 }
-                const failure = message.id
-                    ? await this.edit(message.handle, message.id, message.text)
+                const saved = message.id
+                    ? { failure: await this.edit(message.handle, message.id, message.text), id: message.id }
                     : await this.add(client, message.handle, message.text);
-                if (failure) {
-                    this.host.log(`Comment.add failed: ${failure}`);
-                    this.host.post({ type: 'commentError', requestId: message.requestId, message: failure });
+                if (saved.failure) {
+                    this.host.log(`Comment.add failed: ${saved.failure}`);
+                    this.host.post({ type: 'commentError', requestId: message.requestId, message: saved.failure });
                 } else {
-                    this.host.post({ type: 'commentAdded', requestId: message.requestId });
+                    this.host.post({ type: 'commentAdded', requestId: message.requestId, id: saved.id });
                 }
                 await this.refresh(true);
                 return;
@@ -200,7 +206,7 @@ export class PanelComments {
                     return;
                 }
                 try {
-                    if (client && this.host.connected()) {
+                    if (client && this.host.connected() && this.liveIds.has(message.id)) {
                         await client.send(resolve ? 'Comment.resolve' : 'Comment.delete', { id: message.id });
                     } else {
                         await this.host.cli.changeComment(this.host.sourceRoot(), message.id, resolve ? 'resolve' : 'delete');
@@ -219,18 +225,18 @@ export class PanelComments {
     }
 
     /** A stale handle must not silently retarget a draft to a reused name. */
-    private async add(client: DevToolsClient, handle: string, text: string): Promise<string | undefined> {
+    private async add(client: DevToolsClient, handle: string, text: string): Promise<{ failure?: string; id?: string }> {
         if (!client.supports('Comment.add')) {
-            return 'This app\u2019s DevTools engine does not support UI comments.';
+            return { failure: 'This app\u2019s DevTools engine does not support UI comments.' };
         }
         try {
-            await client.send('Comment.add', { handle, text });
-            return undefined;
+            const result = await client.send<{ id?: string } | undefined>('Comment.add', { handle, text });
+            return { id: result?.id };
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             // The engine's failure is generic; the store itself says why (read-only, corrupt).
             const problem = await this.host.cli.commentStoreProblem(this.host.sourceRoot()).catch(() => undefined);
-            return problem ? `${problem} The comment was not saved.` : message;
+            return { failure: problem ? `${problem} The comment was not saved.` : message };
         }
     }
 

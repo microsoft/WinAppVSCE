@@ -94,9 +94,6 @@
         "filenames": [
           "AppxManifest.xml",
           "appxmanifest.xml"
-        ],
-        "aliases": [
-          "AppxManifest"
         ]
       }
     ],

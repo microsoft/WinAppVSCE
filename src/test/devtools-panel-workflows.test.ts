@@ -13,6 +13,8 @@ const disposable = { dispose() {} };
 class Panel {
     viewColumn = 1;
     visible = false;
+    title = '';
+    showOptions: { viewColumn?: number } | undefined;
     messages: ExtensionToWebviewMessage[] = [];
     reveals: unknown[][] = [];
     receive: (message: WebviewToExtensionMessage) => void = () => { throw new Error('No message handler'); };
@@ -64,7 +66,13 @@ const stub = {
         executeCommand: async (name: string) => { executed.push(name); },
     },
     window: {
-        createWebviewPanel: () => { const panel = new Panel(); panels.push(panel); return panel; },
+        createWebviewPanel: (_type: string, title: string, showOptions: { viewColumn?: number }) => {
+            const panel = new Panel();
+            panel.title = title;
+            panel.showOptions = showOptions;
+            panels.push(panel);
+            return panel;
+        },
         registerWebviewPanelSerializer: () => disposable,
         createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
         showTextDocument: async (_target: unknown, options: Record<string, unknown>) => { shownDocuments.push(options); },
@@ -134,7 +142,7 @@ test('launching a project reuses its comments panel instead of opening a second 
     assert.equal(panels.at(-1), panel, 'no second panel');
     await until(() => panel.messages.some(m => m.type === 'status' && m.status.state === 'connected'));
     assert.ok(panel.messages.some(m => m.type === 'showInspect'));
-    assert.ok(engine.received.some(m => m.method === 'Inspector.registerExternal'));
+    await until(() => engine.received.some(m => m.method === 'Inspector.registerExternal'));
     await DevToolsPanel.showComments(extensionUri, process.cwd());
     assert.equal(panels.at(-1), panel, 'Open DevTools Comments shows the live panel');
 });
@@ -148,6 +156,21 @@ test('showing an open panel reveals it in its own editor group', async t => {
     await DevToolsPanel.show(pid, extensionUri, 1);
     assert.equal(panels.at(-1), panel, 'no second panel');
     assert.deepEqual(panel.reveals.at(-1), [undefined, false]);
+});
+
+test('a new panel opens beside the code, and its tab names the app and PID once connected', async t => {
+    // This process is the "app", so the tab can name a real exe.
+    const pid = process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    assert.equal(panel.showOptions?.viewColumn, stub.ViewColumn.Beside);
+    assert.equal(panel.title, 'WinUI DevTools');
+    panel.receive({ type: 'ready' });
+    await until(() => panel.title === `WinUI DevTools \u00B7 node (PID ${pid})`);
+    await DevToolsPanel.showComments(extensionUri, os.tmpdir());
+    assert.equal(panels.at(-1)!.title, 'WinUI DevTools', 'a comments-only panel names no app');
 });
 
 test('tree selection updates the engine selection and highlight', async t => {
@@ -628,7 +651,7 @@ test('Reload Window restores the panel and reconnects to the still-running app',
     restored.receive({ type: 'ready' });
     await until(() => restored.messages.some(m => m.type === 'status' && m.status.state === 'connected'));
     assert.ok(restored.messages.some(m => m.type === 'identity' && m.processId === pid));
-    assert.ok(engine.received.some(m => m.method === 'Inspector.registerExternal'), 'VS Code is the inspector again');
+    await until(() => engine.received.some(m => m.method === 'Inspector.registerExternal'));
 
     const gone = new Panel();
     let closed = false;
@@ -711,6 +734,33 @@ test('properties come back after the app stops responding, even when nothing cha
     await until(() => panel.messages.slice(at).some(m => m.type === 'properties'));
 });
 
+test('an app paused at a breakpoint shows a plain paused state in Properties, not the engine\'s internal error', async t => {
+    const pid = 899250 + process.pid;
+    let paused = false;
+    // What the engine answers while the debugger holds the UI thread (WAIT_TIMEOUT).
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Property.get': () => {
+            if (paused) { throw Object.assign(new Error('internal error'), { code: -32603, data: { hresult: '0x80070102' } }); }
+            return { props: [{ name: 'Text', value: 'a', type: 'String' }] };
+        },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.visible = true;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'h' });
+    await until(() => panel.messages.some(m => m.type === 'properties'));
+    paused = true;
+    await until(() => panel.messages.some(m => m.type === 'propertiesError'));
+    const error = panel.messages.find(m => m.type === 'propertiesError');
+    assert.match(error?.type === 'propertiesError' ? error.message : '', /^The app is paused in the debugger/);
+    paused = false;
+    const at = panel.messages.length;
+    await until(() => panel.messages.slice(at).some(m => m.type === 'properties'));
+});
+
 test('Show DevTools Panel opens the app this window launched without asking', async t => {
     const pid = 841000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
@@ -724,6 +774,19 @@ test('Show DevTools Panel opens the app this window launched without asking', as
     assert.equal(panels.length, before + 1);
     assert.equal(quickPicks.length, 0, 'no app picker');
     assert.equal(run.mock.callCount(), 0, 'no app discovery');
+});
+
+test('Show DevTools Panel never opens an app this window did not start without asking', async t => {
+    const pid = 841100 + process.pid;
+    t.mock.method(DevToolsCli.prototype, 'run', async () => ({ apps: [{ processId: pid, processName: 'Other', attached: true }] }));
+    const offered: { description?: string; detail?: string }[][] = [];
+    t.mock.method(stub.window, 'showQuickPick', async (items: { description?: string; detail?: string }[]) => { offered.push(items); return undefined; });
+    commandsModule.registerDevToolsCommands({ extensionPath: process.cwd(), extensionUri, subscriptions: [] } as never);
+    const before = panels.length;
+    await registered.get('winapp.showDevTools')!();
+    assert.equal(panels.length, before, 'nothing opens until the user picks');
+    assert.equal(offered.length, 1, 'the one app is offered, not opened');
+    assert.match(offered[0][0].detail ?? '', /Not started from this window: another VS Code window may be showing its DevTools/);
 });
 
 test('Show DevTools Panel with no app offers to start debugging, not only to attach', async t => {
@@ -873,7 +936,7 @@ test('an app with no XAML source shows the raw tree with an explanation, not an 
     const raw = { handle: 'raw', type: 'Microsoft.UI.Xaml.Controls.Grid', name: '', childCount: 0, children: [] };
     const engine = await FakeDevToolsEngine.start(pid, {
         methods: [...USED_METHODS],
-        handlers: { 'VisualTree.enumerate': params => ({ nodes: params.authored ? [] : [raw] }) },
+        handlers: { 'VisualTree.enumerate': params => (params.authored ? { nodes: [], authored: true, sourceInstrumented: false } : { nodes: [raw] }) },
     });
     t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
     await DevToolsPanel.show(pid, extensionUri);
@@ -884,6 +947,25 @@ test('an app with no XAML source shows the raw tree with an explanation, not an 
     assert.ok(tree?.type === 'tree');
     assert.equal(tree.tree.nodes[0].handle, 'raw');
     assert.match(tree.tree.notice ?? '', /no XAML source information/);
+});
+
+test('a window whose content was made in code says so, not that the app has no XAML source', async t => {
+    const pid = 870250 + process.pid;
+    const raw = { handle: 'raw', type: 'Microsoft.UI.Xaml.Controls.StackPanel', name: 'SecondWindowRoot', childCount: 0, children: [] };
+    // What the engine answers for a second window built in code, in an app with source information.
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: { 'VisualTree.enumerate': params => (params.authored ? { nodes: [], authored: true, sourceInstrumented: true } : [raw]) },
+    });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'tree'));
+    const tree = panel.messages.find(m => m.type === 'tree');
+    assert.ok(tree?.type === 'tree');
+    assert.equal(tree.tree.nodes[0].handle, 'raw');
+    assert.match(tree.tree.notice ?? '', /^Nothing in this window comes from your XAML/);
 });
 
 test('the window picker names windows by title and adds a window when Surface.changed says one opened', async t => {
@@ -1067,6 +1149,42 @@ test('an off-screen comment carries no handle, and Edit replaces a comment throu
     assert.deepEqual(edit?.slice(0, 10), ['devtools', 'comments', 'add', '--from-element', 'h-title', '--app', String(pid), '-t', 'b, reworded', '--id']);
     assert.equal(edit?.[10], 'on');
     assert.ok(!edit?.includes('--source-root'), 'the app\'s own project store, not the workspace');
+});
+
+test('the live list adds the resolved comments the engine leaves out, and a new comment\'s id reaches the pane', async t => {
+    const pid = 870600 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, {
+        methods: [...USED_METHODS],
+        handlers: {
+            'Comment.list': () => ({ total: 1, placed: 1, comments: [
+                { id: 'open', text: 'a', status: 'open', element: 'Button #Go', file: '', uri: '', anchor: 'x', line: 3, placed: true, handle: 'h-title' },
+            ] }),
+            'Comment.add': () => ({ id: 'cmt_new', status: 'open', placed: false }),
+        },
+    });
+    t.mock.method(DevToolsCli.prototype, 'comments', async () => [
+        { id: 'open', text: 'a', status: 'open', anchored: true },
+        { id: 'done', text: 'b', status: 'resolved', anchored: true, element: 'Grid' },
+    ]);
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments' && m.comments.length === 2));
+    const list = panel.messages.filter(m => m.type === 'comments').at(-1);
+    assert.ok(list?.type === 'comments');
+    assert.deepEqual(list.comments.map(c => [c.id, c.status]), [['open', 'open'], ['done', 'resolved']]);
+
+    // The engine refuses to change a comment it does not list, so a resolved one is deleted through the CLI.
+    const writes = t.mock.method(DevToolsCli.prototype, 'changeComment', async () => {});
+    panel.receive({ type: 'deleteComment', id: 'done' });
+    await until(() => writes.mock.callCount() === 1);
+    assert.deepEqual(writes.mock.calls[0].arguments.slice(1), ['done', 'delete']);
+    assert.ok(!engine.received.some(m => m.method === 'Comment.delete'));
+
+    panel.receive({ type: 'addComment', handle: 'h-title', text: 'c', requestId: 3 });
+    await until(() => panel.messages.some(m => m.type === 'commentAdded'));
+    assert.deepEqual(panel.messages.find(m => m.type === 'commentAdded'), { type: 'commentAdded', requestId: 3, id: 'cmt_new' });
 });
 
 test('the engine echoing the panel\'s own selection does not steal keyboard focus', async t => {
@@ -1761,6 +1879,23 @@ test('the last live edit is remembered for the app, so a crash right after it ca
     assert.equal(DevToolsPanel.lastEditFor(pid), undefined, 'read once, by the run that ended');
 });
 
+test('a crash still names the last edit when the app exits long after its DevTools pipe dropped', async t => {
+    const pid = 851950 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'setProperty', handle: 'h-title', name: 'FontSize', value: '1e6', writeType: 'Double' });
+    await until(() => engine.received.some(m => m.method === 'HotReload.setProperty'));
+    await engine.stop();
+    await until(() => panel.onDispose === undefined);
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now + 85_000);
+    assert.deepEqual(DevToolsPanel.lastEditFor(pid), { name: 'FontSize', secondsAgo: 0 });
+});
+
 test('the tree total is the engine\'s count for the tree shown', () => {
     const result = { nodes: [], authored: true, authoredNodes: 29, censusNodes: 216 };
     assert.equal(treeTotal(result, true), 29);
@@ -1786,6 +1921,22 @@ test('after an extension host restart, the old host\'s dead DevTools tabs close 
     // While this host owns a panel, a DevTools tab may be its own; nothing else is closed.
     await DevToolsPanel.showComments(extensionUri, path.join(os.tmpdir(), 'other-project'));
     assert.equal(closed.length, 1);
+});
+
+test('a dead DevTools tab left by a restarted extension host closes on its own soon after startup', async t => {
+    const dead = { input: new stub.TabInputWebview('mainThreadWebview-winapp.devToolsPanel') };
+    const closed: unknown[][] = [];
+    (stub.window as Record<string, unknown>).tabGroups = { all: [{ tabs: [dead] }], close: async (tabs: unknown[]) => { closed.push(tabs); return true; } };
+    const context = { extensionPath: process.cwd(), extensionUri, subscriptions: [] as { dispose(): void }[] };
+    t.after(() => {
+        for (const item of context.subscriptions) { item.dispose(); }
+        delete (stub.window as Record<string, unknown>).tabGroups;
+    });
+    DevToolsPanel.disposeAll();
+    commandsModule.registerDevToolsCommands(context as never);
+    assert.deepEqual(closed, [], 'not before a reloaded window could restore its panels');
+    await until(() => closed.length > 0);
+    assert.deepEqual(closed, [[dead]]);
 });
 
 test('two DevTools opens for one app at once give one panel', async t => {

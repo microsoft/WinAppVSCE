@@ -40,6 +40,8 @@ async function chooseSourceRoot(processName?: string, exePath?: string): Promise
 }
 
 const COMMENT_STORE = path.join('.winapp', 'ui-comments.json');
+/** Long enough for a reloaded window to hand its restored panels back to this host. */
+export const DEAD_TAB_SWEEP_MS = 3_000;
 const COMMENT_STORE_GLOB = '**/.winapp/ui-comments.json';
 /** Not BUILD_OUTPUT_EXCLUDE_GLOB: that skips .winapp, the folder being searched for. */
 const COMMENT_STORE_EXCLUDE = '{**/node_modules/**,**/bin/**,**/obj/**}';
@@ -68,6 +70,10 @@ function withProgress<T>(title: string, task: () => Promise<T>): Thenable<T> {
 }
 
 export function registerDevToolsCommands(context: vscode.ExtensionContext): void {
+    // Once a reloaded window has restored its panels, any DevTools tab left belongs to a host that is gone.
+    const sweep = setTimeout(() => { void DevToolsPanel.closeDeadTabs().catch(() => undefined); }, DEAD_TAB_SWEEP_MS);
+    sweep.unref?.();
+    context.subscriptions.push({ dispose: () => clearTimeout(sweep) });
     let devToolsCli: DevToolsCli | undefined;
     const cli = () => devToolsCli ??= new DevToolsCli(context.extensionPath, message => getWinappOutputChannel().appendLine(message));
     const register = (name: string, run: () => Promise<void>) => {
@@ -110,14 +116,14 @@ export function registerDevToolsCommands(context: vscode.ExtensionContext): void
                 return existing;
             }
         });
-        await DevToolsPanel.show(picked.app.processId, context.extensionUri, vscode.ViewColumn.Active, sourceRoot);
+        await DevToolsPanel.show(picked.app.processId, context.extensionUri, vscode.ViewColumn.Beside, sourceRoot);
     });
 
     register('winapp.showDevTools', async () => {
         // The app this window is debugging is the one the user means; other apps need a choice.
         const launched = DevToolsPanel.launchedApps();
         if (launched.length === 1) {
-            await DevToolsPanel.show(launched[0], context.extensionUri, vscode.ViewColumn.Active,
+            await DevToolsPanel.show(launched[0], context.extensionUri, vscode.ViewColumn.Beside,
                 DevToolsPanel.knownSourceRoot(launched[0]));
             return;
         }
@@ -132,16 +138,19 @@ export function registerDevToolsCommands(context: vscode.ExtensionContext): void
             if (choice === start) { await vscode.commands.executeCommand('workbench.action.debug.start'); }
             return;
         }
-        const app = apps.length === 1 ? apps[0] : (await vscode.window.showQuickPick(apps.map(entry => ({
+        // An app this window didn't start may be another VS Code window's; opening it there takes over its inspector.
+        const ours = (processId: number) => launched.includes(processId) || DevToolsPanel.knownSourceRoot(processId) !== undefined;
+        const app = apps.length === 1 && ours(apps[0].processId) ? apps[0] : (await vscode.window.showQuickPick(apps.map(entry => ({
             label: entry.windowTitle || entry.processName,
             description: `${entry.processName} (${entry.processId})`,
+            detail: ours(entry.processId) ? undefined : 'Not started from this window: another VS Code window may be showing its DevTools.',
             app: entry,
         })), { placeHolder: 'Show WinUI DevTools for' }))?.app;
         if (!app) { return; }
         const sourceRoot = DevToolsPanel.knownSourceRoot(app.processId)
             ?? await chooseSourceRoot(app.processName, await processImagePath(app.processId));
         if (!sourceRoot) { return; }
-        await DevToolsPanel.show(app.processId, context.extensionUri, vscode.ViewColumn.Active, sourceRoot);
+        await DevToolsPanel.show(app.processId, context.extensionUri, vscode.ViewColumn.Beside, sourceRoot);
     });
 
     register('winapp.openDevToolsComments', async () => {

@@ -75,6 +75,8 @@ function prepareUserDataDir(): string {
             'security.workspace.trust.enabled': false,
             // Modal prompts render in the page, where tests can answer them, instead of as OS dialogs.
             'window.dialogStyle': 'custom',
+            // The floating debug toolbar sits over editor tabs, where tests click; dock it in the Run view.
+            'debug.toolBarLocation': 'docked',
         }, null, 2),
     );
     return userDataDir;

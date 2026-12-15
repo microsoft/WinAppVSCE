@@ -99,7 +99,7 @@ Choosing a different kind stages it; nothing changes in the app until you click 
 
 Leave review notes on elements for yourself, your team or an agent.
 
-- **Add:** select an element and click **Comment** in the properties header. Type, then press **Enter** to save (**Shift+Enter** for a new line, **Esc** to close).
+- **Add:** select an element and click **Comment** in the properties header. Type, then press **Enter** to save (**Shift+Enter** for a new line, **Esc** to close). An element with no XAML line, such as one created in code, gets a comment that is "not linked to source".
 - **Edit or resolve:** an element's open comment shows as a card under its source link, with **Edit** and **Resolve**.
 - **Review:** the **Comments** tab lists open comments by file, then resolved ones. A filled dot means the element is on screen; "not on this screen" means it isn't right now. Click a comment to select its element; **Show in tree** jumps back to the tree.
 
@@ -145,8 +145,9 @@ The winapp CLI guides cover more than this page: running DevTools without VS Cod
 
 ## Good to know
 
-- **The panel closes with the app.** Closing the panel yourself keeps VS Code as the app's inspector, so the toolbar's **Open DevTools window** brings the panel back. Launching a project whose comments are open turns that tab into the live panel.
+- **The panel closes with the app.** Stopping the session, closing VS Code, Reload Window and Restart Extension Host all stop the app VS Code launched, and its panel closes. Closing the panel yourself keeps VS Code as the app's inspector, so the toolbar's **Open DevTools window** brings the panel back. Launching a project whose comments are open turns that tab into the live panel.
 - **Packaged apps** need **App execution aliases** turned on in Windows Settings for DevTools to attach.
+- **DevTools needs a trusted workspace.** In Restricted Mode its commands are hidden and the panel doesn't open.
 
 ## Troubleshooting
 
@@ -155,4 +156,4 @@ The winapp CLI guides cover more than this page: running DevTools without VS Cod
 | The panel doesn't open on F5 | There's no WinApp launch configuration, so F5 used another debugger; or `devTools` is `off`, the app isn't WinUI 3, or the CLI's saved default is off. | Add a WinApp configuration to `launch.json` (see [Get started](#get-started)) and set `"devTools": "on"`. For other app types, a warning explains why DevTools was skipped. |
 | The panel opens but never connects | The app is packaged and App execution aliases are off, or the app closed before DevTools attached. | Turn on **App execution aliases** in Windows Settings and relaunch. The panel shows why it couldn't connect. |
 | The tree shows framework elements, not my XAML | DevTools attached after the app started, so there's no XAML source information. | Launch the app with DevTools from the start (F5). |
-| Protocol details | | The **WinUI DevTools** output channel logs the panel's traffic with the app. |
+| DevTools reports an error | | The **WinUI DevTools** output channel logs DevTools errors, such as failed requests to the app. It appears in the Output panel after the first one. |

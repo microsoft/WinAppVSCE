@@ -161,6 +161,13 @@ describe('package.json contributions', () => {
 		);
 	});
 
+	// An alias on the built-in xml language renames it for every XML file, not just manifests.
+	it('maps manifests to XML without renaming the XML language', () => {
+		const xml = manifest.contributes.languages.find((entry: { id: string }) => entry.id === 'xml');
+		assert.deepEqual(xml.extensions, ['.appxmanifest']);
+		assert.equal(xml.aliases, undefined);
+	});
+
 	it('activates for the debug flows that have no launch.json yet', () => {
 		const activationEvents: string[] = manifest.activationEvents;
 		// guessDebugger() fires onDebugInitialConfigurations before asking any

@@ -23,10 +23,18 @@ export interface DevToolsLaunchConfig {
     [key: string]: unknown;
 }
 
-/** The explicit mode, or undefined when the CLI default applies. */
+/** The explicit mode, in any case and spacing, or undefined when the CLI default applies. */
 export function devToolsMode(config: DevToolsLaunchConfig | undefined): DevToolsMode | undefined {
     const mode = config?.devTools;
-    return (DEVTOOLS_MODES as readonly unknown[]).includes(mode) ? mode as DevToolsMode : undefined;
+    const normalized = typeof mode === 'string' ? mode.trim().toLowerCase() : mode;
+    return (DEVTOOLS_MODES as readonly unknown[]).includes(normalized) ? normalized as DevToolsMode : undefined;
+}
+
+/** The launch.json error for a `devTools` value that is set but isn't a mode, or undefined. */
+export function devToolsConfigError(config: DevToolsLaunchConfig | undefined): string | undefined {
+    if (config?.devTools === undefined || devToolsMode(config)) { return undefined; }
+    const modes = DEVTOOLS_MODES.map(mode => `"${mode}"`).join(', ');
+    return `"devTools" must be one of ${modes}, but this launch configuration sets it to ${JSON.stringify(config.devTools)}.`;
 }
 
 /** Whether the user explicitly asked for DevTools (on or headless). */

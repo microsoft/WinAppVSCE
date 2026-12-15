@@ -467,7 +467,9 @@ export const TREE_FRAGMENT = `    // ──────────────�
         rebuildRows();
         const index = indexOfHandle(handle);
         if (index !== -1) {
-            const target = index * ROW_HEIGHT;
+            // Grow the tree before scrolling: the browser clamps scrollTop to the height left by a filter.
+            el.treeSizer.style.height = (state.rows.length * ROW_HEIGHT) + 'px';
+            const target = el.treeSizer.offsetTop + index * ROW_HEIGHT;
             const viewTop = el.treeViewport.scrollTop;
             const viewBottom = viewTop + el.treeViewport.clientHeight;
             if (target < viewTop || target + ROW_HEIGHT > viewBottom) {

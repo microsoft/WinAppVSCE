@@ -22,6 +22,8 @@ export interface LaunchRunProcessOptions {
 	args: readonly string[];
 	cwd: string;
 	outputChannel: vscode.OutputChannel;
+	/** Aborted when the user stops the debug session, which cancels the run like the notification's Cancel. */
+	signal?: AbortSignal;
 }
 
 /**
@@ -33,7 +35,7 @@ export interface LaunchRunProcessOptions {
  * owns the returned process and must kill it when the debug session ends.
  */
 export async function launchRunProcess(
-	{ cliPath, args, cwd, outputChannel }: LaunchRunProcessOptions
+	{ cliPath, args, cwd, outputChannel, signal }: LaunchRunProcessOptions
 ): Promise<LaunchedRunProcess> {
 	outputChannel.appendLine(`> winapp ${args.join(' ')}`);
 
@@ -55,23 +57,26 @@ export async function launchRunProcess(
 			let resolved = false;
 			let cancelled = false;
 
-			const cancellation = token.onCancellationRequested(() => {
+			const cancel = () => {
 				cancelled = true;
 				// Project mode spawns restore and MSBuild beneath the CLI, so
 				// the whole tree has to go — not just the direct child.
 				killProcessTree(child);
-			});
+			};
+			const cancellation = token.onCancellationRequested(cancel);
+			signal?.addEventListener('abort', cancel);
 
 			const settle = (fn: () => void) => {
 				resolved = true;
 				cancellation.dispose();
+				signal?.removeEventListener('abort', cancel);
 				fn();
 			};
+			if (signal?.aborted) { cancel(); }
 
-			// Under `--json` the CLI reserves stdout for the payload and sends
-			// its human-readable output to stderr, so this is where restore and
-			// build progress shows up. Surfacing it turns a multi-minute blank
-			// wait into a live view.
+			// Under `--json` the CLI sends its human-readable output to stderr, so
+			// restore and build progress shows up here; surfacing it turns a
+			// multi-minute blank wait into a live view.
 			const nextProgressMessage = createProgressLineReader();
 			// MSBuild repeats its errors in the summary; the first one is the one to name.
 			let buildError: string | undefined;

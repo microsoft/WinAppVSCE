@@ -230,6 +230,7 @@ export class FakeDevToolsEngine {
             this.reply(socket, message.id, undefined, {
                 code: (err as { code?: number })?.code ?? -32000,
                 message: err instanceof Error ? err.message : String(err),
+                data: (err as { data?: unknown })?.data,
             });
         }
     }
@@ -246,7 +247,7 @@ export class FakeDevToolsEngine {
         socket: net.Socket,
         id: number | undefined,
         result?: unknown,
-        error?: { code: number; message: string },
+        error?: { code: number; message: string; data?: unknown },
     ): void {
         if (id === undefined || socket.destroyed) { return; }
         socket.write(encodeNdjson(error

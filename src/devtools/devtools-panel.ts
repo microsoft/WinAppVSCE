@@ -5,6 +5,8 @@
 
 import * as vscode from 'vscode';
 import * as crypto from 'crypto';
+import * as path from 'path';
+import { execFile } from 'child_process';
 import { DevToolsClient, DevToolsError } from './devtools-client';
 import { getDevToolsWebviewContent } from './webview-content';
 import {
@@ -77,12 +79,42 @@ const LIVE_EDITS = new Set(['setProperty', 'clearProperty', 'assignResource', 'i
 const ENGINE_NOT_FOUND = -32009;
 /** The handle's slot now holds another element (a page navigated); for the panel, the element is gone. */
 const ENGINE_STALE_HANDLE = -32001;
+const ENGINE_INTERNAL = -32603;
+
+/** A frozen UI thread, as at a breakpoint: the engine says "ui-thread", or its wait for the thread timed out. */
+function isPausedApp(err: unknown): boolean {
+    if (!(err instanceof DevToolsError) || err.code !== ENGINE_INTERNAL) { return false; }
+    return err.message === 'ui-thread' || (err.data as { hresult?: string } | undefined)?.hresult?.toLowerCase() === '0x80070102';
+}
+
+const PAUSED_NOTICE = 'The app is paused in the debugger, or its UI thread is busy. The properties come back when it continues.';
 
 interface StandbyInspector { client: DevToolsClient }
 
 /** Brings VS Code's own window forward; reveal alone only switches tabs inside it. */
 function focusVsCodeWindow(): void {
     void vscode.commands.executeCommand('workbench.action.focusWindow').then(undefined, () => undefined);
+}
+
+/** Beside would leave an empty editor group when no editor is open, so the panel takes the active one then. */
+function besideCode(viewColumn: vscode.ViewColumn): vscode.ViewColumn {
+    const empty = viewColumn === vscode.ViewColumn.Beside && vscode.window.tabGroups?.activeTabGroup?.tabs.length === 0;
+    return empty ? vscode.ViewColumn.Active : viewColumn;
+}
+
+/** The app's exe name for the tab title; tasklist answers without starting PowerShell. */
+function appProcessName(processId: number): Promise<string | undefined> {
+    const tasklist = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tasklist.exe');
+    return new Promise(resolve => execFile(tasklist, ['/FI', `PID eq ${Math.trunc(processId)}`, '/FO', 'CSV', '/NH'],
+        { windowsHide: true, timeout: 10_000 }, (error, stdout) => {
+            const match = error ? null : /^"([^"]+?)(?:\.exe)?","(\d+)"/im.exec(stdout ?? '');
+            resolve(match && Number(match[2]) === processId ? match[1] : undefined);
+        }));
+}
+
+/** Names the app as the native window does ("PID 3276"), so two panels can be told apart. */
+function panelTitle(processId: number, name?: string): string {
+    return `WinUI DevTools \u00B7 ${name ? name + ' ' : ''}(PID ${processId})`;
 }
 
 /** A refused write, in words: no HRESULT, and a conversion failure says what was wrong with the value. */
@@ -145,6 +177,9 @@ interface OverlayStateEvent {
 /** Explains a raw-tree fallback; shown instead of an empty tree. */
 const RAW_TREE_NOTICE = 'This app has no XAML source information (DevTools was not on when it started), '
     + 'so Just my XAML has nothing to match. Showing the full visual tree.';
+/** The app has source information, but this window's content was made in code (a second window, say). */
+const CODE_WINDOW_NOTICE = 'Nothing in this window comes from your XAML (its content was made in code), '
+    + 'so Just my XAML has nothing to match. Showing the full visual tree.';
 
 /** The nodes from a root down to the element, or undefined when it isn't in the tree. */
 function pathTo(nodes: VisualNode[] | undefined, handle: string): VisualNode[] | undefined {
@@ -177,7 +212,7 @@ export class DevToolsPanel {
     private static readonly commentPanels = new Map<string, DevToolsPanel>();
     /** Source roots of apps a panel was opened for, so a closed panel reopens on the same project. */
     private static readonly sourceRoots = new Map<number, string>();
-    private static readonly lastEdits = new Map<number, { name: string; at: number }>();
+    private static readonly lastEdits = new Map<number, { name: string; at: number; droppedAt?: number }>();
     /** Apps this window launched with DevTools, so Show DevTools Panel needs no picker. */
     private static readonly launched = new Set<number>();
     /** Connections kept after the user closed a panel, so the app's Open in DevTools still reaches VS Code. */
@@ -211,6 +246,7 @@ export class DevToolsPanel {
     private readonly editUndo = new Map<string, EditUndoStep[]>();
     /** True while the authored tree is empty and the raw tree is shown in its place. */
     private rawFallback = false;
+    private rawTreeNotice = RAW_TREE_NOTICE;
     /** The full tree, read to find the element from the app's XAML above a focused template part. */
     private fullTreeForFocus: { revision: number; nodes: VisualNode[]; authored: Set<string> } | undefined;
     /** Template notes by handle and declaration; a new tree may reuse a handle, so it clears them. */
@@ -300,7 +336,7 @@ export class DevToolsPanel {
     static async show(
         processId: number,
         extensionUri: vscode.Uri,
-        viewColumn: vscode.ViewColumn = vscode.ViewColumn.Active,
+        viewColumn: vscode.ViewColumn = vscode.ViewColumn.Beside,
         sourceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? extensionUri.fsPath,
         request?: InspectorOpenRequestedEvent,
     ): Promise<DevToolsPanel> {
@@ -339,7 +375,7 @@ export class DevToolsPanel {
         const panel = vscode.window.createWebviewPanel(
             DevToolsPanel.viewType,
             'WinUI DevTools',
-            { viewColumn, preserveFocus: true },
+            { viewColumn: besideCode(viewColumn), preserveFocus: true },
             {
                 enableScripts: true,
                 retainContextWhenHidden: true,
@@ -400,7 +436,7 @@ export class DevToolsPanel {
         });
         client.on('Inspector.openRequested', payload => {
             if (DevToolsPanel.standby.get(processId) !== entry) { return; }
-            void DevToolsPanel.show(processId, extensionUri, vscode.ViewColumn.Active, sourceRoot,
+            void DevToolsPanel.show(processId, extensionUri, vscode.ViewColumn.Beside, sourceRoot,
                 (payload ?? {}) as InspectorOpenRequestedEvent);
         });
     }
@@ -444,7 +480,7 @@ export class DevToolsPanel {
     static lastEditFor(processId: number): { name: string; secondsAgo: number } | undefined {
         const edit = DevToolsPanel.lastEdits.get(processId);
         DevToolsPanel.lastEdits.delete(processId);
-        return edit ? { name: edit.name, secondsAgo: Math.round((Date.now() - edit.at) / 1000) } : undefined;
+        return edit ? { name: edit.name, secondsAgo: Math.round(((edit.droppedAt ?? Date.now()) - edit.at) / 1000) } : undefined;
     }
 
     /** The panel's pick shortcut; a contributed keybinding so it never also opens VS Code UI. */
@@ -481,10 +517,10 @@ export class DevToolsPanel {
     }
 
     /**
-     * After Restart Extension Host the old host's tabs stay open but can never answer again, and this host owns
-     * none of them; close them so the new panel isn't a second "WinUI DevTools" tab next to a dead one.
+     * After Restart Extension Host the old host's tabs stay open but can never answer again (their apps stopped
+     * with that host), and this host owns none of them; close them rather than leave dead "WinUI DevTools" tabs.
      */
-    private static async closeDeadTabs(): Promise<void> {
+    static async closeDeadTabs(): Promise<void> {
         if (DevToolsPanel.open.size || DevToolsPanel.commentPanels.size || !vscode.window.tabGroups) { return; }
         const dead = vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab =>
             tab.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith(DevToolsPanel.viewType));
@@ -552,6 +588,7 @@ export class DevToolsPanel {
         this.connected = true;
         this.focusTracking = false;
         this.postConnected(this.client);
+        this.nameTab(this.processId);
 
         this.registerEventHandlers(this.client);
         if (!this.client.supports('Inspector.registerExternal')) {
@@ -578,6 +615,15 @@ export class DevToolsPanel {
         const request = this.pendingOpen;
         this.pendingOpen = undefined;
         if (request && !this.disposed) { this.applyOpenRequest(request); }
+    }
+
+    /** The tab names its app, so two panels can be told apart; the exe name follows a moment later. */
+    private nameTab(processId: number | undefined): void {
+        if (processId === undefined) { return; }
+        this.panel.title = panelTitle(processId);
+        void appProcessName(processId).then(name => {
+            if (name && !this.disposed && this.processId === processId) { this.panel.title = panelTitle(processId, name); }
+        });
     }
 
     private postConnected(client: DevToolsClient): void {
@@ -725,6 +771,9 @@ export class DevToolsPanel {
         // The app closed (or dropped DevTools), so its panel closes with it.
         client.on('closed', (err?: Error) => {
             if (err) { this.log(err.message); }
+            // A crashing app can drop the pipe long before Windows Error Reporting lets it exit.
+            const edit = DevToolsPanel.lastEdits.get(this.processId ?? 0);
+            if (edit) { edit.droppedAt ??= Date.now(); }
             this.connected = false;
             this.dispose();
         });
@@ -768,7 +817,7 @@ export class DevToolsPanel {
             tree: {
                 nodes: this.lastTree,
                 authored: this.authoredOnly,
-                notice: this.rawFallback ? RAW_TREE_NOTICE : undefined,
+                notice: this.rawFallback ? this.rawTreeNotice : undefined,
                 reactor: this.reactorPresent === true,
                 total: this.treeTotal,
             },
@@ -948,6 +997,7 @@ export class DevToolsPanel {
             let result = await enumerate(this.authoredOnly);
             let nodes = normalizeEnumerateResult(result);
             let rawFallback = false;
+            const noSource = !Array.isArray(result) && result?.sourceInstrumented === false;
             if (this.authoredOnly && nodes.length === 0) {
                 // No source information (attached late) leaves nothing "authored"; an empty tree explains nothing.
                 const raw = await enumerate(false);
@@ -962,6 +1012,7 @@ export class DevToolsPanel {
             }
             annotateReactorTree(nodes, annotations);
             this.rawFallback = rawFallback;
+            this.rawTreeNotice = noSource ? RAW_TREE_NOTICE : CODE_WINDOW_NOTICE;
             this.lastTree = nodes;
             this.treeTotal = treeTotal(result, this.authoredOnly && !rawFallback);
             this.postTree();
@@ -1193,7 +1244,7 @@ export class DevToolsPanel {
                 this.clearSelection(handle);
                 return;
             }
-            const message = err instanceof Error ? err.message : String(err);
+            const message = isPausedApp(err) ? PAUSED_NOTICE : err instanceof Error ? err.message : String(err);
             // The error replaced the pane, so the next good read must post even if nothing changed.
             this.lastPropsKey = undefined;
             this.post({ type: 'propertiesError', handle, message });

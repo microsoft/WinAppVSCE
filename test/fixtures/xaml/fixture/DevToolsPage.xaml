@@ -15,6 +15,9 @@
             <Setter Property="Background" Value="{StaticResource FixtureGradientBrush}" />
             <Setter Property="Height" Value="16" />
         </Style>
+        <Style x:Key="FixtureSizedButtonStyle" TargetType="Button">
+            <Setter Property="FontSize" Value="18" />
+        </Style>
     </Page.Resources>
 
     <!-- Read by the DevTools E2E specs: renaming an element or changing a value fails them. -->
@@ -48,6 +51,10 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
+            <Button x:Name="FixtureStyledButton" Content="Styled" Style="{StaticResource FixtureSizedButtonStyle}" />
+            <TextBlock x:Name="FixtureStaleText" Text="Stale start" />
+            <Button x:Name="FixtureClockToggle" Content="Toggle clock" Click="OnClockToggle_Click" />
+            <TextBlock x:Name="FixtureLiveClock" Text="Clock stopped" />
         </StackPanel>
     </Grid>
 </Page>

@@ -198,7 +198,8 @@ export const MESSAGES_FRAGMENT = `
             }
 
             case 'propertiesError':
-                state.properties = { error: message.message };
+                // The element stays the same one: a read that failed for a moment (a busy or paused app) keeps its open rows.
+                state.properties = { handle: message.handle, error: message.message };
                 renderProperties();
                 break;
 
@@ -328,6 +329,7 @@ export const MESSAGES_FRAGMENT = `
                 state.comments = message.comments || [];
                 state.commentStoreError = message.storeError || '';
                 renderComments();
+                settleResolve();
                 // The pane's card shows the element's comment, and an open box closes when its comment goes.
                 if (JSON.stringify(elementComment(shownHandle())) !== shown || commentBoxOrphaned(state.commentBox)) {
                     renderProperties();
@@ -339,12 +341,13 @@ export const MESSAGES_FRAGMENT = `
                 if (message.requestId !== undefined) {
                     commentSaved(message.requestId, message.message || 'the app did not say why');
                 } else {
+                    settleResolve(true);
                     setStatus(message.message || 'The comment could not be changed.', 'error');
                 }
                 break;
 
             case 'commentAdded':
-                commentSaved(message.requestId);
+                commentSaved(message.requestId, undefined, message.id);
                 break;
 
 

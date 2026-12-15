@@ -166,6 +166,21 @@ test('a password row shows the value as hidden and offers no editor', async t =>
     assert.equal(h.doc.querySelector('#props-viewport input[aria-label="Password"], #props-viewport textarea[aria-label="Password"]'), null);
 });
 
+test('a read-only computed property (no writeType) expands with no editor, as in the native window', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [
+        { name: 'ActualWidth', value: '67.22', valueType: 'System.Double', editKind: 'number', valueSource: 'Default' },
+        { name: 'DesiredSize', value: '67.33,22.67', valueType: 'Windows.Foundation.Size', editKind: 'fields', fields: ['Width', 'Height'], valueSource: 'Default' },
+    ] } } as unknown as ExtensionToWebviewMessage);
+    h.revealAllProps();
+    h.expandAllProps();
+    assert.equal(h.doc.querySelectorAll('#props-viewport .pexpand').length, 2, 'the rows still expand');
+    assert.equal(h.doc.querySelectorAll('#props-viewport input, #props-viewport .pdrop-btn').length, 0);
+    assert.match(h.doc.querySelector('#props-viewport .pexpand')?.textContent ?? '', /Read-only: ActualWidth can\u2019t be set/);
+});
+
 test('a working binding shows its labelled lines only, and a restore confirmation says what is not undone', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());
@@ -417,7 +432,7 @@ test('a refused value is explained under its editor until the next write', async
     const error = () => h.doc.querySelector('#props-viewport .perror[role="alert"]');
     assert.equal(error()?.textContent, '"abc" is not a valid Double for Opacity.');
     const input = h.doc.querySelector('#props-viewport input[aria-label="Opacity"]') as HTMLInputElement;
-    input.value = '0.5';
+    input.value = '0.25';
     input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     assert.equal(error(), null);
 });
@@ -512,6 +527,39 @@ test('clearing the filter keeps the selected element visible under its ancestors
     await type('zzz');
     await type('');
     assert.ok(h.doc.querySelector('[data-handle="deep"][aria-selected="true"]'), 'the selected row is shown');
+});
+
+test('clearing the filter scrolls a selected row far down the tree into view', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    const leaf = (handle: string, name = '') => ({ handle, type: 'TextBlock', name, childCount: 0, children: [] });
+    const rows = Array.from({ length: 40 }, (_, i) => leaf('t' + i));
+    await h.sendAndFlush({ type: 'tree', tree: { authored: true, nodes: [{ handle: 'root', type: 'Grid', name: '', childCount: 41,
+        children: [...rows, leaf('deep', 'SubmitButton')] }] } });
+    // jsdom has no layout, so the viewport clamps scrollTop to its content height the way a browser does.
+    const viewport = h.doc.getElementById('tree-viewport')!;
+    const sizer = h.doc.getElementById('tree-sizer')!;
+    let top = 0;
+    Object.defineProperty(viewport, 'clientHeight', { get: () => 100 });
+    Object.defineProperty(viewport, 'scrollTop', {
+        get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, (parseFloat(sizer.style.height) || 0) - 100)); },
+    });
+    const filter = h.doc.getElementById('filter') as HTMLInputElement;
+    const type = async (text: string) => {
+        filter.value = text;
+        filter.dispatchEvent(new h.dom.window.Event('input'));
+        await new Promise(resolve => setTimeout(resolve, 200));
+        await h.flush();
+    };
+    await type('#SubmitButton');
+    (h.doc.querySelector('[data-handle="deep"]') as HTMLElement).click();
+    await type('zzz');
+    await type('');
+    const row = h.doc.querySelector('[data-handle="deep"]') as HTMLElement | null;
+    assert.ok(row, 'the selected row is rendered');
+    const rowTop = parseFloat(row.style.top);
+    assert.ok(top > 0 && rowTop >= top && rowTop < top + 100, `row at ${rowTop} is in view at scrollTop ${top}`);
 });
 
 test('a note about the selection stays until another element is selected', async t => {
@@ -1217,6 +1265,56 @@ test('a half-typed value survives the element reloading', async () => {
     assert.ok(!h.posted.some(m => m.type === 'setProperty'), 'a reload is not the user committing');
 });
 
+test('an untouched box shows a value the app changed while it had focus, and leaving it writes nothing', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    const text = (value: string) => ({ ...LIVE_PROPS, props: [
+        { name: 'Text', value, valueType: 'System.String', editKind: 'text', writeType: 'String', valueSource: 'Local' }] });
+    h.send({ type: 'properties', properties: text('Lab page') } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const box = () => h.doc.querySelector('#props-viewport input[aria-label="Text"]') as HTMLInputElement;
+    box().focus();
+    h.posted.length = 0;
+
+    h.send({ type: 'properties', properties: text('Newer from CLI') } as unknown as ExtensionToWebviewMessage);
+    assert.equal(box().value, 'Newer from CLI');
+    assert.equal(h.doc.activeElement, box());
+    box().blur();
+    h.send({ type: 'properties', properties: AUTHORED_PROPS } as ExtensionToWebviewMessage);
+    assert.ok(!h.posted.some(m => m.type === 'setProperty'), 'the stale text is never written back');
+});
+
+test('Enter or Apply on an unchanged value writes nothing and marks nothing changed', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [
+        { name: 'FontSize', value: '18', valueType: 'System.Double', editKind: 'number', writeType: 'Double', valueSource: 'Style' },
+        { name: 'Padding', value: '12,6,12,6', valueType: 'Microsoft.UI.Xaml.Thickness', editKind: 'fields', writeType: 'Thickness',
+            fields: ['Left', 'Top', 'Right', 'Bottom'], valueSource: 'Style' },
+        { name: 'Tag', value: 'note', valueType: 'System.String', editKind: 'text', writeType: 'String', valueSource: 'Style' },
+        { name: 'BorderBrush', value: '#FF0078D4', valueType: 'Microsoft.UI.Xaml.Media.SolidColorBrush', editKind: 'color',
+            writeType: 'SolidColorBrush', valueSource: 'Style' },
+        { name: 'Background', value: '#FFC50F1F', valueType: 'Microsoft.UI.Xaml.Media.SolidColorBrush', editKind: 'color',
+            writeType: 'SolidColorBrush', valueSource: 'Local', authoredKind: 'themeResource', authoredKey: 'LabBrush',
+            authored: '{ThemeResource LabBrush}' },
+        { name: 'HorizontalAlignment', value: 'Left', valueType: 'Microsoft.UI.Xaml.HorizontalAlignment', editKind: 'enum',
+            writeType: 'HorizontalAlignment', enumValues: ['Left', 'Center', 'Right', 'Stretch'], valueSource: 'Style' },
+    ] } } as unknown as ExtensionToWebviewMessage);
+    h.revealAllProps();
+    h.expandAllProps();
+    h.posted.length = 0;
+    const enter = (selector: string) => h.doc.querySelector(`#props-viewport ${selector}`)!
+        .dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    for (const selector of ['input[aria-label="FontSize"]', 'input[aria-label="Padding Top"]', 'input[aria-label="Tag"]',
+        'input.pfield[aria-label="BorderBrush"]', 'input[aria-label="Background resource key"]']) {
+        enter(selector);
+    }
+    (h.doc.querySelector('#props-viewport button[aria-label="Apply resource key to Background"]') as HTMLElement).click();
+    h.pickDrop('HorizontalAlignment', 'Left');
+    assert.deepEqual(h.posted.filter(m => m.type !== 'listResourceKeys' && m.type !== 'resolveResource'), []);
+    assert.equal(h.doc.querySelectorAll('#props-viewport .pdot:not(.hidden)').length, 0);
+});
+
 test('a draft is saved to the element it was typed on when the selection moves', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
@@ -1335,6 +1433,21 @@ test('a value dropdown is a combobox that tells assistive tech which option is h
     assert.notEqual(btn.getAttribute('aria-activedescendant'), first, 'moving the cursor is announced');
     key('Escape');
     assert.equal(btn.getAttribute('aria-activedescendant'), null);
+});
+
+test('Tab out of an open KIND list closes it, so it does not cover the next field', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const root = h.drop('Kind of value for Text')!;
+    const btn = root.querySelector('.pdrop-btn') as HTMLElement;
+    btn.focus();
+    btn.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    assert.ok(root.querySelector('.custom-dropdown-menu.open'));
+    btn.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    assert.equal(root.querySelector('.custom-dropdown-menu.open'), null);
+    assert.equal(btn.getAttribute('aria-expanded'), 'false');
 });
 
 test('the source link offers reveal and copy path as recovery', async () => {
@@ -1851,6 +1964,43 @@ test('an element\u2019s open comment shows as a card whose Edit replaces it by i
     assert.equal((h.posted.find(m => m.type === 'addComment') as { id?: string }).id, 'c1');
 });
 
+test('the resolve banner names the comment instead of its id, and goes once the comment is resolved', async () => {
+    const h = loadPanel();
+    const open = { id: 'cmt_2d294db5b440', text: 'Too tight', status: 'open', handle: '234881525', element: 'Button #Go' };
+    h.send({ type: 'comments', comments: [open] } as unknown as ExtensionToWebviewMessage);
+    await showEditable(h);
+    const status = () => h.doc.getElementById('status-text')?.textContent ?? '';
+    (h.doc.querySelector('#props-header button[aria-label="Resolve comment"]') as HTMLButtonElement).click();
+    assert.equal(status(), 'Resolving \u201CToo tight\u201D\u2026');
+    h.send({ type: 'comments', comments: [open] } as unknown as ExtensionToWebviewMessage);
+    assert.equal(status(), 'Resolving \u201CToo tight\u201D\u2026', 'a list read before the resolve landed keeps it');
+    h.send({ type: 'comments', comments: [{ ...open, status: 'resolved' }] } as unknown as ExtensionToWebviewMessage);
+    assert.ok(h.doc.getElementById('status')?.classList.contains('hidden'), 'the finished resolve leaves no banner');
+
+    h.send({ type: 'comments', comments: [open] } as unknown as ExtensionToWebviewMessage);
+    h.doc.getElementById('tab-comments')?.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
+    (h.doc.querySelector('#comments-host [data-comment-id="cmt_2d294db5b440"][data-action="select"]') as HTMLElement).click();
+    assert.equal(status(), 'Selected Button #Go for \u201CToo tight\u201D.');
+});
+
+test('a comment on an element with no XAML line warns before saving and shows as a card after', async () => {
+    const h = loadPanel();
+    const unlinked = { ...LIVE_PROPS, source: undefined };
+    await showEditable(h, unlinked);
+    (h.doc.querySelector('#props-header button[aria-label="Add comment"]') as HTMLButtonElement).click();
+    const box = h.doc.querySelector('#props-header .comment-box-text') as HTMLTextAreaElement;
+    assert.match(h.doc.querySelector('#props-header .comment-box-status')?.textContent ?? '', /^Not linked to source: /);
+    box.value = 'Dynamic row';
+    commentKey(h, box, 'Enter');
+    h.send({ type: 'commentAdded', requestId: 1, id: 'cmt_dyn' } as ExtensionToWebviewMessage);
+    assert.equal(h.doc.getElementById('status-text')?.textContent, 'Saved. Not linked to source.');
+    // The engine lists a comment it could not place without the element's handle.
+    h.send({ type: 'comments', comments: [{ id: 'cmt_dyn', text: 'Dynamic row', status: 'open', anchored: false }] } as unknown as ExtensionToWebviewMessage);
+    const card = h.doc.querySelector('#props-header .comment-card') as HTMLElement;
+    assert.equal(card?.querySelector('.comment-card-text')?.textContent, 'Dynamic row');
+    assert.equal(card.querySelector('.comment-card-meta')?.textContent, 'Open \u00B7 cmt_dyn \u00B7 not linked to source');
+});
+
 test('resolving the comment being edited closes its box instead of saving over another comment', async () => {
     const h = loadPanel();
     const two = [{ id: 'first', text: 'one', status: 'open', handle: '234881525' }, { id: 'second', text: 'two', status: 'open', handle: '234881525' }];
@@ -2143,7 +2293,7 @@ test('once Restore binding lands, the panel stops showing the replaced edit', as
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     const bound = {
-        name: 'Text', value: 'Hello', valueType: 'System.String', editKind: 'text',
+        name: 'Text', value: 'Hello', valueType: 'System.String', editKind: 'text', writeType: 'String',
         valueSource: 'Binding', authoredKind: 'binding', binding: '{Binding Title}',
     };
     const props = (p: object) => ({
@@ -2171,7 +2321,7 @@ test('once an x:Bind restore lands, the panel stops showing the replaced edit', 
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     const bound = {
-        name: 'Text', value: 'Hello', valueType: 'System.String', editKind: 'text',
+        name: 'Text', value: 'Hello', valueType: 'System.String', editKind: 'text', writeType: 'String',
         valueSource: 'Local', authoredKind: 'xBind', authored: '{x:Bind ViewModel.Title}',
     };
     const props = (p: object) => ({
@@ -2228,7 +2378,7 @@ test('staging a literal over a binding or resource warns what it replaces', asyn
         valueSource: 'Local', authoredKind: 'staticResource', authoredKey: 'BrandBrush', authored: '{StaticResource BrandBrush}',
     };
 
-    h.send(props({ name: 'Text', value: 'Hi', valueType: 'System.String', editKind: 'text', valueSource: 'Binding', authoredKind: 'binding', binding: '{Binding Title}' }));
+    h.send(props({ name: 'Text', value: 'Hi', valueType: 'System.String', editKind: 'text', writeType: 'String', valueSource: 'Binding', authoredKind: 'binding', binding: '{Binding Title}' }));
     h.expandAllProps();
     h.pickDrop('Kind of value for Text', 'literal');
     assert.ok(staged().includes('replaces the binding'));
@@ -2385,6 +2535,18 @@ test('a resource key is assigned live and Restore original runs the engine undo'
     assert.deepStrictEqual(JSON.parse(JSON.stringify(h.posted.find(m => m.type === 'undoEdit'))), { type: 'undoEdit', handle: AUTHORED_PROPS.handle, name: 'Background' });
 });
 
+test('a property read that fails for a moment keeps the element\u2019s open rows when it recovers', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    assert.ok(h.doc.querySelector('.prow[data-prop="Background"] .pexpand'));
+    // A busy UI thread (a resource being reassigned, or a breakpoint) fails one read, then the next succeeds.
+    h.send({ type: 'propertiesError', handle: AUTHORED_PROPS.handle, message: 'The app is paused in the debugger, or its UI thread is busy.' } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
+    assert.ok(h.doc.querySelector('.prow[data-prop="Background"] .pexpand'), 'the row is still open');
+});
 test('an edit the engine cannot undo explains why and disables Restore original', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
@@ -2535,7 +2697,7 @@ test('a live binding without authoredKey takes its path from the markup', async 
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     const text = {
-        name: 'Text', value: 'Hello', valueType: 'System.String', editKind: 'text', valueSource: 'Binding',
+        name: 'Text', value: 'Hello', valueType: 'System.String', editKind: 'text', writeType: 'String', valueSource: 'Binding',
         binding: '{Binding Title, Mode=OneWay}', authored: '{Binding Title, Mode=OneWay}',
     };
     h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [text] } } as unknown as ExtensionToWebviewMessage);
@@ -2944,8 +3106,8 @@ test('same-element refresh preserves all compound fields and the active field', 
     t.after(() => h.dom.window.close());
     const properties = {
         ...LIVE_PROPS, props: [
-            { name: 'Margin', value: '1,2,3,4', valueType: 'Thickness', editKind: 'fields', valueSource: 'Local' },
-            { name: 'Text', value: 'tick 1', valueType: 'String', editKind: 'text' },
+            { name: 'Margin', value: '1,2,3,4', valueType: 'Thickness', editKind: 'fields', writeType: 'Thickness', valueSource: 'Local' },
+            { name: 'Text', value: 'tick 1', valueType: 'String', editKind: 'text', writeType: 'String' },
         ],
     };
     h.send({ type: 'properties', properties });
@@ -2963,6 +3125,34 @@ test('same-element refresh preserves all compound fields and the active field', 
     assert.ok(!h.posted.some(m => m.type === 'setProperty'));
     refreshed[1].dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter' }));
     assert.equal(h.posted.filter(m => m.type === 'setProperty').at(-1)?.value, '77,88,3,4');
+});
+
+test('a once-a-second refresh of a live element keeps focus in the pane and leaves the count alone', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    const tick = (time: string) => h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [
+        LIVE_PROPS.props[0],
+        { name: 'Text', value: time, valueType: 'System.String', editKind: 'text', writeType: 'String', valueSource: 'Local' },
+    ] } } as unknown as ExtensionToWebviewMessage);
+    tick('13:59:17');
+    const count = h.doc.getElementById('prop-count')!;
+    const changes: MutationRecord[] = [];
+    new h.dom.window.MutationObserver(records => { changes.push(...records); })
+        .observe(count, { childList: true, characterData: true, subtree: true });
+    const comment = h.doc.querySelector('#props-header button[aria-label="Add comment"]') as HTMLElement;
+    const opacity = h.doc.querySelector('#props-viewport .prow[data-prop="Opacity"] .pvalue') as HTMLElement;
+    for (const [focused, time] of [[comment, '13:59:18'], [opacity, '13:59:19']] as const) {
+        focused.focus();
+        tick(time);
+        assert.equal(h.doc.activeElement, focused, 'an unchanged control keeps focus');
+    }
+    (h.doc.querySelector('#props-viewport .prow[data-prop="Text"] .pvalue') as HTMLElement).focus();
+    tick('13:59:20');
+    assert.equal(h.doc.activeElement, h.doc.querySelector('#props-viewport .prow[data-prop="Text"] .pvalue'),
+        'focus follows the row whose value changed');
+    await h.flush();
+    assert.equal(changes.length, 0, 'the live region is not rewritten');
 });
 
 test('color text and an open picker survive unrelated property refreshes', async t => {
@@ -3577,7 +3767,8 @@ test('the comments view says when there are no comments, and when every comment 
         { id: 'a', text: 'Done one', status: 'resolved' },
         { id: 'b', text: 'Done two', status: 'resolved' },
     ] });
-    assert.match(host(), /No open comments \(2 resolved\)\. See them all with \u2018winapp devtools comments list --all\u2019\./);
+    assert.match(host(), /No open comments \(2 resolved\)\./);
+    assert.doesNotMatch(host(), /comments list --all/, 'the resolved ones are listed right below');
     assert.doesNotMatch(host(), /No comments for this app yet/);
 });
 

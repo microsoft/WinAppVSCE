@@ -1,6 +1,6 @@
 /**
- * E2E: how the panel ends with its app. A crash is reported with the app's exit code, and after
- * Restart Extension Host, Show DevTools Panel replaces the old host's dead tab instead of adding a second one.
+ * E2E: how the panel ends with its app. A crash is reported with the app's exit code, and Restart Extension Host
+ * stops the app and closes the old host's dead tab, so the next launch opens a single panel.
  */
 
 import { test, expect } from '@playwright/test';
@@ -80,21 +80,20 @@ test('when the app crashes, VS Code says so with its exit code @winui-app', asyn
         .toBeVisible({ timeout: 30_000 });
 });
 
-test('after Restart Extension Host, Show DevTools Panel replaces the dead tab instead of adding one @winui-app', async () => {
-    test.setTimeout(400_000);
+test('after Restart Extension Host the app stops with it, its dead tab closes, and F5 opens one panel @winui-app', async () => {
+    test.setTimeout(500_000);
     if (launchFailure) { test.skip(true, `DevTools E2E skipped: ${launchFailure}`); }
     await launchAndWaitForPanel();
     await runCommand(ctx!.page, 'Developer: Restart Extension Host');
     const confirm = ctx!.page.locator('.monaco-dialog-box').getByRole('button', { name: 'Restart Anyway' });
     if (await confirm.isVisible({ timeout: 5_000 }).catch(() => false)) { await confirm.click(); }
-    await ctx!.page.waitForTimeout(10_000);
-    await expect(devToolsTab()).toHaveCount(1);
-    expect(fixtureProcessId(), 'the app outlives the extension host').toBeTruthy();
-    await runCommand(ctx!.page, 'WinApp: Show DevTools Panel');
-    // The dead tab's frame is closed under the helper while the new one opens, so look again until it is the live one.
+    // Apps the window launched end with its extension host, as a debugged app ends with its session.
+    await expect.poll(() => fixtureProcessId(), { timeout: 60_000 }).toBeUndefined();
+    await expect(devToolsTab(), 'no dead tab is left behind').toHaveCount(0, { timeout: 60_000 });
+    await ctx!.page.keyboard.press('F5');
     await expect(async () => {
-        const frame = await getWebviewFrameWaitingFor(ctx!.page, '#tree-viewport', 30_000);
-        await expect(frame.locator('.tree-row').first()).toBeVisible({ timeout: 30_000 });
-    }).toPass({ timeout: 180_000 });
+        const frame = await getWebviewFrameWaitingFor(ctx!.page, '#tree-viewport', 60_000);
+        await expect(frame.locator('.tree-row').first()).toBeVisible({ timeout: 60_000 });
+    }).toPass({ timeout: 400_000 });
     await expect(devToolsTab()).toHaveCount(1);
 });
