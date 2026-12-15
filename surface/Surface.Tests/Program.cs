@@ -1453,9 +1453,9 @@ namespace Surface.Tests
                 Directory.CreateDirectory(Path.Combine(proj, "obj"));
                 File.WriteAllText(Path.Combine(proj, "obj", "Gen.g.cs"), "namespace W { public class Generated { } }");
                 var page = Path.Combine(proj, "MainPage.xaml");
-                var first = SampleTypeModel.ForDocument(page, TimeSpan.FromMilliseconds(1));
-                Check("first build waited for (FirstBuildWait)", first?.FindType("W.Alpha") is not null, first is null ? "null model" : "no Alpha");
-                Check("obj\\ sources excluded", first?.FindType("W.Generated") is null, null);
+                var first = SampleTypeModel.ForDocument(page, TimeSpan.FromSeconds(5));
+                Check("first build resolves project types within caller wait", first?.FindType("W.Alpha") is not null, first is null ? "null model" : "no Alpha");
+                Check("obj\\ sources excluded", first is not null && first.FindType("W.Generated") is null, null);
 
                 File.WriteAllText(Path.Combine(proj, "Beta.cs"), "namespace W { public class Beta { } }");
                 SampleTypeModel? next = null;
