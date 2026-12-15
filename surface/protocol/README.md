@@ -47,10 +47,10 @@ canonical messages; it is deliberately stricter than several legacy receivers.
   reconnect/resume protocol in v1.
 - Socket disconnect ends the real Surface process. Stdin EOF causes shutdown only
   if stdin previously delivered bytes; an immediately closed/ignored stdin does
-  not. `SurfaceClient` and the provisioner runner also place their child processes
-  in a kill-on-close job object, so they die with the VS process even if it is
-  killed abruptly. Process launch, loading user assemblies, provisioner/cache
-  behavior, and binary/version selection are outside the JSON contract.
+  not. `SurfaceClient` also places its child processes in a kill-on-close job
+  object, so they die with the VS process even if it is killed abruptly. Process
+  launch, loading user assemblies, thin-host assembly/cache behavior, and
+  binary/version selection are outside the JSON contract.
 - The C# client has a caller-supplied startup timeout and reports transport/process
   closure locally through `Closed`; these are not wire messages. It sends no
   automatic heartbeat. Surface serializes individual writes with a lock. The C#

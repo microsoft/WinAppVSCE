@@ -54,14 +54,12 @@ The opt-in experimental adapter has separate `bin/Debug/Migration24e47e37` and
 `obj/IdentityPayload-Migration24e47e37` outputs. Its archived PE/Appx identity and
 compiled registration configuration are validated together; registration refuses
 an existing different location and never unregisters it. AppX registration is
-current-user, **not** isolated by a VS suffix. See the migration record for the
-approved dedicated-hive deployment, actual IDE evidence, retained registration,
-and the existing previewer-property source-writeback/undo limitation.
+current-user, **not** isolated by a VS suffix.
 
 ## Rendering fidelity
 
-The VS preview hosts the page live in a real WinUI window that is reparented into
-the tool window (native mode); it is not a still capture. Compositor effects
+The VS preview hosts the page live in a real WinUI window reparented into the
+in-tab editor margin (native mode); it is not a still capture. Compositor effects
 therefore render as they do in the app. User code (App startup, code-behind) never
 runs, and there is no app `Window`.
 
@@ -124,38 +122,21 @@ test-runner start, and test runners wait for pending cleanup before exiting.
 ## Validation and remaining gates
 
 ```powershell
-.\vs-extension\Test-BuildGuards.ps1
-.\vs-extension\Test-Migration.ps1 -IncludeRenderer
+.\vs-extension\Test-Migration.ps1 -IncludeRenderer  # unit, fault, UI, XamlCleaner, smoke, protocol
+.\vs-extension\Test-BuildGuards.ps1                 # VSIX payload & missing-input packaging gates
 .\surface\Test-Foundation.ps1                       # PS7, protocol typecheck + compatibility
+.\vs-extension\Test-VsIntegration.ps1               # real Visual Studio integration suite (isolated hive)
 ```
 
-The last command runs concurrent real provisioning into a fresh ignored cache,
-checks built/cached outcomes, CLI build/run-preparation cancellation, shared run copies and the real
-matched smoke with actual `--user-pri`, including two simultaneous process copies.
-The dependency-free fixtures invoke the production `--prepare-run` command
-dispatch with cancellation injected synchronously before copying, after the
-first copied file, and before validation. They assert exit/JSON, absent partial
-outputs and unchanged hashes of the entire pristine host, plus preservation of
-an existing destination and a destination created concurrently. These are
-deterministic command-path regressions, not timer-dependent process tests;
-the real-process suite separately exercises stdin EOF cancellation.
-The **161** focused fixtures also exercise contained/equal destinations, canonical
-case/trailing separators and harmless similarly-prefixed siblings. Deterministic
-`--build` tests cancel during cache validation, before cached success, during
-publication copying/validation, before/after generation commit and after pointer
-replacement. Only external dotnet execution is replaced with fixture outputs;
-production dispatch, building orchestration, hashing, validation, publication and
-JSON/exit mapping execute. Tests assert immutable predecessor hashes, no partial
-entry/index, cancellation without fallback/runnable paths, and retention and
-validation of any already-committed generation.
-It preserves `%TEMP%\wxpf\Foundation-*\results.json` (override the root with
-`-CacheRoot`; kept short so deep checkouts stay under MAX_PATH) as test evidence and leaves
-no owned child processes. It never uses the default user cache.
+`surface\Test-Foundation.ps1` typechecks [`protocol/protocol.ts`](protocol/protocol.ts)
+and runs the cross-language compatibility fixtures in `protocol/compatibility.test.ts`
+against the shared wire contract. For full extension build, packaging, and in-VS
+testing details, see [`../vs-extension/README.md`](../vs-extension/README.md).
 
 The full wire contract/test boundary is in [`protocol/README.md`](protocol/README.md).
-Protocol v1 has no request IDs/stale-result guarantees or version enforcement;
-SetTheme is a compatibility no-op. No renderer rewrite or SURFACE_GUARDS change.
-PreviewHost's fixed Toolkit closure is still a release limitation, not arbitrary
-application resource merging. Real IDE hot-swap, consent/trust, clean-machine
-install, broader runtime/architecture matrix, signing, dependency-license audit,
-publishing and CI ownership remain explicit later gates.
+Protocol v1 negotiates compatibility via `protocol`/`minProtocol` and supports
+live `SetTheme` updates, but has no request IDs or stale-result guarantees.
+`PreviewHost`'s fixed Toolkit closure remains a baseline for the bundled host;
+projects using newer WinAppSDK versions or additional PRI-bearing packages are
+served by `ThinHostAssembler`. Code signing, dependency-license audit, and
+Visual Studio Marketplace publishing remain release gates.
