@@ -1010,7 +1010,7 @@ namespace WinUIXamlPreview.Editor
 
         private static string BoundsLabel() => PreviewOptions.ShowBounds ? "Layout bounds: On" : "Layout bounds: Off";
 
-        private static ImageMoniker BoundsMoniker() => KnownMonikers.Grid;
+        private static ImageMoniker BoundsMoniker() => KnownMonikers.VisibleBorders;
 
         private static string BoundsTooltip() => PreviewOptions.ShowBounds
             ? "Show Object Boundaries: On \u2014 outlines layout containers and Grid tracks"

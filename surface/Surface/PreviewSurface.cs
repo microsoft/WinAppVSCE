@@ -705,14 +705,14 @@ internal sealed class PreviewSurface
         return style;
     }
 
-    private static Border WrapOpaqueFlyoutBody(UIElement child) => new()
+    private static Border WrapOpaqueFlyoutBody(UIElement child, double padding = 6) => new()
     {
         Tag = SurfaceFlyoutTag,
         RequestedTheme = FlyoutElementTheme,
         Child = child,
         Background = new SolidColorBrush(IdeChrome.Surface),
         CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(6),
+        Padding = new Thickness(padding),
     };
 
     private static void AttachChromeHover(Button button, Brush? resting = null)
@@ -1044,7 +1044,7 @@ internal sealed class PreviewSurface
         }
 
         var p = IdeChrome;
-        var body = new StackPanel { Spacing = 1, MinWidth = 176 };
+        var body = new StackPanel { Spacing = 1, MinWidth = 148 };
         bool hasTopActions = false;
 
         var targetType = target.GetType();
@@ -1057,7 +1057,7 @@ internal sealed class PreviewSurface
             {
                 _actionsFlyout.Hide();
                 ElementActionRequested?.Invoke("openXaml", pathToOpen);
-            }));
+            }, reserveCheckColumn: false));
             hasTopActions = true;
         }
         else
@@ -1069,7 +1069,7 @@ internal sealed class PreviewSurface
                 {
                     _actionsFlyout.Hide();
                     ElementActionRequested?.Invoke("openXaml", capturedPath);
-                }));
+                }, reserveCheckColumn: false));
                 hasTopActions = true;
             }
         }
@@ -1082,7 +1082,7 @@ internal sealed class PreviewSurface
             {
                 _actionsFlyout.Hide();
                 SelectElement(parentElement);
-            }));
+            }, reserveCheckColumn: false));
             hasTopActions = true;
         }
 
@@ -1091,7 +1091,7 @@ internal sealed class PreviewSurface
             body.Children.Add(new Border
             {
                 Height = 1,
-                Margin = new Thickness(2, 3, 2, 3),
+                Margin = new Thickness(4, 3, 4, 3),
                 Background = new SolidColorBrush(p.Border),
                 Opacity = 0.65,
             });
@@ -1101,10 +1101,10 @@ internal sealed class PreviewSurface
         {
             _actionsFlyout.Hide();
             ElementActionRequested?.Invoke("properties", null);
-        }));
+        }, reserveCheckColumn: false));
 
         _actionsFlyout.FlyoutPresenterStyle = BuildOpaqueFlyoutPresenterStyle();
-        _actionsFlyout.Content = WrapOpaqueFlyoutBody(body);
+        _actionsFlyout.Content = WrapOpaqueFlyoutBody(body, padding: 4);
         if (position is { } pt)
         {
             _actionsFlyout.ShowAt(anchor, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = pt });
@@ -1133,18 +1133,29 @@ internal sealed class PreviewSurface
         SelectAndReport(element);
     }
 
-    private static Button MakeFlyoutOptionButton(string label, string? detail, bool isCurrent, bool enabled, Action onClick)
+    private static Button MakeFlyoutOptionButton(
+        string label,
+        string? detail,
+        bool isCurrent,
+        bool enabled,
+        Action onClick,
+        bool reserveCheckColumn = true)
     {
         var p = IdeChrome;
         var row = new Grid { ColumnSpacing = 12 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+        int nameCol = 0;
+        if (reserveCheckColumn)
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            nameCol = 1;
+        }
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         if (!string.IsNullOrEmpty(detail))
         {
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         }
 
-        if (isCurrent)
+        if (reserveCheckColumn && isCurrent)
         {
             var check = new FontIcon
             {
@@ -1165,7 +1176,7 @@ internal sealed class PreviewSurface
             Foreground = new SolidColorBrush(enabled ? p.Text : p.Muted),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        Grid.SetColumn(nameBlock, 1);
+        Grid.SetColumn(nameBlock, nameCol);
         row.Children.Add(nameBlock);
 
         if (!string.IsNullOrEmpty(detail))
@@ -1178,7 +1189,7 @@ internal sealed class PreviewSurface
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right,
             };
-            Grid.SetColumn(detailBlock, 2);
+            Grid.SetColumn(detailBlock, nameCol + 1);
             row.Children.Add(detailBlock);
         }
 
@@ -1191,7 +1202,7 @@ internal sealed class PreviewSurface
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
             BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(3),
-            Padding = new Thickness(6, 3, 6, 3),
+            Padding = reserveCheckColumn ? new Thickness(6, 3, 6, 3) : new Thickness(8, 3, 8, 3),
             MinHeight = 24,
             IsEnabled = enabled,
         };
@@ -1684,17 +1695,23 @@ internal sealed class PreviewSurface
                     try
                     {
                         var gt = grid.TransformToVisual(_adornerCanvas);
-                        if (grid.RowDefinitions.Count > 1)
+                        double innerLeft = grid.BorderThickness.Left + grid.Padding.Left;
+                        double innerTop = grid.BorderThickness.Top + grid.Padding.Top;
+                        double innerRight = grid.ActualWidth - grid.BorderThickness.Right - grid.Padding.Right;
+                        double innerBottom = grid.ActualHeight - grid.BorderThickness.Bottom - grid.Padding.Bottom;
+
+                        if (grid.RowDefinitions.Count > 1 && innerRight > innerLeft + 1)
                         {
-                            double y = 0;
+                            double y = innerTop;
                             double spacing = grid.RowSpacing;
                             for (int i = 0; i < grid.RowDefinitions.Count - 1; i++)
                             {
                                 y += grid.RowDefinitions[i].ActualHeight;
-                                if (y > 0.5 && y < grid.ActualHeight - 0.5)
+                                double lineY = y + spacing * 0.5;
+                                if (lineY > innerTop + 0.5 && lineY < innerBottom - 0.5)
                                 {
-                                    var p0 = gt.TransformPoint(new Point(0, y));
-                                    var p1 = gt.TransformPoint(new Point(grid.ActualWidth, y));
+                                    var p0 = gt.TransformPoint(new Point(innerLeft, lineY));
+                                    var p1 = gt.TransformPoint(new Point(innerRight, lineY));
                                     lines.Add((new Point(SnapHalfPixel(p0.X), SnapHalfPixel(p0.Y)),
                                         new Point(SnapHalfPixel(p1.X), SnapHalfPixel(p1.Y))));
                                 }
@@ -1702,17 +1719,18 @@ internal sealed class PreviewSurface
                             }
                         }
 
-                        if (grid.ColumnDefinitions.Count > 1)
+                        if (grid.ColumnDefinitions.Count > 1 && innerBottom > innerTop + 1)
                         {
-                            double x = 0;
+                            double x = innerLeft;
                             double spacing = grid.ColumnSpacing;
                             for (int i = 0; i < grid.ColumnDefinitions.Count - 1; i++)
                             {
                                 x += grid.ColumnDefinitions[i].ActualWidth;
-                                if (x > 0.5 && x < grid.ActualWidth - 0.5)
+                                double lineX = x + spacing * 0.5;
+                                if (lineX > innerLeft + 0.5 && lineX < innerRight - 0.5)
                                 {
-                                    var p0 = gt.TransformPoint(new Point(x, 0));
-                                    var p1 = gt.TransformPoint(new Point(x, grid.ActualHeight));
+                                    var p0 = gt.TransformPoint(new Point(lineX, innerTop));
+                                    var p1 = gt.TransformPoint(new Point(lineX, innerBottom));
                                     lines.Add((new Point(SnapHalfPixel(p0.X), SnapHalfPixel(p0.Y)),
                                         new Point(SnapHalfPixel(p1.X), SnapHalfPixel(p1.Y))));
                                 }
