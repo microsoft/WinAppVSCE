@@ -1996,17 +1996,23 @@ internal sealed class PreviewSurface
 
     private void OnSelectedSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_sizeRefreshQueued || !ReferenceEquals(sender, _selected))
+        if (_detached || _sizeRefreshQueued || !ReferenceEquals(sender, _selected))
+        {
+            return;
+        }
+
+        var dq = ((FrameworkElement)sender).DispatcherQueue;
+        if (dq is null)
         {
             return;
         }
 
         _sizeRefreshQueued = true;
-        ((FrameworkElement)sender).DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        if (!dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _sizeRefreshQueued = false;
             var fe = _selected;
-            if (fe is null || !_designMode || !ReferenceEquals(fe, _sizeWatched))
+            if (_detached || fe is null || !_designMode || !ReferenceEquals(fe, _sizeWatched))
             {
                 return;
             }
@@ -2023,7 +2029,10 @@ internal sealed class PreviewSurface
             {
                 App.Log("Selected-size refresh failed: " + ex.Message);
             }
-        });
+        }))
+        {
+            _sizeRefreshQueued = false;
+        }
     }
 
     /// <summary>Builds the full selection payload (identity + adorner bounds + authored path + reflected props).</summary>

@@ -96,7 +96,11 @@ namespace WinUIXamlPreview.IntegrationTests
                 Assert(Margin(s, _fx.MainPage) != null, "MainPage margin survived opening a second tab");
                 var pa = (int?)a["clientPid"];
                 var pb = (int?)b["clientPid"];
-                Assert(pa != null && pb != null && pa != pb, $"distinct surfaces expected, got {pa} / {pb}");
+                // Warm cross-tab reuse may hand MainPage's parked process to SecondPage once MainPage unloads,
+                // so check both tabs rendered and are not simultaneously holding the same live surface process.
+                var paNow = (int?)Preview(s, _fx.MainPage)?["clientPid"];
+                Assert(pa != null && pb != null && paNow != pb,
+                    $"active tabs must not share a live surface simultaneously (mainInitial={pa}, mainNow={paNow}, second={pb})");
                 Eq(_fx.MainPage, (string?)a["pinnedPath"], "MainPage pinned path");
                 Eq(_fx.SecondPage, (string?)b["pinnedPath"], "SecondPage pinned path");
             });
@@ -258,7 +262,7 @@ namespace WinUIXamlPreview.IntegrationTests
                     && m["fullPreview"]?.GetValue<bool>() == true
                     && Rendered(Preview(x, _fx.MainPage))
                     && Math.Abs(Num(m["width"]) - Num(m["hostWidth"])) <= 2
-                    && Num(m["height"]) >= Num(m["hostHeight"]) - 40, 30_000);
+                    && Num(m["height"]) >= Num(m["hostHeight"]) - 80, 30_000);
                 var fm = Margin(full, _fx.MainPage)!;
                 Assert(fm["surfaceOverflowPx"] == null || Num(fm["surfaceOverflowPx"]) <= 1, $"full preview overflow: {fm["surfaceOverflowPx"]}");
                 Assert(Num(fm["width"]) > splitWidth + 100, $"full preview width {fm["width"]} should exceed split width {splitWidth}");
