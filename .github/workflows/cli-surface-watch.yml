@@ -1,0 +1,87 @@
+name: WinApp CLI surface watch
+
+# Weekly, compare the newest WinApp CLI release with cli-surface.json and open or update issues
+# for new commands and flags, and for removed ones the extension uses. See CONTRIBUTING.md.
+on:
+  schedule:
+    - cron: '0 16 * * 1'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'CLI release tag to check (e.g. v0.9.0 or a prerelease tag). Defaults to the latest stable release.'
+        required: false
+        default: 'latest'
+      dry-run:
+        description: 'Only log the issue changes.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-surface-watch
+  cancel-in-progress: false
+
+jobs:
+  # Runs the downloaded CLI, so it only gets a read-only token.
+  schema:
+    runs-on: windows-latest
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Download the CLI
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG: ${{ inputs.tag || 'latest' }}
+      run: pwsh -NoProfile -File scripts/download-cli.ps1 -Tag $env:TAG -DestinationPath "$env:RUNNER_TEMP/cli"
+
+    - name: Dump the CLI schema
+      shell: pwsh
+      run: |
+        & "$env:RUNNER_TEMP/cli/win-x64/winapp.exe" --cli-schema | Out-File -Encoding utf8NoBOM "$env:RUNNER_TEMP/cli-schema.json"
+        if ($LASTEXITCODE -ne 0) { throw 'winapp --cli-schema failed.' }
+
+    - name: Upload the schema
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: cli-schema
+        path: ${{ runner.temp }}/cli-schema.json
+        retention-days: 7
+
+  # Never runs the CLI; it re-parses the schema itself, so it can hold the issues token.
+  issues:
+    needs: schema
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Setup Node.js
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '24'
+
+    - name: Download the schema
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: cli-schema
+        path: ${{ runner.temp }}
+
+    - name: Compare with cli-surface.json
+      run: node scripts/cli-surface.mjs check --schema "$RUNNER_TEMP/cli-schema.json" --report "$RUNNER_TEMP/cli-surface-report.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+    - name: Open or update issues
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GH_REPO: ${{ github.repository }}
+        DRY_RUN: ${{ inputs.dry-run && '--dry-run' || '' }}
+      run: node scripts/cli-surface.mjs publish --report "$RUNNER_TEMP/cli-surface-report.json" $DRY_RUN

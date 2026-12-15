@@ -1,0 +1,282 @@
+{
+	"$comment": "WinApp CLI surface the extension has reviewed. Commands the extension calls are 'used' and list every flag and <argument> as 'used' or 'unused'. 'skip' commands are out of scope with their whole subtree. An 'issue' routes new surface for that command to an existing issue. scripts/cli-surface.mjs compares a CLI release with this file; see CONTRIBUTING.md.",
+	"cliVersion": "v0.8.0",
+	"commonOptions": [
+		"--help",
+		"--quiet",
+		"--verbose"
+	],
+	"commands": {
+		"az-sign": {
+			"status": "skip",
+			"note": "Azure Trusted Signing for CI; the extension signs with local certificates."
+		},
+		"cert": {
+			"status": "used",
+			"issue": 242,
+			"options": {}
+		},
+		"cert generate": {
+			"status": "used",
+			"issue": 243,
+			"options": {
+				"--export-cer": "unused",
+				"--if-exists": "used",
+				"--install": "unused",
+				"--json": "unused",
+				"--manifest": "used",
+				"--output": "unused",
+				"--password": "unused",
+				"--publisher": "used",
+				"--valid-days": "unused"
+			}
+		},
+		"cert info": {
+			"status": "used",
+			"options": {
+				"--json": "unused",
+				"--password": "used",
+				"<cert-path>": "used"
+			}
+		},
+		"cert install": {
+			"status": "used",
+			"options": {
+				"--force": "unused",
+				"--password": "unused",
+				"<cert-path>": "used"
+			}
+		},
+		"config": {
+			"status": "skip",
+			"note": "CLI configuration; not exposed in the extension."
+		},
+		"create-debug-identity": {
+			"status": "used",
+			"options": {
+				"--keep-identity": "unused",
+				"--manifest": "unused",
+				"--no-install": "unused",
+				"<entrypoint>": "used"
+			}
+		},
+		"create-external-catalog": {
+			"status": "skip",
+			"note": "Catalog generation for external content; not exposed in the extension."
+		},
+		"devtools": {
+			"status": "skip",
+			"note": "Driven over the DevTools protocol by the in-progress DevTools work (#295), not by these commands."
+		},
+		"embed-identity": {
+			"status": "used",
+			"options": {
+				"--manifest": "used",
+				"<target>": "used"
+			}
+		},
+		"find-api": {
+			"status": "skip",
+			"note": "Agent-facing API search."
+		},
+		"find-ui": {
+			"status": "skip",
+			"note": "Agent-facing UI search."
+		},
+		"get-winapp-path": {
+			"status": "used",
+			"options": {
+				"--global": "used"
+			}
+		},
+		"init": {
+			"status": "used",
+			"options": {
+				"--config-dir": "unused",
+				"--config-only": "unused",
+				"--exe": "used",
+				"--force": "used",
+				"--ignore-config": "unused",
+				"--name": "unused",
+				"--no-gitignore": "unused",
+				"--output-dir": "used",
+				"--publisher": "unused",
+				"--setup-sdks": "used",
+				"--sparse": "used",
+				"--use-defaults": "used",
+				"<base-directory>": "used"
+			}
+		},
+		"manifest": {
+			"status": "used",
+			"issue": 247,
+			"options": {}
+		},
+		"manifest add-alias": {
+			"status": "used",
+			"options": {
+				"--app-id": "unused",
+				"--manifest": "unused",
+				"--name": "unused"
+			}
+		},
+		"manifest generate": {
+			"status": "used",
+			"options": {
+				"--description": "unused",
+				"--executable": "unused",
+				"--if-exists": "unused",
+				"--logo-path": "unused",
+				"--package-name": "unused",
+				"--publisher-name": "unused",
+				"--template": "used",
+				"--version": "unused",
+				"<directory>": "unused"
+			}
+		},
+		"manifest update-assets": {
+			"status": "used",
+			"options": {
+				"--light-image": "unused",
+				"--manifest": "unused",
+				"<image-path>": "used"
+			}
+		},
+		"new": {
+			"status": "used",
+			"options": {
+				"--force": "used",
+				"--json": "used",
+				"--list": "used",
+				"--name": "used",
+				"--output": "used",
+				"--template": "used",
+				"--template-version": "used",
+				"--use-defaults": "used"
+			}
+		},
+		"package": {
+			"status": "used",
+			"invokedAs": "pack",
+			"issue": 322,
+			"options": {
+				"--arch": "used",
+				"--cert": "unused",
+				"--cert-password": "unused",
+				"--configuration": "used",
+				"--executable": "unused",
+				"--framework": "unused",
+				"--generate-cert": "used",
+				"--install-cert": "used",
+				"--manifest": "unused",
+				"--name": "unused",
+				"--no-build": "unused",
+				"--no-restore": "unused",
+				"--no-sign": "used",
+				"--output": "unused",
+				"--property": "unused",
+				"--publisher": "unused",
+				"--self-contained": "used",
+				"--skip-pri": "unused",
+				"<input-folder>": "used"
+			}
+		},
+		"perf": {
+			"status": "skip",
+			"note": "Performance tracing; not exposed in the extension."
+		},
+		"restore": {
+			"status": "used",
+			"options": {
+				"--config-dir": "unused",
+				"<base-directory>": "unused"
+			}
+		},
+		"run": {
+			"status": "used",
+			"options": {
+				"--aot": "used",
+				"--arch": "used",
+				"--args": "used",
+				"--clean": "used",
+				"--configuration": "used",
+				"--debug-output": "used",
+				"--detach": "used",
+				"--devtools": "unused",
+				"--executable": "used",
+				"--expect-sandbox": "unused",
+				"--framework": "used",
+				"--json": "used",
+				"--manifest": "used",
+				"--no-build": "used",
+				"--no-launch": "used",
+				"--no-restore": "used",
+				"--on": "unused",
+				"--output-appx-directory": "used",
+				"--profile": "unused",
+				"--profile-duration-sec": "unused",
+				"--profile-max-size-mib": "unused",
+				"--profile-mode": "unused",
+				"--project": "used",
+				"--property": "used",
+				"--runtime": "used",
+				"--symbols": "used",
+				"--unique-identity": "unused",
+				"--unregister-on-exit": "used",
+				"--with-alias": "used",
+				"--without-alias": "used",
+				"<input>": "used"
+			}
+		},
+		"sign": {
+			"status": "used",
+			"issue": 246,
+			"options": {
+				"--password": "unused",
+				"--timestamp": "unused",
+				"<cert-path>": "used",
+				"<file-path>": "used"
+			}
+		},
+		"store": {
+			"status": "skip",
+			"note": "Microsoft Store CLI passthrough; not exposed in the extension."
+		},
+		"target": {
+			"status": "skip",
+			"note": "Remote device targets; not exposed in the extension."
+		},
+		"tool": {
+			"status": "used",
+			"options": {}
+		},
+		"ui": {
+			"status": "skip",
+			"note": "Agent-facing UI automation."
+		},
+		"unregister": {
+			"status": "used",
+			"issue": 321,
+			"options": {
+				"--arch": "unused",
+				"--configuration": "unused",
+				"--expect-sandbox": "unused",
+				"--force": "unused",
+				"--json": "unused",
+				"--manifest": "unused",
+				"--on": "unused",
+				"--output-appx-directory": "unused",
+				"--property": "unused",
+				"--prune": "unused",
+				"--runtime": "unused",
+				"<input>": "unused"
+			}
+		},
+		"update": {
+			"status": "used",
+			"options": {
+				"--setup-sdks": "used"
+			}
+		}
+	}
+}

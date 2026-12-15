@@ -44,3 +44,4 @@ tests fail, or to bump the CLI by hand.
 
 - Keep the bump PR to the version change and the adaptations it needs.
 - A new user-visible command or setting also needs README docs; `package-contributions.test.ts` enforces it.
+- Mark flags you wired up as `used` in `cli-surface.json`, then run `npm run cli-surface -- update` so the weekly surface watch stops reporting the reviewed items.
