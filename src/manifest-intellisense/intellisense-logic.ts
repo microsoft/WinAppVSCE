@@ -1,7 +1,14 @@
 import { MANIFEST_NAMESPACES, SchemaAttribute, SchemaElement, SchemaModel, URI_TO_PREFIX } from '../manifest-schema/schema-model';
 import { getXmlContext, splitPrefixedName } from '../manifest-schema/xml-context';
+import { ensureIgnorableNamespace, ensureNamespace, findPackageStartTag } from '../manifest-editor/xml-utils';
 
 export type ManifestCompletionKind = 'element' | 'attribute' | 'enumValue' | 'closingTag';
+
+/** Text to insert at a document offset alongside the completion. */
+export interface ManifestTextInsertion {
+    offset: number;
+    text: string;
+}
 
 export interface ManifestCompletionSuggestion {
     kind: ManifestCompletionKind;
@@ -11,6 +18,121 @@ export interface ManifestCompletionSuggestion {
     documentation?: string;
     sortText?: string;
     filterText?: string;
+    /** Edits applied with the completion, such as declaring a missing xmlns prefix. */
+    additionalEdits?: ManifestTextInsertion[];
+    /** Start of the typed name this item replaces, including any "prefix:" (VS Code splits words at ":"). */
+    replaceOffset?: number;
+}
+
+interface InsertablePrefix {
+    /** Prefix to use, or '' for the document's default namespace. */
+    prefix: string;
+    /** Edits that declare the prefix (and mark it ignorable) when it is not yet declared. */
+    declarations?: ManifestTextInsertion[];
+}
+
+/** Caches namespace resolution for a single completion request. */
+type PrefixResolver = (namespace: string) => InsertablePrefix | undefined;
+
+function createPrefixResolver(docText: string, docPrefixes: Map<string, string>): PrefixResolver {
+    const cache = new Map<string, InsertablePrefix | undefined>();
+    return (namespace: string) => {
+        if (!cache.has(namespace)) {
+            cache.set(namespace, resolveInsertablePrefix(namespace, docText, docPrefixes));
+        }
+        return cache.get(namespace);
+    };
+}
+
+function resolveInsertablePrefix(
+    namespace: string,
+    docText: string,
+    docPrefixes: Map<string, string>
+): InsertablePrefix | undefined {
+    if (namespace === (docPrefixes.get('') || '')) {
+        return { prefix: '' };
+    }
+
+    const declaredPrefix = getDeclaredPrefixForNamespace(namespace, docPrefixes);
+    if (declaredPrefix) {
+        return { prefix: declaredPrefix };
+    }
+
+    // Only declare the canonical prefix when it is free, so we never rebind an existing one.
+    const canonicalPrefix = URI_TO_PREFIX.get(namespace);
+    if (!canonicalPrefix || docPrefixes.has(canonicalPrefix)) {
+        return undefined;
+    }
+
+    const declaration = getNamespaceDeclarationInsertion(docText, canonicalPrefix, namespace);
+    if (!declaration) { return undefined; }
+    // Mark the namespace ignorable too, so older Windows versions skip markup they don't know.
+    const ignorable = diffInsertion(docText, ensureIgnorableNamespace(docText, canonicalPrefix));
+    return { prefix: canonicalPrefix, declarations: mergeInsertions(ignorable ? [declaration, ignorable] : [declaration]) };
+}
+
+/** The single contiguous insertion that turns `before` into `after`, if any. */
+function diffInsertion(before: string, after: string): ManifestTextInsertion | undefined {
+    const length = after.length - before.length;
+    if (length <= 0) { return undefined; }
+    let offset = 0;
+    while (offset < before.length && before[offset] === after[offset]) { offset++; }
+    return { offset, text: after.slice(offset, offset + length) };
+}
+
+/** Sort insertions and combine any at the same offset, so the edits never overlap. */
+function mergeInsertions(edits: ManifestTextInsertion[]): ManifestTextInsertion[] {
+    const merged: ManifestTextInsertion[] = [];
+    for (const edit of [...edits].sort((a, b) => a.offset - b.offset)) {
+        const last = merged[merged.length - 1];
+        if (last && last.offset === edit.offset) {
+            last.text += edit.text;
+        } else {
+            merged.push({ ...edit });
+        }
+    }
+    return merged;
+}
+
+function getNamespaceDeclarationInsertion(
+    docText: string,
+    prefix: string,
+    namespace: string
+): ManifestTextInsertion | undefined {
+    const root = findPackageStartTag(docText);
+    if (!root) {
+        return undefined;
+    }
+
+    // Prefer ensureNamespace's formatting, but only if its edit lands inside the real root tag.
+    const updated = ensureNamespace(docText, prefix, namespace);
+    const insertedLength = updated.length - docText.length;
+    let offset = 0;
+    while (offset < docText.length && docText[offset] === updated[offset]) {
+        offset++;
+    }
+    if (insertedLength > 0 && offset > root.nameEnd && offset <= root.end) {
+        return { offset, text: updated.slice(offset, offset + insertedLength) };
+    }
+    return { offset: root.nameEnd, text: ` xmlns:${prefix}="${namespace}"` };
+}
+
+function withDeclaration(
+    item: ManifestCompletionSuggestion,
+    namespace: string,
+    insertable: InsertablePrefix
+): ManifestCompletionSuggestion {
+    if (!insertable.declarations) {
+        return item;
+    }
+
+    return {
+        ...item,
+        detail: `${item.detail ? `${item.detail} ` : ''}adds xmlns:${insertable.prefix}`,
+        documentation: `${item.documentation ? `${item.documentation}\n\n` : ''}Adds \`xmlns:${insertable.prefix}="${namespace}"\` to \`<Package>\` and lists \`${insertable.prefix}\` in \`IgnorableNamespaces\`.`,
+        sortText: `3_${item.label}`,
+        additionalEdits: insertable.declarations,
+    };
 }
 
 export interface ManifestHoverInfo {
@@ -28,6 +150,26 @@ export interface ManifestHoverInfo {
 }
 
 export function getManifestCompletions(
+    schema: SchemaModel,
+    text: string,
+    offset: number
+): ManifestCompletionSuggestion[] {
+    const items = getManifestCompletionItems(schema, text, offset);
+    // Replace the whole typed qualified name, so "<uap:Vis" + "uap:VisualElements" isn't doubled.
+    const typedName = /[^\s<>"'=/]*$/.exec(text.substring(0, offset))![0];
+    if (!typedName.includes(':')) { return items; }
+    const start = offset - typedName.length;
+    // "<prefix:" alone parses as text, whose items carry their own "<": replace from the "<".
+    const afterBracket = text[start - 1] === '<';
+    return items.map(item => {
+        if (item.kind === 'enumValue') { return item; }
+        if (item.insertText.startsWith(item.label)) { return { ...item, replaceOffset: start }; }
+        if (afterBracket && item.insertText.startsWith(`<${item.label}`)) { return { ...item, replaceOffset: start - 1 }; }
+        return item;
+    });
+}
+
+function getManifestCompletionItems(
     schema: SchemaModel,
     text: string,
     offset: number
@@ -141,44 +283,41 @@ export function getChildCompletions(
     if (!parentElem) { return items; }
 
     const seen = new Set<string>();
+    const resolvePrefix = createPrefixResolver(docText, docPrefixes);
+    const addElement = (
+        name: string,
+        namespace: string,
+        elementDef: SchemaElement | undefined,
+        sortText: string
+    ): void => {
+        const insertable = resolvePrefix(namespace);
+        if (!insertable) { return; }
+        const displayName = insertable.prefix ? `${insertable.prefix}:${name}` : name;
+        if (seen.has(displayName)) { return; }
+        seen.add(displayName);
+
+        items.push(withDeclaration({
+            kind: 'element',
+            label: displayName,
+            insertText: buildElementSnippet(displayName, elementDef),
+            detail: namespace ? `(${URI_TO_PREFIX.get(namespace) || namespace})` : undefined,
+            documentation: elementDef?.documentation,
+            sortText,
+        }, namespace, insertable));
+    };
 
     for (const child of parentElem.children) {
         const substitutions = schema.substitutionGroups.get(child.name);
         if (substitutions) {
             for (const sub of substitutions) {
-                const subDisplayName = getInsertableElementName(sub.name, sub.namespace, docPrefixes);
-                if (!subDisplayName) { continue; }
-                if (seen.has(subDisplayName)) { continue; }
-                seen.add(subDisplayName);
-
-                const subElem = schema.elements.get(`${sub.namespace}|${sub.name}`);
-                items.push({
-                    kind: 'element',
-                    label: subDisplayName,
-                    insertText: buildElementSnippet(subDisplayName, subElem),
-                    detail: `(${URI_TO_PREFIX.get(sub.namespace) || sub.namespace})`,
-                    documentation: subElem?.documentation,
-                    sortText: `0_${sub.name}`,
-                });
+                addElement(sub.name, sub.namespace, schema.elements.get(`${sub.namespace}|${sub.name}`), `0_${sub.name}`);
             }
             continue;
         }
 
         const childElem = schema.elements.get(`${child.namespace}|${child.name}`);
         if (childElem?.abstract) { continue; }
-        const displayName = getInsertableElementName(child.name, child.namespace, docPrefixes);
-        if (!displayName) { continue; }
-        if (seen.has(displayName)) { continue; }
-        seen.add(displayName);
-
-        items.push({
-            kind: 'element',
-            label: displayName,
-            insertText: buildElementSnippet(displayName, childElem),
-            detail: child.namespace ? `(${URI_TO_PREFIX.get(child.namespace) || child.namespace})` : undefined,
-            documentation: childElem?.documentation,
-            sortText: child.minOccurs > 0 ? `0_${child.name}` : `1_${child.name}`,
-        });
+        addElement(child.name, child.namespace, childElem, child.minOccurs > 0 ? `0_${child.name}` : `1_${child.name}`);
     }
 
     return items;
@@ -198,10 +337,26 @@ export function getAttributeCompletions(
     if (!elem) { return []; }
 
     const existing = new Set(existingAttrs || []);
+    // Compare qualified attributes by namespace, so any alias for the same namespace counts as set.
+    const existingQualified = new Set((existingAttrs || []).flatMap(name => {
+        const { prefix: attrPrefix, localName } = splitPrefixedName(name);
+        const namespace = attrPrefix ? docPrefixes.get(attrPrefix) : undefined;
+        return namespace ? [`${namespace}|${localName}`] : [];
+    }));
     const items: ManifestCompletionSuggestion[] = [];
+    const resolvePrefix = createPrefixResolver(docText, docPrefixes);
 
     for (const attr of elem.attributes) {
-        const displayName = formatAttributeName(attr, docPrefixes, schema, true);
+        if (attr.qualified && existingQualified.has(`${attr.namespace}|${attr.name}`)) { continue; }
+        let displayName = formatAttributeName(attr, docPrefixes, schema, true);
+        let insertable: InsertablePrefix | undefined;
+        if (!displayName && attr.qualified && attr.namespace) {
+            insertable = resolvePrefix(attr.namespace);
+            // Qualified attributes always need a prefix, so the default namespace cannot be used.
+            if (insertable?.prefix) {
+                displayName = `${insertable.prefix}:${attr.name}`;
+            }
+        }
         if (!displayName) { continue; }
         if (existing.has(displayName)) { continue; }
 
@@ -215,14 +370,15 @@ export function getAttributeCompletions(
             }
         }
 
-        items.push({
+        const item: ManifestCompletionSuggestion = {
             kind: 'attribute',
             label: displayName,
             insertText,
             detail,
             documentation: attr.documentation,
             sortText: attr.required ? `0_${displayName}` : `1_${displayName}`,
-        });
+        };
+        items.push(insertable && attr.namespace ? withDeclaration(item, attr.namespace, insertable) : item);
     }
 
     return items;
@@ -451,7 +607,7 @@ export function extractDocumentPrefixes(text: string): Map<string, string> {
     let prev: string;
     do { prev = text; text = text.replace(/<!--[\s\S]*?-->/g, ''); } while (text !== prev);
     const prefixes = new Map<string, string>();
-    const regex = /xmlns(?::([a-zA-Z][\w]*))?\s*=\s*["']([^"']+)["']/g;
+    const regex = /xmlns(?::([^\s=:"'<>/]+))?\s*=\s*["']([^"']+)["']/g;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(text)) !== null) {
         const prefix = match[1] || '';

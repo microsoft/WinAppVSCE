@@ -8,11 +8,11 @@ It applies to files matching `**/[Aa]ppx[Mm]anifest.xml` and `**/*.appxmanifest`
 
 | Feature | Description |
 |---|---|
-| **Element completion** | Valid child elements for the current location. |
-| **Attribute completion** | Valid attributes for the current element. |
+| **Element completion** | Valid child elements for the current location, including elements from namespaces the manifest hasn't declared yet. Accepting one adds the `xmlns` declaration to `<Package>`. |
+| **Attribute completion** | Valid attributes for the current element, with the same automatic `xmlns` declaration. |
 | **Value completion** | Allowed values from the schema's enumerations. |
 | **Hover** | Descriptions of elements and attributes from the schema. |
-| **Diagnostics** | Errors for missing required attributes or elements, invalid values and pattern violations. Warnings for undeclared attributes. |
+| **Diagnostics** | Errors for missing required attributes or elements, elements repeated beyond their schema limit or combined with an exclusive sibling, invalid values and pattern violations. Warnings for undeclared attributes. |
 | **Go to Definition** | **F12** or **Ctrl+Click** jumps to the schema definition. |
 
 To edit the manifest as a form instead, see [AppxManifest Editor](manifest-editor.md).

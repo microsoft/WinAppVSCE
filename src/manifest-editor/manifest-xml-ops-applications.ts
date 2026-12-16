@@ -152,7 +152,7 @@ export function removeExtension(xmlText: string, appIndex: number, extIndex: num
 
     // Capture the namespace prefix of the extension being removed
     const targetXml = xmlText.substring(target.start, target.end);
-    const extNsMatch = /^<([a-zA-Z0-9]+):/.exec(targetXml);
+    const extNsMatch = /^<([\w.-]+):/.exec(targetXml);
     const extNsPrefix = extNsMatch ? extNsMatch[1] : null;
 
     // Expand removal range to include leading whitespace (indentation) and trailing newline
@@ -239,7 +239,7 @@ export function updateExtensionField(
     const dotIdx = fieldPath.indexOf('.');
     if (!isTextContent && dotIdx < 0) { return xmlText; }
     const elemName = isTextContent ? fieldPath : fieldPath.substring(0, dotIdx);
-    const namePattern = `<(?:[a-zA-Z0-9]+:)?${escapeRegex(elemName)}\\b`;
+    const namePattern = `<(?:[\\w.-]+:)?${escapeRegex(elemName)}\\b`;
 
     // Opening tag bounds. With an element path the target is the element itself, so use the
     // quote-aware tag end; otherwise keep the first element with this name.
@@ -266,7 +266,7 @@ export function updateExtensionField(
         if (elementPath) {
             closeStart = extXml.lastIndexOf('</');
         } else {
-            const close = new RegExp(`<\\/(?:[a-zA-Z0-9]+:)?${escapeRegex(elemName)}\\s*>`).exec(extXml.substring(openEnd));
+            const close = new RegExp(`<\\/(?:[\\w.-]+:)?${escapeRegex(elemName)}\\s*>`).exec(extXml.substring(openEnd));
             closeStart = close ? openEnd + close.index : -1;
         }
         if (closeStart < openEnd) { return xmlText; }

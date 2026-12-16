@@ -304,11 +304,11 @@ When you edit an `AppxManifest.xml` or `.appxmanifest` file in the text editor, 
 
 **What you get:**
 
-- **Element completions**: context-aware child element suggestions for the current XML location
-- **Attribute completions**: valid attributes for the current element
+- **Element completions**: context-aware child element suggestions for the current XML location, including elements from namespaces the manifest hasn't declared yet (accepting one adds the `xmlns` declaration to `<Package>`)
+- **Attribute completions**: valid attributes for the current element, with the same automatic `xmlns` declaration
 - **Attribute value completions**: allowed enum values from XSD restrictions
 - **Hover documentation**: element and attribute descriptions from XSD annotations
-- **Diagnostics**: errors for missing required attributes/elements, invalid values, and pattern violations; warnings for undeclared attributes
+- **Diagnostics**: errors for missing required attributes/elements, elements repeated beyond their schema limit or combined with an exclusive sibling, invalid values, and pattern violations; warnings for undeclared attributes
 - **Go to Definition**: **F12** / **Ctrl+Click** jumps to the relevant schema definition
 
 **Supported files:**

@@ -14,6 +14,7 @@ export const NS = {
     uap5: MANIFEST_NAMESPACES['uap5'],
     uap7: MANIFEST_NAMESPACES['uap7'],
     uap10: MANIFEST_NAMESPACES['uap10'],
+    uap13: MANIFEST_NAMESPACES['uap13'],
     rescap: MANIFEST_NAMESPACES['rescap'],
     desktop: MANIFEST_NAMESPACES['desktop'],
     desktop4: MANIFEST_NAMESPACES['desktop4'],
@@ -181,7 +182,7 @@ export function replaceElementText(xml: string, tagPattern: RegExp, newValue: st
 
 /** Find the bounds of a parent element by local name (handles optional namespace prefix). */
 export function findParentBounds(xml: string, localName: string): { openStart: number; contentStart: number; contentEnd: number; closeEnd: number } | null {
-    const openPattern = new RegExp(`<(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}\\b`);
+    const openPattern = new RegExp(`<(?:[\\w.-]+:)?${escapeRegex(localName)}\\b`);
     const openMatch = openPattern.exec(xml);
     if (!openMatch) { return null; }
     const openStart = openMatch.index;
@@ -190,7 +191,7 @@ export function findParentBounds(xml: string, localName: string): { openStart: n
     if (xml[gt - 1] === '/') { return null; } // self-closing
     const contentStart = gt + 1;
     // Find matching close tag
-    const closePattern = new RegExp(`</(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}\\s*>`);
+    const closePattern = new RegExp(`</(?:[\\w.-]+:)?${escapeRegex(localName)}\\s*>`);
     const closeMatch = closePattern.exec(xml.substring(contentStart));
     if (!closeMatch) { return null; }
     const contentEnd = contentStart + closeMatch.index;
@@ -339,8 +340,63 @@ export function findElementByPath(
     return current;
 }
 
+/** Locate the root <Package> start tag, ignoring comments, PIs, and ">" inside quoted values. */
+export function findPackageStartTag(xmlText: string): { nameEnd: number; end: number } | undefined {
+    const masked = xmlText.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, match => ' '.repeat(match.length));
+    const start = /<Package\b/.exec(masked);
+    if (!start) { return undefined; }
+    const close = findTagEnd(masked, start.index);
+    if (close < 0) { return undefined; }
+    return { nameEnd: start.index + start[0].length, end: masked[close - 1] === '/' ? close - 1 : close };
+}
+
+/** Attributes of the root <Package> tag, or undefined when the tag text isn't clean name="value" pairs. */
+function readPackageAttributes(xmlText: string): Map<string, string> | undefined {
+    const tag = findPackageStartTag(xmlText);
+    if (!tag) { return undefined; }
+    const inner = xmlText.substring(tag.nameEnd, tag.end);
+    const attributes = new Map<string, string>();
+    const attrRegex = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let leftover = inner;
+    for (let m = attrRegex.exec(inner); m; m = attrRegex.exec(inner)) {
+        if (attributes.has(m[1])) { return undefined; }
+        attributes.set(m[1], m[2] ?? m[3]);
+        leftover = leftover.replace(m[0], '');
+    }
+    return leftover.trim() === '' ? attributes : undefined;
+}
+
+/** Ensure a prefix is listed in the root Package tag's IgnorableNamespaces attribute. */
+export function ensureIgnorableNamespace(xmlText: string, prefix: string): string {
+    const tag = findPackageStartTag(xmlText);
+    if (!tag) { return xmlText; }
+    const m = /(\sIgnorableNamespaces\s*=\s*)(["'])([^"']*)\2/.exec(xmlText.substring(tag.nameEnd, tag.end));
+    if (!m) {
+        return xmlText.substring(0, tag.nameEnd) + ` IgnorableNamespaces="${prefix}"` + xmlText.substring(tag.nameEnd);
+    }
+    if (m[3].split(/\s+/).includes(prefix)) { return xmlText; }
+    const closeQuote = tag.nameEnd + m.index + m[0].length - 1;
+    return xmlText.substring(0, closeQuote) + (m[3].trim() ? ' ' : '') + prefix + xmlText.substring(closeQuote);
+}
+
 /** Ensure a namespace declaration is present on the Package element. */
 export function ensureNamespace(xmlText: string, prefix: string, uri: string): string {
+    const formatted = formatNamespaceDeclaration(xmlText, prefix, uri);
+    const before = readPackageAttributes(xmlText);
+    if (formatted === xmlText || !before) { return formatted; }
+
+    // The formatting heuristics are regex-based; keep them only if the tag gained exactly this attribute.
+    const after = readPackageAttributes(formatted);
+    const name = `xmlns:${prefix}`;
+    if (after && after.size === before.size + 1 && after.get(name) === uri
+        && Array.from(before).every(([key, value]) => after.get(key) === value)) {
+        return formatted;
+    }
+    const tag = findPackageStartTag(xmlText)!;
+    return xmlText.substring(0, tag.nameEnd) + ` ${name}="${uri}"` + xmlText.substring(tag.nameEnd);
+}
+
+function formatNamespaceDeclaration(xmlText: string, prefix: string, uri: string): string {
     const decl = `xmlns:${prefix}="${uri}"`;
     // Check for both double-quoted and single-quoted declarations
     if (xmlText.includes(`xmlns:${prefix}="${uri}"`) || xmlText.includes(`xmlns:${prefix}='${uri}'`)) {
@@ -507,6 +563,13 @@ export function getCapabilityElementInfo(capability: string): { elementName: str
         return { elementName: 'uap4:CustomCapability', ns: null, attrName: capability };
     }
     return { elementName: 'Capability', ns: NS.default, attrName: capability };
+}
+
+/** Rewrite generated `uap:` tags to the prefix the document binds to the uap namespace. */
+export function useDocumentUapPrefix(fragment: string, xmlText: string): string {
+    const match = new RegExp(`xmlns:([^\\s=:"'<>/]+)\\s*=\\s*(["'])${escapeRegex(NS.uap)}\\2`).exec(xmlText);
+    if (!match || match[1] === 'uap') { return fragment; }
+    return fragment.replace(/<(\/?)uap:/g, (_tag, slash: string) => `<${slash}${match[1]}:`);
 }
 
 /** Build the XML string for a new child element inside VisualElements. */

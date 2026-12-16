@@ -47,6 +47,11 @@ ${body}
 </Package>`;
 }
 
+function applyEdits(text: string, edits: Array<{ offset: number; text: string }> | undefined): string {
+    assert.ok(edits && edits.length > 0, 'expected declaration edits');
+    return [...edits].sort((a, b) => b.offset - a.offset).reduce((s, e) => s.slice(0, e.offset) + e.text + s.slice(e.offset), text);
+}
+
 function makeOpenManifest(body: string, rootNamespaces = `xmlns="${FOUNDATION_NS}" xmlns:uap="${UAP_NS}"`): string {
     return `<?xml version="1.0" encoding="utf-8"?>
 <Package ${rootNamespaces}>
@@ -301,9 +306,113 @@ describe('manifest completion logic', () => {
         assert.equal(prefixes.get('ux'), UAP_NS);
     });
 
-    it('skips qualified attribute completions when the namespace is not declared', () => {
-        const items = getAttributeCompletions(model, 'Application', undefined, [], makeManifest(''));
+    it('offers qualified attributes from undeclared namespaces with a declaration edit (#133)', () => {
+        const text = makeManifest('');
+        const items = getAttributeCompletions(model, 'Application', undefined, [], text);
+        const trustLevel = items.find(item => item.label === 'uap10:TrustLevel');
+
+        assert.ok(trustLevel);
+        assert.match(trustLevel.detail || '', /adds xmlns:uap10$/);
+        const updated = applyEdits(text, trustLevel.additionalEdits);
+        assert.match(updated, new RegExp(`<Package [^>]*xmlns:uap10="${MANIFEST_NAMESPACES['uap10']}"[^>]*>`));
+        assert.match(updated, /<Package [^>]*IgnorableNamespaces="uap10"[^>]*>/);
+    });
+
+    it('offers child elements from undeclared namespaces with a root xmlns edit (#133)', () => {
+        const text = makeManifest(`
+  <Properties>
+    
+  </Properties>`);
+        const items = getChildCompletions(model, 'Properties', undefined, text);
+        const desktop = items.find(item => item.label === 'desktop6:RegistryWriteVirtualization');
+        const uap = items.find(item => item.label === 'uap:SupportedUsers');
+
+        assert.ok(uap, 'declared namespace items are still offered');
+        assert.equal(uap.additionalEdits, undefined);
+        assert.ok(desktop, 'undeclared desktop6 namespace should be discoverable');
+        assert.ok((desktop.sortText || '') > (uap.sortText || ''), 'undeclared items rank after declared ones');
+        const updated = applyEdits(text, desktop.additionalEdits);
+        assert.equal(extractDocumentPrefixes(updated).get('desktop6'), MANIFEST_NAMESPACES['desktop6']);
+        assert.ok(updated.indexOf('xmlns:desktop6=') < updated.indexOf('<Properties>'));
+    });
+
+    for (const [layout, root] of [
+        ['a comment mentions <Package> before the root', `<!-- Example <Package> -->\n<Package xmlns="${FOUNDATION_NS}" xmlns:uap="${UAP_NS}">`],
+        ['IgnorableNamespaces is on the opening line', `<Package xmlns="${FOUNDATION_NS}" IgnorableNamespaces="uap"\n  xmlns:uap="${UAP_NS}">`],
+        ['an attribute value contains "xmlns"', `<Package xmlns="${FOUNDATION_NS}" xmlns:uap="${UAP_NS}" xmlns:vendor="https://vendor.example/xmlns" IgnorableNamespaces="vendor">`],
+    ]) {
+        it(`keeps the xmlns edit inside the root tag when ${layout} (#133)`, () => {
+            const text = `<?xml version="1.0" encoding="utf-8"?>\n${root}\n  <Properties>\n  </Properties>\n</Package>`;
+            const item = getChildCompletions(model, 'Properties', undefined, text).find(i => i.label === 'desktop6:RegistryWriteVirtualization');
+            const updated = applyEdits(text, item?.additionalEdits);
+            const rootTag = /<Package\b[^>]*>/.exec(updated.slice(updated.lastIndexOf('<Package')))![0];
+            assert.ok(rootTag.includes('xmlns:desktop6='), rootTag);
+            assert.match(rootTag, /IgnorableNamespaces="[^"]*\bdesktop6\b[^"]*"/);
+            assert.deepEqual(validateManifestText(model, updated).filter(d => d.message.startsWith('XML Error')), []);
+        });
+    }
+
+    it('does not offer an attribute already set through a hyphenated prefix', () => {
+        const text = makeManifest('', ` xmlns:uap-10="${MANIFEST_NAMESPACES['uap10']}"`);
+        const items = getAttributeCompletions(model, 'Application', undefined, ['Id', 'uap-10:TrustLevel'], text);
         assert.ok(!items.some(item => item.label.endsWith(':TrustLevel')));
+    });
+
+    it('does not offer an attribute already set through a non-ASCII prefix', () => {
+        const text = makeManifest('', ` xmlns:应用="${MANIFEST_NAMESPACES['uap10']}"`);
+        const items = getAttributeCompletions(model, 'Application', undefined, ['Id', '应用:TrustLevel'], text);
+        assert.ok(!items.some(item => item.label.endsWith(':TrustLevel')));
+    });
+
+    it('reads non-ASCII prefixed attributes from the tag being edited', () => {
+        const text = makeOpenManifest(`
+  <Applications>
+    <Application Id="App" 应用:TrustLevel="mediumIL" `, `xmlns="${FOUNDATION_NS}" xmlns:应用="${MANIFEST_NAMESPACES['uap10']}"`);
+        const items = getManifestCompletions(model, text, text.length);
+        assert.ok(items.some(item => item.label === 'Executable'), 'still in attribute position');
+        assert.ok(!items.some(item => item.label.endsWith(':TrustLevel')));
+    });
+
+    for (const [context, typed, label] of [
+        ['element', '\n  <Properties>\n    <uap13:Aut', 'uap13:AutoUpdate'],
+        ['declared element', '\n  <Applications>\n    <Application Id="A">\n      <uap:Vis', 'uap:VisualElements'],
+        ['closing tag', '\n  <Applications>\n    <Application Id="A">\n      <uap:VisualElements>\n      </uap:Vis', 'uap:VisualElements'],
+        ['attribute', '\n  <Applications>\n    <Application Id="A" uap10:Tru', 'uap10:TrustLevel'],
+    ]) {
+        it(`replaces the whole typed prefix when completing a qualified ${context}`, () => {
+            const text = makeOpenManifest(typed);
+            const item = getManifestCompletions(model, text, text.length).find(i => i.label === label);
+            assert.ok(item, `offers ${label}`);
+            const start = text.lastIndexOf(label.split(':')[0] + ':');
+            assert.equal(item.replaceOffset, start);
+            const applied = text.slice(0, item.replaceOffset) + item.insertText;
+            assert.ok(!applied.includes(`${label.split(':')[0]}:${label}`), 'prefix is not doubled');
+        });
+    }
+
+    it('replaces the "<prefix:" typed before any local name', () => {
+        const text = makeOpenManifest('\n  <Properties>\n    <uap13:');
+        const item = getManifestCompletions(model, text, text.length).find(i => i.label === 'uap13:AutoUpdate');
+        assert.ok(item);
+        assert.equal(item.replaceOffset, text.lastIndexOf('<uap13:'));
+        const applied = text.slice(0, item.replaceOffset) + item.insertText;
+        assert.ok(applied.includes('<uap13:AutoUpdate>') && !applied.includes('<uap13:<'));
+    });
+
+    it('leaves the default range alone for unprefixed names', () => {
+        const text = makeOpenManifest('\n  <Ident');
+        assert.ok(getManifestCompletions(model, text, text.length).every(item => item.replaceOffset === undefined));
+    });
+
+    it('does not rebind a canonical prefix the document already uses for another namespace (#133)', () => {
+        const items = getChildCompletions(
+            model,
+            'Properties',
+            undefined,
+            makeManifest('\n  <Properties></Properties>', ' xmlns:desktop6="https://example.com/not-desktop"')
+        );
+        assert.ok(!items.some(item => item.label.startsWith('desktop6:')));
+        assert.ok(!items.some(item => item.additionalEdits?.some(edit => edit.text.includes('xmlns:desktop6='))));
     });
 
     it('offers child element completions in text context', () => {

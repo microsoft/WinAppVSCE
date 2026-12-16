@@ -516,6 +516,7 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
         }
 
         // Menus that a re-render can destroy. Both classes use .open to show.
+        // Reopening them after any re-render is intentional (see #294).
         const DROPDOWN_SELECTOR = '.custom-dropdown-menu, .custom-select-options';
 
         function appCardCount() {

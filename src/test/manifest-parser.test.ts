@@ -48,6 +48,8 @@ import {
     hideXmlNoise,
     removeVisualAsset,
 } from '../manifest-editor/manifest-parser';
+import { loadSchemaModel } from '../manifest-schema/xsd-parser';
+import { validateManifestText } from '../manifest-schema/schema-validation';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -296,6 +298,111 @@ describe('applyFieldChange — Properties', () => {
         const result = applyFieldChange(BASE_MANIFEST, 'properties', 'logo', 'Assets\\NewLogo.png');
         const parsed = parseManifest(result);
         assert.equal(parsed.properties.logo, 'Assets\\NewLogo.png');
+    });
+});
+
+describe('applyFieldChange — nested Properties round-trip (#131)', () => {
+    const schema = loadSchemaModel(join(__dirname, '..', '..', 'schemas'));
+    const cases = [
+        { field: 'autoUpdateUri', element: 'AutoUpdate', prefix: 'uap13', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/13', first: 'App.appinstaller', second: 'Updates.appinstaller' },
+        { field: 'packageIntegrityEnforcement', element: 'PackageIntegrity', prefix: 'uap10', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10', first: 'on', second: 'off' },
+        { field: 'updateWhileInUse', element: 'UpdateWhileInUse', prefix: 'uap17', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/17', first: 'defer', second: 'allow' },
+    ] as const;
+    type Field = typeof cases[number]['field'];
+    const read = (xml: string, field: Field) => parseManifest(xml).properties[field];
+    const count = (xml: string, element: string) => (xml.match(new RegExp(`<(?:[\\w.-]+:)?${element}\\b`, 'g')) || []).length;
+
+    for (const c of cases) {
+        it(`inserts, updates, and removes ${c.field} without disturbing other properties`, () => {
+            const inserted = applyFieldChange(BASE_MANIFEST, 'properties', c.field, c.first);
+            assert.equal(read(inserted, c.field), c.first);
+            assert.ok(inserted.includes(`xmlns:${c.prefix}="${c.uri}"`), `declares ${c.prefix} with its schema URI`);
+            assert.equal(count(inserted, c.element), 1);
+            const schemaIssues = validateManifestText(schema, inserted)
+                .filter(d => d.severity !== 'hint' && (d.message.includes(c.element) || d.schemaUri === c.uri));
+            assert.deepEqual(schemaIssues.map(d => d.message), [], 'inserted markup is schema-valid');
+
+            const updated = applyFieldChange(inserted, 'properties', c.field, c.second);
+            assert.equal(read(updated, c.field), c.second);
+            assert.equal(count(updated, c.element), 1, 'updates in place rather than adding a second element');
+
+            const cleared = applyFieldChange(updated, 'properties', c.field, '');
+            assert.equal(read(cleared, c.field), '');
+            assert.equal(count(cleared, c.element), 0);
+            const { [c.field]: _changed, ...others } = parseManifest(cleared).properties;
+            const { [c.field]: _original, ...originalOthers } = parseManifest(BASE_MANIFEST).properties;
+            assert.deepEqual(others, originalOthers);
+        });
+    }
+
+    it('migrates AutoUpdate markup written by older editor builds to the schema shape', () => {
+        const legacy = BASE_MANIFEST
+            .replace('<Package\n', '<Package\n  xmlns:uap13="http://schemas.microsoft.com/appx/manifest/uap/windows/10/13"\n')
+            .replace('</Properties>', '  <uap13:AutoUpdate>\n      <uap13:AppInstaller Uri="Old.appinstaller" />\n    </uap13:AutoUpdate>\n  </Properties>');
+        assert.equal(read(legacy, 'autoUpdateUri'), 'Old.appinstaller', 'legacy Uri is still shown');
+
+        const migrated = applyFieldChange(legacy, 'properties', 'autoUpdateUri', 'New.appinstaller');
+        assert.match(migrated, /<uap13:AppInstaller File="New\.appinstaller" \/>/);
+        assert.ok(!migrated.includes('windows/10/13'), 'legacy namespace URI is corrected');
+        const schemaIssues = validateManifestText(schema, migrated)
+            .filter(d => d.severity !== 'hint' && /AutoUpdate|AppInstaller/.test(d.message));
+        assert.deepEqual(schemaIssues.map(d => d.message), []);
+
+        const readded = applyFieldChange(applyFieldChange(legacy, 'properties', 'autoUpdateUri', ''), 'properties', 'autoUpdateUri', 'Again.appinstaller');
+        assert.equal(read(readded, 'autoUpdateUri'), 'Again.appinstaller', 'remove then re-add still parses');
+        assert.equal((readded.match(/xmlns:uap13=/g) || []).length, 1, 'declares uap13 once');
+        assert.ok(!readded.includes('windows/10/13'));
+    });
+
+    it('migrates a single-quoted legacy uap13 declaration on remove and re-add', () => {
+        const legacy = BASE_MANIFEST
+            .replace('<Package\n', `<Package\n  xmlns:uap13='http://schemas.microsoft.com/appx/manifest/uap/windows/10/13'\n`)
+            .replace('</Properties>', '  <uap13:AutoUpdate>\n      <uap13:AppInstaller Uri="Old.appinstaller" />\n    </uap13:AutoUpdate>\n  </Properties>');
+        const readded = applyFieldChange(applyFieldChange(legacy, 'properties', 'autoUpdateUri', ''), 'properties', 'autoUpdateUri', 'Again.appinstaller');
+        assert.equal(read(readded, 'autoUpdateUri'), 'Again.appinstaller');
+        assert.equal((readded.match(/xmlns:uap13=/g) || []).length, 1);
+    });
+
+    it('edits and removes nested fields written with a hyphenated namespace prefix', () => {
+        const xml = BASE_MANIFEST
+            .replace('<Package\n', '<Package\n  xmlns:app-updates="http://schemas.microsoft.com/appx/manifest/uap/windows10/13"\n  xmlns:app-use="http://schemas.microsoft.com/appx/manifest/uap/windows10/17"\n')
+            .replace('</Properties>', '  <app-updates:AutoUpdate>\n      <app-updates:AppInstaller File="Old.appinstaller" />\n    </app-updates:AutoUpdate>\n    <app-use:UpdateWhileInUse>allow</app-use:UpdateWhileInUse>\n  </Properties>');
+        assert.equal(read(xml, 'autoUpdateUri'), 'Old.appinstaller');
+
+        const edited = applyFieldChange(applyFieldChange(xml, 'properties', 'autoUpdateUri', 'New.appinstaller'), 'properties', 'updateWhileInUse', 'defer');
+        assert.equal(read(edited, 'autoUpdateUri'), 'New.appinstaller');
+        assert.equal(read(edited, 'updateWhileInUse'), 'defer');
+        assert.equal(count(edited, 'AutoUpdate'), 1);
+
+        const removed = applyFieldChange(applyFieldChange(edited, 'properties', 'autoUpdateUri', ''), 'properties', 'updateWhileInUse', '');
+        assert.equal(read(removed, 'autoUpdateUri'), '');
+        assert.equal(read(removed, 'updateWhileInUse'), '');
+    });
+
+    it('lists newly declared Properties namespaces in IgnorableNamespaces', () => {
+        for (const c of cases) {
+            const result = applyFieldChange(BASE_MANIFEST, 'properties', c.field, c.first);
+            const ignorable = /IgnorableNamespaces="([^"]*)"/.exec(result)![1].split(/\s+/);
+            assert.ok(ignorable.includes(c.prefix), `${c.field}: ${ignorable.join(' ')}`);
+            assert.deepEqual(ignorable.filter(p => p === c.prefix), [c.prefix], 'listed once');
+        }
+    });
+    it('migrates only the uap13 declaration, not other text holding the legacy URI', () => {
+        const legacyUri = 'http://schemas.microsoft.com/appx/manifest/uap/windows/10/13';
+        const xml = BASE_MANIFEST
+            .replace('<Package\n', `<?namespace-reference "${legacyUri}"?>\n<Package\n  xmlns:uap13="${legacyUri}"\n`);
+        const result = applyFieldChange(xml, 'properties', 'autoUpdateUri', 'New.appinstaller');
+        assert.equal(read(result, 'autoUpdateUri'), 'New.appinstaller');
+        assert.equal((result.match(/xmlns:uap13=/g) || []).length, 1);
+        assert.ok(result.includes(`<?namespace-reference "${legacyUri}"?>`), 'unrelated text is untouched');
+    });
+
+    it('adds nested fields inside a Properties element written on one line', () => {
+        const oneLine = BASE_MANIFEST.replace(/<Properties>[\s\S]*?<\/Properties>/, '<Properties><DisplayName>TestApp</DisplayName><PublisherDisplayName>Test</PublisherDisplayName><Logo>a.png</Logo></Properties>');
+        for (const c of cases) {
+            const result = applyFieldChange(oneLine, 'properties', c.field, c.first);
+            assert.equal(read(result, c.field), c.first, c.field);
+        }
     });
 });
 
@@ -1480,5 +1587,40 @@ describe('extension text content parsing', () => {
         assert.ok(fileTypeField);
         assert.equal(fileTypeField.value, '.txt');
         assert.equal(fileTypeField.isTextContent, true);
+    });
+});
+
+describe('VisualElements children follow the document uap prefix', () => {
+    const F = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10';
+    const U = 'http://schemas.microsoft.com/appx/manifest/uap/windows10';
+    const manifest = (prefix: string, ve: string) => `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="${F}" xmlns:${prefix}="${U}">
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="Windows.FullTrustApplication">
+      ${ve}
+    </Application>
+  </Applications>
+</Package>`;
+    const attrs = 'DisplayName="T" Description="T" BackgroundColor="transparent" Square150x150Logo="a.png" Square44x44Logo="b.png"';
+
+    for (const prefix of ['uap', 'ux', 'app-ui']) {
+        it(`adds children under ${prefix}:VisualElements without breaking the XML`, () => {
+            const selfClosing = manifest(prefix, `<${prefix}:VisualElements ${attrs} />`);
+            const splash = applyFieldChange(selfClosing, 'applications', 'visualElements.splashScreenImage', 'Assets\\Splash.png', 0);
+            assert.equal(parseManifest(splash).applications[0].visualElements.splashScreenImage, 'Assets\\Splash.png');
+            assert.ok(splash.includes(`<${prefix}:SplashScreen `) && splash.includes(`</${prefix}:VisualElements>`));
+
+            const open = manifest(prefix, `<${prefix}:VisualElements ${attrs}>\n      </${prefix}:VisualElements>`);
+            const tiles = setShowNameOnTiles(open, 0, ['square150x150Logo']);
+            assert.ok(parseManifest(tiles));
+            assert.ok(tiles.includes(`<${prefix}:ShowOn Tile="square150x150Logo" />`));
+            if (prefix !== 'uap') { assert.ok(!tiles.includes('<uap:'), 'no undeclared uap: tags'); }
+        });
+    }
+
+    it('closes a self-closing section that uses a hyphenated prefix with its full name', () => {
+        const xml = `<?xml version="1.0" encoding="utf-8"?>\n<Package xmlns="${F}" xmlns:my-ns="${F}">\n  <my-ns:Capabilities/>\n</Package>`;
+        const result = addCapability(xml, 'internetClient');
+        assert.ok(result.includes('</my-ns:Capabilities>'), result);
     });
 });

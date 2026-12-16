@@ -45,6 +45,8 @@ import {
     findNthApplicationRegion,
     detectIndent,
     buildVisualChildElement,
+    useDocumentUapPrefix,
+    ensureIgnorableNamespace,
 } from './xml-utils';
 
 import { insertChildBeforeClose } from './manifest-xml-ops';
@@ -274,14 +276,14 @@ function parsePhoneIdentity(root: Element): PhoneIdentityData | null {
 function parseProperties(root: Element): PropertiesData {
     const el = getChildByLocalName(root, 'Properties');
 
-    // Parse uap13:AutoUpdate → AppInstaller Uri
+    // Parse uap13:AutoUpdate → AppInstaller File (older editor builds wrote a Uri attribute)
     let autoUpdateUri = '';
     if (el) {
         const autoUpdateEl = findChildByLocalNameNS(el, 'AutoUpdate');
         if (autoUpdateEl) {
             const appInstallerEl = findChildByLocalNameNS(autoUpdateEl, 'AppInstaller');
             if (appInstallerEl) {
-                autoUpdateUri = appInstallerEl.getAttribute('Uri') ?? '';
+                autoUpdateUri = appInstallerEl.getAttribute('File') || appInstallerEl.getAttribute('Uri') || '';
             }
         }
     }
@@ -556,7 +558,7 @@ function applyPhoneIdentityChangeString(xml: string, field: string, value: strin
     const attr = attrMap[field];
     if (!attr) { return xml; }
 
-    const pattern = /<[a-zA-Z0-9]*:?PhoneIdentity\b[^>]*>/s;
+    const pattern = /<(?:[\w.-]+:)?PhoneIdentity\b[^>]*>/s;
 
     // For optional PhonePublisherId, empty value means remove the attribute
     if (!value && field === 'phonePublisherId') {
@@ -598,7 +600,7 @@ function applyPropertiesChangeString(xml: string, field: string, value: string):
         updateWhileInUse: { prefix: 'uap17', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/17' },
     };
 
-    // Special handling for autoUpdateUri (nested: uap13:AutoUpdate > uap13:AppInstaller Uri="...")
+    // Special handling for autoUpdateUri (nested: uap13:AutoUpdate > uap13:AppInstaller File="...")
     if (field === 'autoUpdateUri') {
         return applyAutoUpdateUri(xml, value);
     }
@@ -612,11 +614,11 @@ function applyPropertiesChangeString(xml: string, field: string, value: string):
     if (!tag) { return xml; }
 
     // Match <Tag>text</Tag> (with any namespace prefix)
-    const tagRegex = new RegExp(`(<${tag}>|<[a-zA-Z0-9]+:${tag}>)(.*?)(<\\/${tag}>|<\\/[a-zA-Z0-9]+:${tag}>)`, 's');
+    const tagRegex = new RegExp(`(<${tag}>|<[\\w.-]+:${tag}>)(.*?)(<\\/${tag}>|<\\/[\\w.-]+:${tag}>)`, 's');
 
     // If value is empty, remove the element entirely
     if (!value) {
-        const fullTagRegex = new RegExp(`[ \t]*(?:<${tag}>|<[a-zA-Z0-9]+:${tag}>).*?(?:<\\/${tag}>|<\\/[a-zA-Z0-9]+:${tag}>)[ \t]*\\r?\\n?`, 's');
+        const fullTagRegex = new RegExp(`[ \t]*(?:<${tag}>|<[\\w.-]+:${tag}>).*?(?:<\\/${tag}>|<\\/[\\w.-]+:${tag}>)[ \t]*\\r?\\n?`, 's');
         const removeMatch = fullTagRegex.exec(xml);
         if (removeMatch) {
             return xml.substring(0, removeMatch.index) + xml.substring(removeMatch.index + removeMatch[0].length);
@@ -635,7 +637,7 @@ function applyPropertiesChangeString(xml: string, field: string, value: string):
     // Ensure namespace for prefixed elements
     const ns = nsPrefix[field];
     if (ns) {
-        workXml = ensureNamespace(workXml, ns.prefix, ns.uri);
+        workXml = ensureIgnorableNamespace(ensureNamespace(workXml, ns.prefix, ns.uri), ns.prefix);
     }
 
     let propsBounds = findParentBounds(workXml, 'Properties');
@@ -657,9 +659,12 @@ function applyPropertiesChangeString(xml: string, field: string, value: string):
     return insertChildBeforeClose(workXml, propsBounds.contentEnd, `<${elemTag}>${escapeXmlText(value)}</${elemTag}>`, propIndent);
 }
 
-/** Handle autoUpdateUri: manages uap13:AutoUpdate > uap13:AppInstaller Uri="..." */
+/** Namespace URI that older editor builds wrote for uap13 by mistake. */
+const LEGACY_UAP13_URI = 'http://schemas.microsoft.com/appx/manifest/uap/windows/10/13';
+
+/** Handle autoUpdateUri: manages uap13:AutoUpdate > uap13:AppInstaller File="..." */
 function applyAutoUpdateUri(xml: string, value: string): string {
-    const autoUpdateRegex = /[ \t]*<[a-zA-Z0-9]*:?AutoUpdate\b[^>]*>[\s\S]*?<\/[a-zA-Z0-9]*:?AutoUpdate\s*>[ \t]*\r?\n?/s;
+    const autoUpdateRegex = /[ \t]*<(?:[\w.-]+:)?AutoUpdate\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?AutoUpdate\s*>[ \t]*\r?\n?/s;
     if (!value) {
         // Remove entire AutoUpdate block
         const match = autoUpdateRegex.exec(xml);
@@ -669,35 +674,41 @@ function applyAutoUpdateUri(xml: string, value: string): string {
         return xml;
     }
 
-    // Try to update existing AppInstaller Uri attribute (scoped to AutoUpdate block)
-    const autoUpdateBounds = findParentBounds(xml, 'AutoUpdate');
+    // Update the existing AppInstaller File, migrating markup written by older editor builds.
+    const workingXml = xml.replace(
+        new RegExp(`(xmlns:uap13\\s*=\\s*)(["'])${escapeRegex(LEGACY_UAP13_URI)}\\2`), `$1$2${NS.uap13}$2`);
+    const autoUpdateBounds = findParentBounds(workingXml, 'AutoUpdate');
     if (autoUpdateBounds) {
-        const appInstallerRegex = /<[a-zA-Z0-9]*:?AppInstaller\b[^>]*\/?>/s;
-        const scopedXml = xml.substring(autoUpdateBounds.contentStart, autoUpdateBounds.contentEnd);
+        const appInstallerRegex = /<(?:[\w.-]+:)?AppInstaller\b[^>]*\/?>/s;
+        const scopedXml = workingXml.substring(autoUpdateBounds.contentStart, autoUpdateBounds.contentEnd);
         const appInstallerMatch = appInstallerRegex.exec(scopedXml);
         if (appInstallerMatch) {
             const absStart = autoUpdateBounds.contentStart + appInstallerMatch.index;
             const absEnd = absStart + appInstallerMatch[0].length;
-            const fullRegex = new RegExp(escapeRegex(xml.substring(absStart, absEnd)));
-            const result = replaceAttribute(xml, fullRegex, 'Uri', value);
+            let tag = workingXml.substring(absStart, absEnd);
+            if (!/\sFile\s*=/.test(tag)) {
+                tag = tag.replace(/(\s)Uri(\s*=)/, '$1File$2');
+            }
+            const migrated = workingXml.substring(0, absStart) + tag + workingXml.substring(absEnd);
+            const result = replaceAttribute(migrated, new RegExp(escapeRegex(tag)), 'File', value);
             if (result !== null) { return result; }
         }
     }
 
     // No AutoUpdate element — insert one into Properties (guard against duplicate)
-    if (/AutoUpdate/i.test(xml)) { return xml; }
-    let workXml = ensureNamespace(xml, 'uap13', 'http://schemas.microsoft.com/appx/manifest/uap/windows/10/13');
+    if (/AutoUpdate/i.test(workingXml)) { return xml; }
+    const workXml = ensureIgnorableNamespace(ensureNamespace(workingXml, 'uap13', NS.uap13), 'uap13');
     const propsBounds = findParentBounds(workXml, 'Properties');
     if (!propsBounds) { return xml; }
     const propIndent = detectIndent(workXml, propsBounds.openStart);
     const childIndent = propIndent + '  ';
-    const block = `<uap13:AutoUpdate>\n${childIndent}  <uap13:AppInstaller Uri="${escapeXmlAttr(value)}" />\n${childIndent}</uap13:AutoUpdate>`;
+    const block = `<uap13:AutoUpdate>\n${childIndent}  <uap13:AppInstaller File="${escapeXmlAttr(value)}" />\n${childIndent}</uap13:AutoUpdate>`;
     return insertChildBeforeClose(workXml, propsBounds.contentEnd, block, propIndent);
 }
 
 /** Handle packageIntegrityEnforcement: manages uap10:PackageIntegrity > uap10:Content Enforcement="..." */
 function applyPackageIntegrityEnforcement(xml: string, value: string): string {
-    const pkgIntRegex = /[ \t]*<[a-zA-Z0-9]*:?PackageIntegrity\b[^>]*>[\s\S]*?<\/[a-zA-Z0-9]*:?PackageIntegrity\s*>[ \t]*\r?\n?/s;
+    const pkgIntRegex = /[ \t]*<(?:[\w.-]+:)?PackageIntegrity\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?PackageIntegrity\s*>[ \t]*\r?\n?/s;
     if (!value) {
         // Remove entire PackageIntegrity block
         const match = pkgIntRegex.exec(xml);
@@ -710,7 +721,7 @@ function applyPackageIntegrityEnforcement(xml: string, value: string): string {
     // Try to update existing Content Enforcement attribute (scoped to PackageIntegrity block)
     const pkgIntBounds = findParentBounds(xml, 'PackageIntegrity');
     if (pkgIntBounds) {
-        const contentRegex = /<[a-zA-Z0-9]*:?Content\b[^>]*\/?>/s;
+        const contentRegex = /<(?:[\w.-]+:)?Content\b[^>]*\/?>/s;
         const scopedXml = xml.substring(pkgIntBounds.contentStart, pkgIntBounds.contentEnd);
         const contentMatch = contentRegex.exec(scopedXml);
         if (contentMatch) {
@@ -724,7 +735,7 @@ function applyPackageIntegrityEnforcement(xml: string, value: string): string {
 
     // No PackageIntegrity element — insert one into Properties (guard against duplicate)
     if (/PackageIntegrity/i.test(xml)) { return xml; }
-    let workXml = ensureNamespace(xml, 'uap10', NS.uap10);
+    const workXml = ensureIgnorableNamespace(ensureNamespace(xml, 'uap10', NS.uap10), 'uap10');
     const propsBounds = findParentBounds(workXml, 'Properties');
     if (!propsBounds) { return xml; }
     const propIndent = detectIndent(workXml, propsBounds.openStart);
@@ -1002,11 +1013,11 @@ function applyApplicationChangeString(xml: string, field: string, value: string,
             shortName: 'ShortName',
         };
         if (defaultTileAttrs[veField]) {
-            const dtPattern = /<[a-zA-Z0-9]*:?DefaultTile\b[^>]*?\/?>/s;
+            const dtPattern = /<(?:[\w.-]+:)?DefaultTile\b[^>]*?\/?>/s;
             if (!value && veField === 'shortName') {
                 return applyScopedAttrOp(xml, dtPattern, defaultTileAttrs[veField], 'remove') ?? xml;
             }
-            const result = applyScopedAttrOp(xml, /<[a-zA-Z0-9]*:?DefaultTile\b[^>]*>/s, defaultTileAttrs[veField], 'replace', value);
+            const result = applyScopedAttrOp(xml, /<(?:[\w.-]+:)?DefaultTile\b[^>]*>/s, defaultTileAttrs[veField], 'replace', value);
             if (result !== null) { return result; }
             const addResult = applyScopedAttrOp(xml, dtPattern, defaultTileAttrs[veField], 'add', value);
             if (addResult !== null) { return addResult; }
@@ -1016,11 +1027,11 @@ function applyApplicationChangeString(xml: string, field: string, value: string,
         // Attributes on LockScreen
         if (veField === 'badgeLogo' || veField === 'lockScreenNotification') {
             const lockAttr = veField === 'badgeLogo' ? 'BadgeLogo' : 'Notification';
-            const lsPattern = /<[a-zA-Z0-9]*:?LockScreen\b[^>]*?\/?>/s;
+            const lsPattern = /<(?:[\w.-]+:)?LockScreen\b[^>]*?\/?>/s;
             if (!value && veField === 'lockScreenNotification') {
                 return applyScopedAttrOp(xml, lsPattern, lockAttr, 'remove') ?? xml;
             }
-            const result = applyScopedAttrOp(xml, /<[a-zA-Z0-9]*:?LockScreen\b[^>]*>/s, lockAttr, 'replace', value);
+            const result = applyScopedAttrOp(xml, /<(?:[\w.-]+:)?LockScreen\b[^>]*>/s, lockAttr, 'replace', value);
             if (result !== null) { return result; }
             const addResult = applyScopedAttrOp(xml, lsPattern, lockAttr, 'add', value);
             if (addResult !== null) { return addResult; }
@@ -1030,11 +1041,11 @@ function applyApplicationChangeString(xml: string, field: string, value: string,
         // Attributes on SplashScreen
         if (veField === 'splashScreenImage' || veField === 'splashScreenBackgroundColor') {
             const splashAttr = veField === 'splashScreenImage' ? 'Image' : 'BackgroundColor';
-            const ssPattern = /<[a-zA-Z0-9]*:?SplashScreen\b[^>]*?\/?>/s;
+            const ssPattern = /<(?:[\w.-]+:)?SplashScreen\b[^>]*?\/?>/s;
             if (!value && veField === 'splashScreenBackgroundColor') {
                 return applyScopedAttrOp(xml, ssPattern, splashAttr, 'remove') ?? xml;
             }
-            const result = applyScopedAttrOp(xml, /<[a-zA-Z0-9]*:?SplashScreen\b[^>]*>/s, splashAttr, 'replace', value);
+            const result = applyScopedAttrOp(xml, /<(?:[\w.-]+:)?SplashScreen\b[^>]*>/s, splashAttr, 'replace', value);
             if (result !== null) { return result; }
             const addResult = applyScopedAttrOp(xml, ssPattern, splashAttr, 'add', value);
             if (addResult !== null) { return addResult; }
@@ -1052,39 +1063,40 @@ function applyApplicationChangeString(xml: string, field: string, value: string,
         };
         if (attrMap[veField]) {
             if (!value && veField === 'appListEntry') {
-                return applyScopedAttrOp(xml, /<[a-zA-Z0-9]*:?VisualElements\b[^>]*?\/?>/s, attrMap[veField], 'remove') ?? xml;
+                return applyScopedAttrOp(xml, /<(?:[\w.-]+:)?VisualElements\b[^>]*?\/?>/s, attrMap[veField], 'remove') ?? xml;
             }
-            return applyScopedAttrOp(xml, /<[a-zA-Z0-9]*:?VisualElements\b[^>]*>/s, attrMap[veField], 'replace', value) ?? xml;
+            return applyScopedAttrOp(xml, /<(?:[\w.-]+:)?VisualElements\b[^>]*>/s, attrMap[veField], 'replace', value) ?? xml;
         }
 
         // Fallback: surgically insert new child element inside VisualElements
-        const veClosePattern = /(<[a-zA-Z0-9]*:?VisualElements\b[^>]*?)\s*\/>/s;
+        const veClosePattern = /(<(?:[\w.-]+:)?VisualElements\b[^>]*?)\s*\/>/s;
         const veCloseMatch = veClosePattern.exec(appXml);
         if (veCloseMatch) {
             // Self-closing VisualElements — convert to open/close and insert child
             const absPos = appStart + veCloseMatch.index;
             const indent = detectIndent(xml, absPos);
             const childIndent = indent + '  ';
-            const childXml = buildVisualChildElement(veField, value);
+            const childXml = useDocumentUapPrefix(buildVisualChildElement(veField, value) ?? '', xml);
+            const veName = /^<([^\s/>]+)/.exec(veCloseMatch[1])![1];
             if (childXml) {
                 return xml.substring(0, absPos)
                     + veCloseMatch[1] + '>\n'
                     + childIndent + childXml + '\n'
-                    + indent + '</uap:VisualElements>'
+                    + indent + `</${veName}>`
                     + xml.substring(absPos + veCloseMatch[0].length);
             }
         } else {
             // Non-self-closing VisualElements — insert before closing tag
-            const veEndPattern = /<\/[a-zA-Z0-9]*:?VisualElements\s*>/s;
+            const veEndPattern = /<\/(?:[\w.-]+:)?VisualElements\s*>/s;
             const veEndMatch = veEndPattern.exec(appXml);
             if (veEndMatch) {
                 const absEndPos = appStart + veEndMatch.index;
                 // Try to detect child indent from an existing child element (e.g., DefaultTile)
-                const existingChildPattern = /\n([ \t]+)<[a-zA-Z0-9]*:?(?:DefaultTile|LockScreen|SplashScreen)\b/;
+                const existingChildPattern = /\n([ \t]+)<(?:[\w.-]+:)?(?:DefaultTile|LockScreen|SplashScreen)\b/;
                 const existingChildMatch = existingChildPattern.exec(appXml);
                 const veEndIndent = detectIndent(xml, absEndPos);
                 const childIndent = existingChildMatch ? existingChildMatch[1] : (veEndIndent + '  ');
-                const childXml = buildVisualChildElement(veField, value);
+                const childXml = useDocumentUapPrefix(buildVisualChildElement(veField, value) ?? '', xml);
                 if (childXml) {
                     // Find the start of the whitespace preceding the closing tag
                     const beforeClose = xml.substring(0, absEndPos);
