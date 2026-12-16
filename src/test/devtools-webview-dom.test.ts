@@ -2450,6 +2450,56 @@ test('under a winning animation the editor says why an edit waits, and the key i
     assert.doesNotMatch(card(), /active animation/);
 });
 
+test('an edit under a winning animation remembers the value beneath it, so Restore puts the key back', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    const foreground = (over: Record<string, unknown> = {}) => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Foreground', value: '#FF107C10', valueType: 'Microsoft.UI.Xaml.Media.SolidColorBrush', valueSource: 'Animation',
+        editKind: 'color', writeType: 'SolidColorBrush', authored: '{StaticResource FixtureAccentBrush}', authoredKind: 'staticResource',
+        authoredKey: 'FixtureAccentBrush',
+        chain: [{ source: 'Animation', value: '#FF107C10', winner: true }, { source: 'Local', value: '#FF0078D4', winner: false }],
+        ...over }] } }) as unknown as ExtensionToWebviewMessage;
+    h.send(foreground());
+    h.expandAllProps();
+    h.pickDrop('Kind of value for Foreground', 'literal');
+    const input = h.doc.querySelector('#props-viewport input.pfield[aria-label="Foreground"]') as HTMLInputElement;
+    input.value = '#FFFF0000';
+    input.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Apply') as HTMLElement).click();
+    h.send(foreground({ chain: [{ source: 'Animation', value: '#FF107C10', winner: true }, { source: 'DevTools', value: '#FFFF0000', winner: false }] }));
+    const card = h.doc.querySelector('#props-viewport .prow[data-prop="Foreground"] .pexpand')?.textContent ?? '';
+    assert.match(card, /was #FF0078D4/);
+    assert.doesNotMatch(card, /was #FF107C10|not set on this element/);
+    h.posted.length = 0;
+    (h.doc.querySelector('#props-viewport button[aria-label="Restore original value of Foreground"]') as HTMLElement).click();
+    assert.deepEqual(h.posted, [{
+        type: 'assignResource', handle: LIVE_PROPS.handle, name: 'Foreground', key: 'FixtureAccentBrush', theme: false, firstEdit: false,
+    }]);
+});
+
+test('a literal written back after Clear value counts as restored, though the engine still says DevTools', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    // Live Property.get after Clear value then Restore original on a TextBox Header.
+    const header = (over: Record<string, unknown>) => ({ type: 'properties', properties: { ...LIVE_PROPS, props: [{
+        name: 'Header', value: 'Fixture header', valueType: 'Windows.Foundation.String', valueSource: 'DevTools', editKind: 'text',
+        authored: 'Fixture header', authoredKind: 'literal', origin: 'DevTools',
+        chain: [{ source: 'DevTools', value: 'Fixture header', winner: true }, { source: 'Default', value: '', winner: false }],
+        ...over }] } }) as unknown as ExtensionToWebviewMessage;
+    const edited = () => {
+        const dot = h.doc.querySelector('#props-viewport .prow[data-prop="Header"] .pdot');
+        assert.ok(dot, 'the Header row is shown');
+        return !dot.classList.contains('hidden');
+    };
+    h.send(header({}));
+    assert.equal(edited(), false, 'the authored text is back');
+    h.send(header({ value: 'Other', chain: [{ source: 'DevTools', value: 'Other', winner: true }] }));
+    assert.equal(edited(), true, 'a different DevTools value is still an edit');
+});
+
 test('staging a literal over a binding or resource warns what it replaces', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);

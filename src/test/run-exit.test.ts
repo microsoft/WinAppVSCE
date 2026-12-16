@@ -112,5 +112,7 @@ test('a crash is reported with its exit code, naming a DevTools edit made just b
 	assert.strictEqual(unexpectedExitMessage(3), 'The app exited unexpectedly (exit code 3).');
 	assert.strictEqual(unexpectedExitMessage(-1073741189, { name: 'MinWidth', secondsAgo: 4 }),
 		'The app exited unexpectedly (exit code 0xC000027B), 4 s after a DevTools edit to MinWidth.');
+	assert.strictEqual(unexpectedExitMessage(-1073741189, { name: 'MinWidth', secondsAgo: 8, pausedInDebugger: true }),
+		'The app exited unexpectedly (exit code 0xC000027B), 8 s after a DevTools edit to MinWidth, not counting time paused in the debugger.');
 	assert.strictEqual(unexpectedExitMessage(1, { name: 'MinWidth', secondsAgo: 300 }), 'The app exited unexpectedly (exit code 1).');
 });

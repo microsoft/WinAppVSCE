@@ -108,6 +108,12 @@ export const PROPERTIES_FRAGMENT = `
             && prop.liveResourceKind === prop.authoredKind;
     }
 
+    /** DevTools wrote the authored literal back; the engine keeps calling it DevTools after a Clear value. */
+    function literalRestored(prop) {
+        return prop.valueSource === 'DevTools' && prop.authoredKind === 'literal'
+            && prop.authored !== undefined && String(prop.value) === String(prop.authored);
+    }
+
     /** Native OnlySetKeeps: a no-op outside the Set view. */
     function onlySetKeeps(prop) {
         if (state.propView !== 'set') { return true; }
@@ -931,7 +937,8 @@ export const PROPERTIES_FRAGMENT = `
         const leaf = !!prop.parent && !(prop.children && prop.children.length) && !(prop.chain && prop.chain.length > 1);
         const open = !leaf && state.openProps.has(rowKey(prop));
         // A live write from any client (this panel, the CLI) counts as a change, not only ours.
-        const edited = !prop.parent && (isEdited(payload.handle, prop.name) || (prop.valueSource === 'DevTools' && !resourceRestored(prop)));
+        const edited = !prop.parent && (isEdited(payload.handle, prop.name)
+            || (prop.valueSource === 'DevTools' && !resourceRestored(prop) && !literalRestored(prop)));
         const toggle = function () { togglePropExpand(prop, payload); };
 
         // Decorative: the value button below is the one keyboard stop and
@@ -1019,9 +1026,13 @@ export const PROPERTIES_FRAGMENT = `
         const key = editKey(handle, prop.name);
         if (Object.prototype.hasOwnProperty.call(state.edited, key)) { return false; }
         delete state.appChanged[key];
+        // Under a running animation the edit replaces the value beneath it, not the animated one shown.
+        const under = animationWins(prop)
+            ? (prop.chain || []).find(function (e) { return !e.winner && e.source !== 'Animation'; }) : undefined;
+        const source = under ? under.source : prop.valueSource;
         state.edited[key] = {
-            value: prop.value,
-            wasSet: sourceIsSetHere(prop.valueSource) || isAuthored(prop),
+            value: under ? under.value : prop.value,
+            wasSet: sourceIsSetHere(source) || isAuthored(prop),
             editKind: prop.editKind,
             writeType: prop.writeType || prop.valueType,
             // A binding is what Restore original brings back: an authored one, or one set in C# the engine saved.
@@ -1033,7 +1044,7 @@ export const PROPERTIES_FRAGMENT = `
         // As the native window classifies a prior (DevToolsEditUndo.h): a local resource reference comes back by its
         // key, and any other local value with no text form (a StackPanel) can't be written back, so has no Restore.
         const record = state.edited[key];
-        if (!record.engine && !record.bound && prop.valueSource === 'Local' && isResourceAuthored(prop) && prop.authoredKey) {
+        if (!record.engine && !record.bound && source === 'Local' && isResourceAuthored(prop) && prop.authoredKey) {
             record.resource = { key: prop.authoredKey, theme: prop.authoredKind === 'themeResource' };
         }
         record.unwritable = !record.engine && !record.bound && !record.resource && record.wasSet && valueIsMissing(prop);

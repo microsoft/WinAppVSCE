@@ -493,14 +493,16 @@ export class DevToolsPanel {
     }
 
     /** The last live edit sent to this app, so a crash right after it can name it; time stopped in a debugger doesn't count. */
-    static lastEditFor(processId: number): { name: string; secondsAgo: number } | undefined {
+    static lastEditFor(processId: number): { name: string; secondsAgo: number; pausedInDebugger?: boolean } | undefined {
         const edit = DevToolsPanel.lastEdits.get(processId);
         DevToolsPanel.lastEdits.delete(processId);
         if (!edit) { return undefined; }
         const end = edit.droppedAt ?? Date.now();
         const pause = DevToolsPanel.debuggerPauses.get(processId);
         const paused = edit.pausedMs + (pause ? pausedDuring(edit, pause.since, end) : 0);
-        return { name: edit.name, secondsAgo: Math.max(0, Math.round((end - edit.at - paused) / 1000)) };
+        const secondsAgo = Math.max(0, Math.round((end - edit.at - paused) / 1000));
+        // Said in the toast, since the wall-clock time since the edit was longer.
+        return paused >= 1000 ? { name: edit.name, secondsAgo, pausedInDebugger: true } : { name: edit.name, secondsAgo };
     }
 
     /** A debug session attached to the app stopped it (a breakpoint, Pause) or let it run again. */

@@ -106,11 +106,12 @@ export function endsRun(ended: EndedSession, parent: { id: string }, processId: 
  * What to tell the user when the app ended by itself with a failure code (a crash), or nothing for a clean exit.
  * `winapp run` exits with the app's own code; a recent DevTools edit is named because it may be the cause.
  */
-export function unexpectedExitMessage(code: number | null, lastEdit?: { name: string; secondsAgo: number }): string | undefined {
+export function unexpectedExitMessage(code: number | null, lastEdit?: { name: string; secondsAgo: number; pausedInDebugger?: boolean }): string | undefined {
 	if (!code) { return undefined; }
 	const hex = '0x' + (code >>> 0).toString(16).toUpperCase().padStart(8, '0');
 	const shown = code < 0 || code > 0xFFFF ? hex : String(code);
+	const paused = lastEdit?.pausedInDebugger ? ', not counting time paused in the debugger' : '';
 	const after = lastEdit && lastEdit.secondsAgo <= 30
-		? `, ${lastEdit.secondsAgo} s after a DevTools edit to ${lastEdit.name}` : '';
+		? `, ${lastEdit.secondsAgo} s after a DevTools edit to ${lastEdit.name}${paused}` : '';
 	return `The app exited unexpectedly (exit code ${shown})${after}.`;
 }

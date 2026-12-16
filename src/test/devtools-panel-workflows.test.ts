@@ -2049,7 +2049,7 @@ test('time the app spent stopped in the debugger does not count toward a crash n
     clock.now = start + 1_000; tracker.onDidSendMessage!(STOPPED);
     clock.now = start + 41_000; tracker.onWillReceiveMessage!(CONTINUE);
     clock.now = start + 42_000;
-    assert.deepEqual(DevToolsPanel.lastEditFor(pid), { name: 'MinWidth', secondsAgo: 2 });
+    assert.deepEqual(DevToolsPanel.lastEditFor(pid), { name: 'MinWidth', secondsAgo: 2, pausedInDebugger: true });
 
     mock.mock.restore();
     start = await edit();
@@ -2057,7 +2057,7 @@ test('time the app spent stopped in the debugger does not count toward a crash n
     // Still stopped on the crash when the app exits.
     clock.now = start + 3_000; tracker.onDidSendMessage!(STOPPED);
     clock.now = start + 60_000;
-    assert.deepEqual(DevToolsPanel.lastEditFor(pid), { name: 'MinWidth', secondsAgo: 3 });
+    assert.deepEqual(DevToolsPanel.lastEditFor(pid), { name: 'MinWidth', secondsAgo: 3, pausedInDebugger: true });
 });
 
 test('the tree total is the engine\'s count for the tree shown', () => {

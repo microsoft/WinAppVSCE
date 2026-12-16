@@ -845,6 +845,13 @@ test('an Object-typed Header the engine sends without a write type is editable l
     await row.getByRole('button', { name: 'Restore original value of Header' }).click();
     await expect.poll(() => liveValue('FixtureHeaderBox', 'Header'), { timeout: 30_000 }).toBe('Fixture header');
 
+    // Clear value then Restore original: the engine still says DevTools, but the authored text is back, so no edit dot.
+    await row.getByRole('button', { name: 'Clear value of Header' }).click();
+    await expect.poll(() => liveValue('FixtureHeaderBox', 'Header'), { timeout: 30_000 }).not.toBe('Fixture header');
+    await row.getByRole('button', { name: 'Restore original value of Header' }).click();
+    await expect.poll(() => liveValue('FixtureHeaderBox', 'Header'), { timeout: 30_000 }).toBe('Fixture header');
+    await expect(row.locator('.pdot')).toHaveClass(/hidden/, { timeout: 15_000 });
+
     // A CLI write keeps the editor, and the panel can undo it.
     const write = spawnSync(devToolsCliPath(), ['devtools', 'set-property', 'FixtureHeaderBox', 'Header', 'From CLI',
         '--type', 'String', '-a', 'SmokeFixture'], { encoding: 'utf8' });
