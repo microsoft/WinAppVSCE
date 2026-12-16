@@ -2088,9 +2088,13 @@ test('after an extension host restart, the old host\'s dead DevTools tabs close 
 });
 
 test('a dead DevTools tab left by a restarted extension host closes on its own soon after startup', async t => {
-    const dead = { input: new stub.TabInputWebview('mainThreadWebview-winapp.devToolsPanel') };
+    // Labels as panelTitle writes them; a background tab is restored only when shown, so a live one may be unrestored.
+    const tab = (label: string) => ({ label, input: new stub.TabInputWebview('mainThreadWebview-winapp.devToolsPanel') });
+    const dead = tab('WinUI DevTools \u00B7 App (PID 4194303)');
+    const live = tab(`WinUI DevTools \u00B7 node (PID ${process.pid})`);
+    const comments = tab('DevTools Comments');
     const closed: unknown[][] = [];
-    (stub.window as Record<string, unknown>).tabGroups = { all: [{ tabs: [dead] }], close: async (tabs: unknown[]) => { closed.push(tabs); return true; } };
+    (stub.window as Record<string, unknown>).tabGroups = { all: [{ tabs: [dead, live, comments] }], close: async (tabs: unknown[]) => { closed.push(tabs); return true; } };
     const context = { extensionPath: process.cwd(), extensionUri, subscriptions: [] as { dispose(): void }[] };
     t.after(() => {
         for (const item of context.subscriptions) { item.dispose(); }
@@ -2100,7 +2104,7 @@ test('a dead DevTools tab left by a restarted extension host closes on its own s
     commandsModule.registerDevToolsCommands(context as never);
     assert.deepEqual(closed, [], 'not before a reloaded window could restore its panels');
     await until(() => closed.length > 0);
-    assert.deepEqual(closed, [[dead]]);
+    assert.deepEqual(closed, [[dead]], 'a running app\u2019s tab and the comments tab wait to be restored');
 });
 
 test('two DevTools opens for one app at once give one panel', async t => {

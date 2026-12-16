@@ -557,10 +557,19 @@ export class DevToolsPanel {
      * After Restart Extension Host the old host's tabs stay open but can never answer again (their apps stopped
      * with that host), and this host owns none of them; close them rather than leave dead "WinUI DevTools" tabs.
      */
-    static async closeDeadTabs(): Promise<void> {
+    /**
+     * Closes DevTools tabs no panel in this host owns. With onlyStopped, only those whose app (the PID in the title)
+     * has exited: VS Code restores a background tab only when it is shown, so an unrestored tab may still be live.
+     */
+    static async closeDeadTabs(onlyStopped = false): Promise<void> {
         if (DevToolsPanel.open.size || DevToolsPanel.commentPanels.size || !vscode.window.tabGroups) { return; }
+        const stopped = (label: string) => {
+            const pid = Number(/\(PID (\d+)\)$/.exec(label)?.[1]);
+            return pid > 0 && !isRunning(pid);
+        };
         const dead = vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab =>
-            tab.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith(DevToolsPanel.viewType));
+            tab.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith(DevToolsPanel.viewType)
+            && (!onlyStopped || stopped(tab.label)));
         if (dead.length) { await vscode.window.tabGroups.close(dead, true); }
     }
 

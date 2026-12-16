@@ -2681,6 +2681,21 @@ test('a property read that fails for a moment keeps the element\u2019s open rows
     h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
     assert.ok(h.doc.querySelector('.prow[data-prop="Background"] .pexpand'), 'the row is still open');
 });
+
+test('a failed read for another element (selected while paused) does not hand it the last element\u2019s draft', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    h.pickDrop('Kind of value for Background', 'literal');
+    assert.ok(h.doc.querySelector('#props-viewport .pstaged'), 'a literal is staged on the first element');
+    const other = { ...AUTHORED_PROPS, handle: 'other-element' };
+    h.send({ type: 'propertiesError', handle: other.handle, message: 'The app is paused in the debugger, or its UI thread is busy.' } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: other } as unknown as ExtensionToWebviewMessage);
+    assert.equal(h.doc.querySelector('#props-viewport .pstaged'), null, 'the draft stays with its own element');
+    assert.equal(h.doc.querySelector('.prow[data-prop="Background"] .pexpand'), null, 'open rows start closed');
+});
 test('an edit the engine cannot undo explains why and disables Restore original', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);

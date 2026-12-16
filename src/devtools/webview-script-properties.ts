@@ -27,8 +27,8 @@ export const PROPERTIES_FRAGMENT = `
         'Point', 'Vector3', 'Vector2']);
 
     /**
-     * The engine also sends no writeType for settable types it can't name (Object, Style, FontFamily), so a missing
-     * one means read-only only for a value type or enum it would name, or a known computed property.
+     * A guess until the engine reports read-only rows (winappCli#1571): a missing writeType also means a settable type
+     * it can't name (Object, Style), so it counts only for a value type or enum it would name, or a computed property.
      */
     function isReadOnlyProp(prop) {
         if (prop.writeType) { return false; }

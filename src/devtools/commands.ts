@@ -70,8 +70,8 @@ function withProgress<T>(title: string, task: () => Promise<T>): Thenable<T> {
 }
 
 export function registerDevToolsCommands(context: vscode.ExtensionContext): void {
-    // Once a reloaded window has restored its panels, any DevTools tab left belongs to a host that is gone.
-    const sweep = setTimeout(() => { void DevToolsPanel.closeDeadTabs().catch(() => undefined); }, DEAD_TAB_SWEEP_MS);
+    // A reloaded window restores only visible panels, so a tab whose app has exited would otherwise linger.
+    const sweep = setTimeout(() => { void DevToolsPanel.closeDeadTabs(true).catch(() => undefined); }, DEAD_TAB_SWEEP_MS);
     sweep.unref?.();
     context.subscriptions.push({ dispose: () => clearTimeout(sweep) });
     let devToolsCli: DevToolsCli | undefined;

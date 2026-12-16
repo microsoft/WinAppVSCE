@@ -197,11 +197,14 @@ export const MESSAGES_FRAGMENT = `
                 break;
             }
 
-            case 'propertiesError':
-                // The element stays the same one: a read that failed for a moment (a busy or paused app) keeps its open rows.
-                state.properties = { handle: message.handle, error: message.message };
+            case 'propertiesError': {
+                // A read that failed for a moment (a busy or paused app) keeps the same element's open rows and drafts.
+                // Another element's failed read keeps no handle, so its first read starts clean instead of inheriting them.
+                const same = !!state.properties && state.properties.handle === message.handle;
+                state.properties = { handle: same ? message.handle : undefined, error: message.message };
                 renderProperties();
                 break;
+            }
 
             case 'identity':
                 state.identity = { processId: message.processId, sourceRoot: message.sourceRoot };
