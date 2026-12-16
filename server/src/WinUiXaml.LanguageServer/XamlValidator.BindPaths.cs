@@ -64,6 +64,11 @@ internal static partial class XamlValidator
         // WinUI casts the whole path's result, so the operand is looked up on the bind root first.
         if (TryGetCastPath(path, out var castTypeName, out var castMembers, out var castMemberOffset))
         {
+            if (castTypeName.StartsWith('('))
+            {
+                return; // A parenthesized cast such as ((T)Items[0]).Member is not modeled, so stay silent.
+            }
+
             var castSegments = castMembers.SplitBindPath();
             int castBracket = castSegments[0].IndexOf('[');
             var castFirst = (castBracket < 0 ? castSegments[0] : castSegments[0].Substring(0, castBracket)).Trim();

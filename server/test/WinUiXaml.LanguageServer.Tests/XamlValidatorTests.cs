@@ -2986,6 +2986,8 @@ public class XamlValidatorTests
     // WinUI resolves a cast operand and a bare static member against the bind root (#355).
     [Theory]
     [InlineData("""Text="{x:Bind (local:Formatter)Child.Name}" """, false)]
+    [InlineData("""Text="{x:Bind ((local:Child)NestedChildren[0]).Name}" """, false)]
+    [InlineData("""Text="{x:Bind ( (local:Child) NestedChildren[0] ).Name}" """, false)]
     [InlineData("""Text="{x:Bind StaticTitle}" """, false)]
     [InlineData("""Text="{x:Bind (local:Formatter)Child.Nope}" """, true)]
     [InlineData("""Text="{x:Bind (local:Formatter)Nope}" """, true)]
