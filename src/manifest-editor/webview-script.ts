@@ -63,6 +63,13 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
         });
 
         // ─── Tab switching ──────────────────────────────────
+        const tabList = document.querySelector('.tab-list');
+        function revealTab(btn) {
+            btn?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+        new ResizeObserver(() => revealTab(tabList.querySelector('.tab-btn.active'))).observe(tabList);
+        tabList.addEventListener('focusin', (e) => revealTab(e.target));
+
         function activateTab(btn, moveFocus) {
             document.querySelectorAll('.tab-btn').forEach(b => {
                 b.classList.remove('active');
@@ -82,6 +89,7 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
             panel.setAttribute('aria-hidden', 'false');
             activeTabId = tab;
             saveUiState();
+            revealTab(btn);
             if (moveFocus === false) { return; }
             // Move focus into the tab panel's first focusable element
             const focusable = panel.querySelector('input, select, button, textarea, [tabindex="0"]');
@@ -93,7 +101,7 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
         });
 
         // WAI-ARIA Tabs: ArrowLeft/ArrowRight to cycle visible tabs
-        document.querySelector('.tab-bar').addEventListener('keydown', (e) => {
+        tabList.addEventListener('keydown', (e) => {
             if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
             const tabs = Array.from(document.querySelectorAll('.tab-btn:not(.hidden-tab)'));
             if (!tabs.length) return;
@@ -101,7 +109,8 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
             let idx = tabs.indexOf(current);
             if (e.key === 'ArrowRight') { idx = (idx + 1) % tabs.length; }
             else { idx = idx <= 0 ? tabs.length - 1 : idx - 1; }
-            activateTab(tabs[idx], true);
+            activateTab(tabs[idx], false);
+            tabs[idx].focus({ preventScroll: true });
             e.preventDefault();
         });
 
@@ -114,8 +123,8 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
         document.getElementById('view-xml-btn').addEventListener('click', () => {
             vscode.postMessage({ type: 'openAsText' });
         });
-        document.getElementById('open-xml-link').addEventListener('click', () => {
-            vscode.postMessage({ type: 'openAsText' });
+        document.querySelectorAll('.open-xml-link').forEach(btn => {
+            btn.addEventListener('click', () => vscode.postMessage({ type: 'openAsText' }));
         });
         document.getElementById('parse-error-open-text').addEventListener('click', () => {
             // Open beside the overlay: replacing this tab would close the editor the message
@@ -124,19 +133,53 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
         });
 
         // ─── Validation helper ──────────────────────────────
-        function setGroupValidation(group, level, message) {
+        const validationLive = document.getElementById('validation-live');
+        document.addEventListener('focusout', (event) => {
+            // Reset between fields. A render that removes the focused control has no new target.
+            if (event.relatedTarget) validationLive.textContent = '';
+        });
+        let nextValidationId = 0;
+        function setGroupValidation(group, level, message = '') {
             if (!group) return;
             const msg = group.querySelector('.validation-msg');
-            if (level === 'error') {
-                group.classList.add('has-error');
-                if (msg) { msg.className = 'validation-msg error'; msg.textContent = message || ''; }
-            } else if (level === 'warning') {
-                group.classList.remove('has-error');
-                if (msg) { msg.className = 'validation-msg warning'; msg.textContent = message || ''; }
-            } else {
-                group.classList.remove('has-error');
-                if (msg) { msg.className = 'validation-msg'; msg.textContent = ''; }
+            if (!msg) return;
+
+            const invalid = level === 'error';
+            const warning = level === 'warning';
+            const text = typeof message === 'string' ? message : message.textContent;
+            group.classList.toggle('has-error', invalid);
+            group.classList.toggle('has-warning', warning);
+            msg.classList.toggle('error', invalid);
+            msg.classList.toggle('warning', warning);
+
+            // Retain the same ID for the life of this element, including repeated updates.
+            if (text && !msg.id) msg.id = 'manifest-validation-' + ++nextValidationId;
+            if (typeof message !== 'string') {
+                msg.replaceChildren(message);
+            } else if (msg.textContent !== text || msg.childElementCount) {
+                msg.textContent = text;
             }
+
+            // Only the text field in a color-picker pair accepts invalid colors.
+            const controls = group.querySelectorAll('input:not([type="hidden"]):not([type="color"]):not([readonly]), select, textarea, .custom-select-trigger, [role="combobox"]');
+            controls.forEach(control => {
+                if (!invalid) control.removeAttribute('aria-invalid');
+                else if (control.getAttribute('aria-invalid') !== 'true') control.setAttribute('aria-invalid', 'true');
+
+                if (msg.id) {
+                    const descriptions = (control.getAttribute('aria-describedby') || '').split(/\\s+/).filter(id => id && id !== msg.id);
+                    if (text) descriptions.push(msg.id);
+                    const value = descriptions.join(' ');
+                    if (!value) control.removeAttribute('aria-describedby');
+                    else if (control.getAttribute('aria-describedby') !== value) control.setAttribute('aria-describedby', value);
+                }
+
+                // Announce changes on the focused field. Other fields are read when focused.
+                if (control === document.activeElement) {
+                    const announcement = invalid ? text : '';
+                    if (validationLive.textContent !== announcement) validationLive.textContent = announcement;
+                }
+            });
         }
 
         // ─── Field change handler ───────────────────────────
@@ -363,6 +406,7 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
                     fieldName: focused.getAttribute('data-field-name'),
                     index: focused.getAttribute('data-index'),
                     id: focused.id,
+                    customCapability: focused.getAttribute('data-custom-cap'),
                     selectionStart: focused.selectionStart,
                     selectionEnd: focused.selectionEnd,
                     type: focused.type,
@@ -412,7 +456,7 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
                 document.getElementById('store-logo-caption')
             );
             checkImagePathWarning(
-                document.getElementById('props-logo')?.closest('.logo-input-col'),
+                document.getElementById('props-logo')?.closest('.form-group'),
                 data.properties.logo,
                 'logo',
                 undefined
@@ -486,17 +530,7 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
 
             // If the active tab was hidden, switch to Identity
             if (!document.querySelector('.tab-content.active')) {
-                const identityContent = document.getElementById('tab-identity');
-                identityContent.classList.add('active');
-                identityContent.setAttribute('aria-hidden', 'false');
-                const identityTabBtn = document.querySelector('.tab-btn[data-tab="identity"]');
-                if (identityTabBtn) {
-                    identityTabBtn.classList.add('active');
-                    identityTabBtn.setAttribute('aria-selected', 'true');
-                    identityTabBtn.setAttribute('tabindex', '0');
-                }
-                activeTabId = 'identity';
-                saveUiState();
+                activateTab(document.querySelector('.tab-btn[data-tab="identity"]'), false);
             }
             renderApplications(data.applications);
 
@@ -615,6 +649,9 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
             if (info.id) {
                 target = document.getElementById(info.id);
             }
+            if (!target && info.customCapability !== null) {
+                target = document.querySelector('input[data-custom-cap="' + CSS.escape(info.customCapability) + '"]');
+            }
             // Try extension field match
             if (!target && info.extField) {
                 document.querySelectorAll('input[data-ext-field]').forEach(el => {
@@ -628,7 +665,7 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
             }
             // Fall back to data attributes (for dynamically rendered inputs)
             if (!target && info.section && info.fieldName) {
-                const selector = (info.type === 'color' ? 'input[type="color"]' : 'input:not([type="color"]), textarea, select');
+                const selector = (info.type === 'color' ? 'input[type="color"]' : 'input:not([type="color"]), textarea, select, .custom-select-trigger');
                 document.querySelectorAll(selector).forEach(el => {
                     if (el.getAttribute('data-section') === info.section &&
                         el.getAttribute('data-field-name') === info.fieldName &&
@@ -649,60 +686,40 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
 
         // ─── Validation display ─────────────────────────────
         function showValidationErrors(errors) {
-            // Clear only manifest-level validation errors (those with data-field), not extension field errors
-            document.querySelectorAll('.form-group[data-field]').forEach(fg => {
-                fg.classList.remove('has-warning');
-                setGroupValidation(fg, 'clear');
-            });
-            // Clear extension field validation errors
-            document.querySelectorAll('input[data-ext-field]').forEach(inp => {
-                const fg = inp.closest('.form-group');
-                if (fg) {
-                    fg.classList.remove('has-warning');
-                    setGroupValidation(fg, 'clear');
-                }
-            });
-
-            // Show new errors
+            const validation = new Map();
             errors.forEach(err => {
                 // Extension field error: applications.N.extensions.M.FieldLabel[@elementPath]
                 const extMatch = err.field.match(/^applications\\.(\\d+)\\.extensions\\.(\\d+)\\.([^@]+)(?:@([0-9.]*))?$/);
+                let group;
                 if (extMatch) {
-                    const appIdx = extMatch[1];
-                    const extIdx = extMatch[2];
-                    const fieldLabel = extMatch[3];
-                    const pathSelector = extMatch[4] !== undefined ? '[data-ext-element-path="' + extMatch[4] + '"]' : '';
-                    const inp = document.querySelector('input[data-app-index="' + appIdx + '"][data-ext-index="' + extIdx + '"][data-ext-field="' + fieldLabel + '"]' + pathSelector);
-                    if (inp) {
-                        const fg = inp.closest('.form-group');
-                        if (fg) {
-                            if (err.severity === 'warning') { fg.classList.add('has-warning'); }
-                            setGroupValidation(fg, err.severity, err.message);
-                        }
-                    }
-                    return;
+                    const [, appIdx, extIdx, fieldLabel, path] = extMatch;
+                    const pathSelector = path !== undefined ? '[data-ext-element-path="' + path + '"]' : '';
+                    const input = document.querySelector('input[data-app-index="' + appIdx + '"][data-ext-index="' + extIdx + '"][data-ext-field="' + CSS.escape(fieldLabel) + '"]' + pathSelector);
+                    group = input?.closest('.form-group');
+                } else {
+                    group = document.querySelector('.form-group[data-field="' + CSS.escape(err.field) + '"]');
                 }
-
-                const fg = document.querySelector('.form-group[data-field="' + err.field + '"]');
-                if (fg) {
-                    if (err.severity === 'warning') { fg.classList.add('has-warning'); }
-                    setGroupValidation(fg, err.severity, err.message);
+                if (group && (err.severity === 'error' || validation.get(group)?.severity !== 'error')) {
+                    validation.set(group, err);
                 }
             });
 
             // Re-apply required errors for user-opened optional text fields that are still empty
             userOpenedOptionalFields.forEach(groupId => {
                 const group = document.getElementById(groupId);
-                if (!group || group.classList.contains('hidden-optional')) return;
-                if (group.classList.contains('has-error') || group.classList.contains('has-warning')) return;
+                if (!group || group.classList.contains('hidden-optional') || validation.has(group)) return;
                 const input = group.querySelector('input[data-section]');
                 if (input && !input.value) {
-                    const fieldAttr = group.getAttribute('data-field') || '';
-                    const errText = fieldAttr === 'identity.resourceId'
+                    const message = group.getAttribute('data-field') === 'identity.resourceId'
                         ? 'Resource ID must be at least 1 character.'
                         : 'This field is required. Enter a value or remove the field.';
-                    setGroupValidation(group, 'error', errText);
+                    validation.set(group, { severity: 'error', message });
                 }
+            });
+
+            document.querySelectorAll('.form-group[data-field], .form-group:has(input[data-ext-field])').forEach(group => {
+                const status = validation.get(group);
+                setGroupValidation(group, status?.severity, status?.message);
             });
         }
 
@@ -828,7 +845,7 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
                     // Find the form-group for this field
                     let fg = null;
                     if (msg.field === 'logo') {
-                        fg = document.getElementById('props-logo')?.closest('.logo-input-col');
+                        fg = document.getElementById('props-logo')?.closest('.form-group');
                     } else {
                         const selector = msg.index !== undefined
                             ? '.form-group[data-field="applications.' + msg.index + '.' + msg.field + '"]'
@@ -840,26 +857,22 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
                     if (!vmsg || vmsg.classList.contains('error')) break;
 
                     if (msg.status === 'found') {
-                        if (msg.aspectWarning) {
-                            fg.classList.add('has-warning');
-                            vmsg.classList.add('warning');
-                            vmsg.textContent = msg.aspectWarning;
-                        } else {
-                            fg.classList.remove('has-warning');
-                            vmsg.textContent = ''; vmsg.classList.remove('warning'); vmsg.innerHTML = '';
-                        }
+                        setGroupValidation(fg, msg.aspectWarning ? 'warning' : undefined, msg.aspectWarning);
                     } else if (msg.status === 'external') {
-                        fg.classList.add('has-warning');
-                        vmsg.classList.add('warning');
-                        vmsg.innerHTML = 'Image not in package directory. <a href="#" class="copy-to-assets-link" data-copy-token="' + escapeHtml(msg.copyToken) + '" data-field="' + escapeHtml(msg.field) + '" data-index="' + (msg.index !== undefined ? msg.index : '') + '">Copy to Assets folder?</a>';
+                        const link = document.createElement('a');
+                        link.href = '#';
+                        link.className = 'copy-to-assets-link';
+                        link.dataset.copyToken = msg.copyToken;
+                        link.dataset.field = msg.field;
+                        link.dataset.index = msg.index ?? '';
+                        link.textContent = 'Copy to Assets folder?';
+                        const warning = document.createDocumentFragment();
+                        warning.append('Image not in package directory. ', link);
+                        setGroupValidation(fg, 'warning', warning);
                     } else if (msg.status === 'outsideRoots') {
-                        fg.classList.add('has-warning');
-                        vmsg.classList.add('warning');
-                        vmsg.textContent = '⚠ Image is outside the package and workspace. Use Choose file to copy it into Assets.';
+                        setGroupValidation(fg, 'warning', '⚠ Image is outside the package and workspace. Use Choose file to copy it into Assets.');
                     } else {
-                        fg.classList.add('has-warning');
-                        vmsg.classList.add('warning');
-                        vmsg.textContent = '⚠ Image not found in package directory';
+                        setGroupValidation(fg, 'warning', '⚠ Image not found in package directory');
                     }
                     break;
                 }
@@ -923,12 +936,7 @@ export function getEditorScript(nonce: string, manifestDirUri: string): string {
             if (!msg) return;
             // Drop any previous found/not-found status right away — the round-trip below is
             // debounced, so a stale warning would otherwise sit under a path the user just retyped.
-            if (!msg.classList.contains('error')) {
-                formGroup.classList.remove('has-warning');
-                msg.textContent = '';
-                msg.innerHTML = '';
-                msg.classList.remove('warning');
-            }
+            if (!msg.classList.contains('error')) setGroupValidation(formGroup);
             if (!logoPath || !isImagePath(logoPath)) { return; }
             vscode.postMessage({ type: 'checkImagePath', imagePath: logoPath, field: fieldName || '', index: fieldIndex });
         }

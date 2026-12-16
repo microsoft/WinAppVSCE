@@ -55,13 +55,15 @@ export function getDependenciesScript(): string {
             items.forEach((item, idx) => {
                 const div = document.createElement('div');
                 div.className = 'list-item';
+                const name = (config.itemName ? config.itemName(item) : item.name) || '#' + (idx + 1);
+                const removeLabel = escapeHtml('Remove ' + config.itemType + ' ' + name);
                 div.innerHTML =
                     '<div class="item-header">' +
                         '<span class="item-title">' + config.titleFn(item, idx) + '</span>' +
                         '<div class="item-actions">' +
                             '<button class="btn btn-sm move-up" data-index="' + idx + '"' + (idx === 0 ? ' disabled' : '') + ' title="Move Up">▲</button>' +
                             '<button class="btn btn-sm move-down" data-index="' + idx + '"' + (idx === items.length - 1 ? ' disabled' : '') + ' title="Move Down">▼</button>' +
-                            '<button class="btn-remove-field remove-item" data-index="' + idx + '" title="Remove">✕</button>' +
+                            '<button class="btn-remove-field remove-item" type="button" aria-label="' + removeLabel + '" data-index="' + idx + '" title="Remove">✕</button>' +
                         '</div>' +
                     '</div>' +
                     config.fieldsFn(item, idx);
@@ -88,6 +90,7 @@ export function getDependenciesScript(): string {
         function renderTargetDeviceFamilies(families) {
             renderReorderableList('target-device-families', families, {
                 titleFn: (fam) => 'Target Device: ' + escapeHtml(fam.name),
+                itemType: 'target device family',
                 removeType: 'removeTargetDeviceFamily',
                 moveType: 'moveTargetDeviceFamily',
                 fieldsFn: (fam, idx) => \`
@@ -109,6 +112,7 @@ export function getDependenciesScript(): string {
         function renderPackageDependencies(deps) {
             renderReorderableList('package-dependencies', deps, {
                 titleFn: () => 'Name:',
+                itemType: 'package dependency',
                 removeType: 'removePackageDependency',
                 moveType: 'movePackageDependency',
                 hasCustomSelects: true,
@@ -149,6 +153,7 @@ export function getDependenciesScript(): string {
         function renderMainPackageDependencies(deps) {
             renderReorderableList('main-package-dependencies', deps, {
                 titleFn: () => 'Name:',
+                itemType: 'main package dependency',
                 removeType: 'removeMainPackageDependency',
                 moveType: 'moveMainPackageDependency',
                 fieldsFn: (dep, idx) => \`
@@ -163,6 +168,7 @@ export function getDependenciesScript(): string {
         function renderDriverConstraints(constraints) {
             renderReorderableList('driver-constraints', constraints, {
                 titleFn: () => 'Name:',
+                itemType: 'driver constraint',
                 removeType: 'removeDriverConstraint',
                 moveType: 'moveDriverConstraint',
                 fieldsFn: (dc, idx) => \`
@@ -189,6 +195,7 @@ export function getDependenciesScript(): string {
         function renderOSPackageDependencies(deps) {
             renderReorderableList('os-package-dependencies', deps, {
                 titleFn: () => 'Name:',
+                itemType: 'OS package dependency',
                 removeType: 'removeOSPackageDependency',
                 moveType: 'moveOSPackageDependency',
                 fieldsFn: (dep, idx) => \`
@@ -209,6 +216,7 @@ export function getDependenciesScript(): string {
         function renderHostRuntimeDependencies(deps) {
             renderReorderableList('host-runtime-dependencies', deps, {
                 titleFn: () => 'Name:',
+                itemType: 'host runtime dependency',
                 removeType: 'removeHostRuntimeDependency',
                 moveType: 'moveHostRuntimeDependency',
                 fieldsFn: (dep, idx) => \`
@@ -235,6 +243,7 @@ export function getDependenciesScript(): string {
         function renderExternalDependencies(deps) {
             renderReorderableList('external-dependencies', deps, {
                 titleFn: () => 'Name:',
+                itemType: 'external dependency',
                 removeType: 'removeExternalDependency',
                 moveType: 'moveExternalDependency',
                 hasCustomSelects: true,
