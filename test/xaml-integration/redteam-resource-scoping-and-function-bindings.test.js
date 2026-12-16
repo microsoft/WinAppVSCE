@@ -65,7 +65,7 @@ async function expectWxaml0005(buffer, token, note) {
     byCode(d, "WXAML0005").some((x) => diagText(x) === token || new RegExp(token).test(x.message)), 12000);
   const hit = byCode(diags, "WXAML0005").find((x) => diagText(x) === token || new RegExp(token).test(x.message));
   assert.ok(hit, `${note} should raise WXAML0005 for ${token}; buffer=${buffer}; got ${summary(diags)}`);
-  assert.strictEqual(hit.severity, 1, `WXAML0005 should be a warning; buffer=${buffer}; got ${summary(diags)}`);
+  assert.strictEqual(hit.severity, vscode.DiagnosticSeverity.Error, `WXAML0005 should be an error (#355); buffer=${buffer}; got ${summary(diags)}`);
   return diags;
 }
 
