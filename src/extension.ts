@@ -50,6 +50,7 @@ import {
 } from './devtools/launch-options';
 import { checkAppFramework } from './devtools/app-framework';
 import { registerDevToolsCommands } from './devtools/commands';
+import { trackDebuggerPauses } from './devtools/debug-pause';
 import { registerManifestIntelliSense } from './manifest-intellisense/manifest-intellisense';
 import { SchemaModel } from './manifest-schema/schema-model';
 import { loadSchemaModel } from './manifest-schema/xsd-parser';
@@ -1676,6 +1677,7 @@ function reportLaunchFailure(error: unknown): never {
 export function activate(context: vscode.ExtensionContext) {
 	const extensionPath = context.extensionPath;
 	registerDevToolsCommands(context);
+	context.subscriptions.push(trackDebuggerPauses());
 	const provider = new WinAppDebugConfigurationProvider(extensionPath);
 
 	// Dispose the shared WinApp output channel when the extension unloads.

@@ -95,6 +95,8 @@ Choosing a different kind stages it; nothing changes in the app until you click 
 
 **Edits change the running app only.** They don't write to your XAML; rebuild to keep a change.
 
+While the debugger has the app stopped at a breakpoint or paused, the panel says so and refuses edits; it reads the element again when you continue.
+
 ### Comments
 
 Leave review notes on elements for yourself, your team or an agent.

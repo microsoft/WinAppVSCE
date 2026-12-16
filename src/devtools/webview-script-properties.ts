@@ -19,6 +19,37 @@ export const PROPERTIES_FRAGMENT = `
         return name.slice(name.lastIndexOf('.') + 1);
     }
 
+    /** Computed properties the engine reports as values it could write, though nothing can set them. */
+    const COMPUTED_PROPS = new Set(['ActualWidth', 'ActualHeight', 'ActualOffset', 'ActualSize', 'ActualTheme',
+        'DesiredSize', 'RenderSize', 'DefaultStyleKey']);
+    /** The value types the engine gives a writeType whenever the property is declared as one (DeriveWriteType). */
+    const ENGINE_WRITE_TYPES = new Set(['Double', 'Single', 'Int32', 'Int64', 'Boolean', 'Thickness', 'CornerRadius',
+        'Point', 'Vector3', 'Vector2']);
+
+    /**
+     * The engine also sends no writeType for settable types it can't name (Object, Style, FontFamily), so a missing
+     * one means read-only only for a value type or enum it would name, or a known computed property.
+     */
+    function isReadOnlyProp(prop) {
+        if (prop.writeType) { return false; }
+        if (COMPUTED_PROPS.has(prop.name)) { return true; }
+        // An attached property is settable by design, though the engine may have no type for it (IsVirtualizing).
+        if (String(prop.name).indexOf('.') !== -1) { return false; }
+        return prop.editKind === 'enum' || ENGINE_WRITE_TYPES.has(shortType(prop.valueType));
+    }
+
+    /** A running animation or VisualState setter wins the precedence chain, covering any local value. */
+    function animationWins(prop) {
+        return prop.valueSource === 'Animation'
+            || (prop.chain || []).some(function (entry) { return entry.winner && entry.source === 'Animation'; });
+    }
+
+    /** What shows once the animation ends: the next source in the chain, or '' when the chain names none. */
+    function valueUnderAnimation(prop) {
+        const entry = (prop.chain || []).find(function (e) { return !e.winner && e.source !== 'Animation'; });
+        return entry && entry.value && !/^\\d{10,}$/.test(entry.value) ? entry.value : '';
+    }
+
     /** What the row shows, as the native window does: Auto, (null) or the type instead of a sentinel. */
     function shownValue(prop) {
         if (prop.valueState === 'unset') { return 'Auto'; }
@@ -1072,11 +1103,11 @@ export const PROPERTIES_FRAGMENT = `
         renderProperties();
     }
 
-    /** Clearing a binding deletes it, and clearing an unset value does nothing. */
+    /** Clearing a binding deletes it, and clearing an unset value does nothing. A CLI write is cleared like a local one. */
     function canClear(prop, payload) {
         const kind = activeKind(prop);
         if (kind === 'binding' || kind === 'xbind' || prop.binding) { return false; }
-        return sourceIsSetHere(prop.valueSource) || isAuthored(prop)
+        return sourceIsSetHere(prop.valueSource) || isAuthored(prop) || prop.valueSource === 'DevTools'
             || isEdited(payload.handle, prop.name);
     }
 

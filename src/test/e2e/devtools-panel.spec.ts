@@ -591,6 +591,21 @@ test('a binding path is checked as you type, and an unresolved one warns before 
     await expect(row.locator('.ppath-verdict')).toContainText('Resolves.', { timeout: 30_000 });
     await expect(row.getByRole('button', { name: 'Apply binding to Text' })).toHaveText('Apply binding');
 });
+
+test('Apply binding that fixes a broken path shows Works at once, though the text stays empty @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureBrokenEcho', 'Text');
+    await expect(row.locator('.pbind-grid')).toContainText('Broken at Filtr', { timeout: 30_000 });
+    await row.getByRole('textbox', { name: 'Text binding path' }).fill('Filter');
+    await row.getByRole('button', { name: 'Apply binding to Text' }).click();
+    // The native window says Works within 3 s; a value that didn't change must not keep the old verdict.
+    await expect(row.locator('.pbind-grid')).toContainText('Works', { timeout: 5_000 });
+    await expect(row.locator('.pexpand')).toContainText('was {Binding Filtr, Mode=OneWay}');
+
+    await row.getByRole('button', { name: 'Restore original value of Text' }).click();
+    await expect(row.locator('.pbind-grid')).toContainText('Broken at Filtr', { timeout: 5_000 });
+});
 test('References lists an accessibility label link both ways @winui-app', async () => {
     const frame = await devToolsFrame();
     await openProperty(frame, 'FixtureTwoWayBox', 'Text');
@@ -818,6 +833,37 @@ test('a read-only property such as ActualWidth expands with no editor @winui-app
     await expect(row.locator('.pexpand input, .pexpand .pdrop-btn')).toHaveCount(0);
 });
 
+test('an Object-typed Header the engine sends without a write type is editable live and never called read-only @winui-app', async () => {
+    test.setTimeout(150_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureHeaderBox', 'Header');
+    await expect(row.locator('.pexpand')).not.toContainText('Read-only');
+    const box = row.locator('input[aria-label="Header"]');
+    await box.fill('Edited header');
+    await box.press('Enter');
+    await expect.poll(() => liveValue('FixtureHeaderBox', 'Header'), { timeout: 30_000 }).toBe('Edited header');
+    await row.getByRole('button', { name: 'Restore original value of Header' }).click();
+    await expect.poll(() => liveValue('FixtureHeaderBox', 'Header'), { timeout: 30_000 }).toBe('Fixture header');
+
+    // A CLI write keeps the editor, and the panel can undo it.
+    const write = spawnSync(devToolsCliPath(), ['devtools', 'set-property', 'FixtureHeaderBox', 'Header', 'From CLI',
+        '--type', 'String', '-a', 'SmokeFixture'], { encoding: 'utf8' });
+    expect(write.status, write.stdout + write.stderr).toBe(0);
+    await expect(box).toHaveValue('From CLI', { timeout: 15_000 });
+    await expect(row.locator('.pexpand')).not.toContainText('Read-only');
+    await row.getByRole('button', { name: 'Clear value of Header' }).click();
+    await expect.poll(() => liveValue('FixtureHeaderBox', 'Header'), { timeout: 30_000 }).not.toBe('From CLI');
+});
+
+test('a value supplied by a running VisualState says why an edit waits, and its key keeps its own colour @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const row = await openProperty(frame, 'FixtureAnimatedText', 'Foreground');
+    await expect(row.locator('.pexpand')).toContainText('An active animation or visual state supplies this value; your edit shows when it ends.');
+    await expect(row.locator('.pexpand')).toContainText('currently FixtureAccentBrush = #FF0078D4', { timeout: 30_000 });
+    await expect(row.locator('.pexpand')).not.toContainText('= #FF107C10');
+});
+
 test('a live element refreshing every second keeps keyboard focus and leaves the property count alone @winui-app', async () => {
     test.setTimeout(120_000);
     const frame = await devToolsFrame();
@@ -942,6 +988,29 @@ test('elements the app adds appear in the tree, and removing the selected one de
         await jmx.click();
         invokeInApp('NavInspect');
     }
+});
+
+test('turning Just my XAML back on with a framework element selected leaves one authored tree @winui-app', async () => {
+    test.setTimeout(180_000);
+    const frame = await devToolsFrame();
+    const jmx = frame.locator('#btn-jmx');
+    await frame.locator('#filter').fill('');
+    const roots = await frame.locator('.tree-row[aria-level="1"]').count();
+    await jmx.click();
+    await expect(jmx).toHaveAttribute('aria-pressed', 'false');
+    try {
+        // The study's repro: the window chrome's presenter (themeresources.xbf), with nothing authored above it.
+        await selectRow(frame, 'ClientAreaPresenter');
+    } finally {
+        await jmx.click();
+    }
+    await expect(jmx).toHaveAttribute('aria-pressed', 'true');
+    await expect(frame.locator('#props-viewport')).toContainText('Select an element', { timeout: 30_000 });
+    await frame.locator('#filter').fill('#ClientAreaPresenter');
+    await expect(frame.locator('#filter-status')).toContainText(/hidden by Just my XAML/, { timeout: 30_000 });
+    await expect(frame.locator('.tree-row', { hasText: 'ClientAreaPresenter' })).toHaveCount(0);
+    await frame.locator('#filter').fill('');
+    await expect(frame.locator('.tree-row[aria-level="1"]')).toHaveCount(roots);
 });
 
 test('the fixture app source is committed without build output @winui-app', async () => {

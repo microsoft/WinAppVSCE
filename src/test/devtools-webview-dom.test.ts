@@ -173,12 +173,64 @@ test('a read-only computed property (no writeType) expands with no editor, as in
     h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [
         { name: 'ActualWidth', value: '67.22', valueType: 'System.Double', editKind: 'number', valueSource: 'Default' },
         { name: 'DesiredSize', value: '67.33,22.67', valueType: 'Windows.Foundation.Size', editKind: 'fields', fields: ['Width', 'Height'], valueSource: 'Default' },
+        { name: 'ActualTheme', value: 'Dark', valueType: 'Microsoft.UI.Xaml.ElementTheme', valueSource: 'Default', editKind: 'enum', enumValues: ['Default', 'Light', 'Dark'], origin: 'Default' },
+        { name: 'IsPointerOver', value: 'False', valueType: 'Windows.Foundation.Boolean', valueSource: 'Default', editKind: 'bool', origin: 'Default' },
     ] } } as unknown as ExtensionToWebviewMessage);
     h.revealAllProps();
     h.expandAllProps();
-    assert.equal(h.doc.querySelectorAll('#props-viewport .pexpand').length, 2, 'the rows still expand');
+    assert.equal(h.doc.querySelectorAll('#props-viewport .pexpand').length, 4, 'the rows still expand');
     assert.equal(h.doc.querySelectorAll('#props-viewport input, #props-viewport .pdrop-btn').length, 0);
-    assert.match(h.doc.querySelector('#props-viewport .pexpand')?.textContent ?? '', /Read-only: ActualWidth can\u2019t be set/);
+    for (const name of ['ActualWidth', 'DesiredSize', 'ActualTheme', 'IsPointerOver']) {
+        assert.match(h.doc.querySelector(`#props-viewport .prow[data-prop="${name}"] .pexpand`)?.textContent ?? '',
+            new RegExp(`Read-only: ${name} can\u2019t be set`));
+    }
+});
+
+test('a settable property the engine sends without a writeType keeps its editor and is never called read-only', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    // Live Property.get rows: Object-typed text (Header, OnContent), a FontWeight, an attached Boolean, a Style, a null Header.
+    const rows = [
+        { name: 'Header', value: 'Custom spacing (px)', valueType: 'Windows.Foundation.String', valueSource: 'Local', editKind: 'text', authored: 'Custom spacing (px)', authoredKind: 'literal', origin: 'Local' },
+        { name: 'OnContent', value: 'On', valueType: 'Windows.Foundation.String', valueSource: 'Default', editKind: 'text', origin: 'Default' },
+        { name: 'FontWeight', value: 'Normal', valueType: 'Windows.UI.Text.FontWeight', valueSource: 'Default', editKind: 'text', origin: 'Default' },
+        { name: 'VirtualizingStackPanel.IsVirtualizing', value: 'False', valueType: 'Windows.Foundation.Boolean', valueSource: 'Default', editKind: 'bool', origin: 'Default' },
+        { name: 'Style', value: '{Style}', valueType: 'Microsoft.UI.Xaml.Style', valueSource: 'Local', editKind: 'none', valueState: 'unresolved', authored: '{StaticResource FixtureSizedButtonStyle}', authoredKind: 'staticResource', authoredKey: 'FixtureSizedButtonStyle', origin: 'StaticResource FixtureSizedButtonStyle' },
+        { name: 'Description', value: '', valueType: 'Windows.Foundation.Object', valueSource: 'Default', editKind: 'none', valueState: 'null', origin: 'Default' },
+    ];
+    const send = () => h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: rows } } as unknown as ExtensionToWebviewMessage);
+    send();
+    h.revealAllProps();
+    h.expandAllProps();
+    assert.doesNotMatch(h.doc.getElementById('props-viewport')?.textContent ?? '', /Read-only/);
+    for (const name of ['Header', 'OnContent', 'FontWeight', 'VirtualizingStackPanel.IsVirtualizing']) {
+        assert.ok(h.drop(`Kind of value for ${name}`), `${name} has an editor`);
+    }
+    // As in the native window, a Style or an empty Object row has no editor.
+    assert.equal(h.drop('Kind of value for Style'), null);
+    assert.equal(h.drop('Kind of value for Description'), null);
+
+    const header = h.doc.querySelector('#props-viewport input[aria-label="Header"]') as HTMLInputElement;
+    header.value = 'Spacing (px)';
+    h.posted.length = 0;
+    header.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.deepEqual(h.posted.find(m => m.type === 'setProperty'), {
+        type: 'setProperty', handle: LIVE_PROPS.handle, name: 'Header', value: 'Spacing (px)', writeType: 'Windows.Foundation.String',
+    });
+
+    // A write from the CLI: the row can be cleared from here, authored or not.
+    const fresh = loadPanel();
+    t.after(() => fresh.dom.window.close());
+    await fresh.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    fresh.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [
+        { name: 'Header', value: 'Hdr1', valueType: 'Windows.Foundation.String', valueSource: 'DevTools', editKind: 'text', origin: 'DevTools',
+            chain: [{ source: 'DevTools', value: 'Hdr1', winner: true }, { source: 'Default', value: '', winner: false }] },
+    ] } } as unknown as ExtensionToWebviewMessage);
+    fresh.revealAllProps();
+    fresh.expandAllProps();
+    assert.ok(fresh.drop('Kind of value for Header'), 'the CLI-written row keeps its editor');
+    assert.ok(fresh.doc.querySelector('#props-viewport button[aria-label="Clear value of Header"]'), 'Clear value undoes the CLI write');
 });
 
 test('a working binding shows its labelled lines only, and a restore confirmation says what is not undone', async t => {
@@ -2366,6 +2418,38 @@ test('every editable value offers the resource kind; an authored one is labelled
     assert.ok((h.doc.querySelector('#props-viewport .pexpand')?.textContent ?? '').includes('currently BrandBrush = #FF0078D4'), 'a bare handle is not a value');
 });
 
+test('under a winning animation the editor says why an edit waits, and the key is not given the animated colour', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    // Live Property.get row for a TextBlock whose VisualState setter covers its {StaticResource} Foreground.
+    const foreground = {
+        name: 'Foreground', value: '#FF107C10', valueType: 'Microsoft.UI.Xaml.Media.SolidColorBrush', valueSource: 'Animation',
+        editKind: 'color', writeType: 'SolidColorBrush', authored: '{StaticResource FixtureAccentBrush}', authoredKind: 'staticResource',
+        authoredKey: 'FixtureAccentBrush', origin: 'StaticResource FixtureAccentBrush',
+        chain: [
+            { source: 'Animation', value: '#FF107C10', winner: true, file: 'ms-appx:///DevToolsPage.xaml', line: 30 },
+            { source: 'Local', value: '#FF0078D4', winner: false, file: 'ms-appx:///DevToolsPage.xaml', line: 69 },
+            { source: 'Default', value: '#FFFFFFFF', winner: false },
+        ],
+        children: [
+            { name: 'Color', value: '#FF107C10', valueType: 'Windows.UI.Color', editKind: 'color' },
+            { name: 'Opacity', value: '1', valueType: 'Windows.Foundation.Double', editKind: 'number' },
+        ],
+    };
+    const card = () => h.doc.querySelector('#props-viewport .prow[data-prop="Foreground"] .pexpand')?.textContent ?? '';
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [foreground] } } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    assert.match(card(), /An active animation or visual state supplies this value; your edit shows when it ends\./);
+    h.send({ type: 'resource', handle: LIVE_PROPS.handle, name: 'Foreground', resource: { key: 'Foreground', resolved: '2347921008920' } });
+    assert.ok(card().includes('currently FixtureAccentBrush = #FF0078D4'), card());
+    assert.ok(!card().includes('= #FF107C10'), 'the animated colour is not the key\u2019s');
+
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [{ ...foreground, value: '#FF0078D4', valueSource: 'Local',
+        chain: [{ ...foreground.chain[1], winner: true }, foreground.chain[2]] }] } } as unknown as ExtensionToWebviewMessage);
+    assert.doesNotMatch(card(), /active animation/);
+});
+
 test('staging a literal over a binding or resource warns what it replaces', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
@@ -2588,6 +2672,26 @@ test('a binding path and mode install a new {Binding}; OneWay cannot write its s
         type: 'installBinding', handle: AUTHORED_PROPS.handle, name: 'Text', path: 'Vm.Subtitle', mode: 'TwoWay', firstEdit: true,
     });
     assert.ok(!h.posted.some(m => m.type === 'setProperty'), 'no markup string is written');
+});
+
+test('the EDITED note after Apply binding names the binding it replaced, even when its value was empty', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    const text = {
+        ...AUTHORED_PROPS.props[0], value: '', valueSource: 'Binding', binding: '{Binding FilterTxt}',
+        authored: '{Binding FilterTxt}', authoredKind: 'binding',
+    };
+    const props = (p: object) => ({ type: 'properties', properties: { ...AUTHORED_PROPS, props: [p] } } as unknown as ExtensionToWebviewMessage);
+    h.send(props(text));
+    h.expandAllProps();
+    const path = h.doc.querySelector('#props-viewport input[aria-label="Text binding path"]') as HTMLInputElement;
+    path.value = 'FilterText';
+    ([...h.doc.querySelectorAll('#props-viewport button')].find(b => b.textContent === 'Apply binding') as HTMLButtonElement).click();
+    h.send({ type: 'editApplied', handle: AUTHORED_PROPS.handle, name: 'Text', undoable: true } as ExtensionToWebviewMessage);
+    h.send(props({ ...text, valueSource: 'DevTools', binding: '{Binding FilterText}' }));
+    const shown = h.doc.getElementById('props-viewport')?.textContent ?? '';
+    assert.ok(shown.includes('was {Binding FilterTxt}'), shown);
 });
 
 test('the binding mode picker shows each pick, and Apply uses the mode shown', async () => {

@@ -88,6 +88,15 @@ function isPausedApp(err: unknown): boolean {
 }
 
 const PAUSED_NOTICE = 'The app is paused in the debugger, or its UI thread is busy. The properties come back when it continues.';
+/** An edit that reached the panel while the debugger holds the app; the engine could not apply it. */
+const PAUSED_EDIT = 'The app is paused in the debugger, so nothing was changed. Continue it, then try again.';
+/** Messages that change the app, refused while it is paused rather than left to time out. */
+const PAUSE_BLOCKED = new Set([...LIVE_EDITS, 'undoEdit', 'restoreBinding', 'setReactorState', 'runReactorHandler']);
+
+/** The part of a debugger pause from `from` to `to` that came after the edit and before its app's pipe dropped. */
+function pausedDuring(edit: { at: number; droppedAt?: number }, from: number, to: number): number {
+    return Math.max(0, Math.min(to, edit.droppedAt ?? to) - Math.max(from, edit.at));
+}
 
 interface StandbyInspector { client: DevToolsClient }
 
@@ -212,7 +221,9 @@ export class DevToolsPanel {
     private static readonly commentPanels = new Map<string, DevToolsPanel>();
     /** Source roots of apps a panel was opened for, so a closed panel reopens on the same project. */
     private static readonly sourceRoots = new Map<number, string>();
-    private static readonly lastEdits = new Map<number, { name: string; at: number; droppedAt?: number }>();
+    private static readonly lastEdits = new Map<number, { name: string; at: number; droppedAt?: number; pausedMs: number }>();
+    /** Debug sessions holding each app stopped, and since when; paused time is not time the app ran. */
+    private static readonly debuggerPauses = new Map<number, { sessions: Set<string>; since: number }>();
     /** Apps this window launched with DevTools, so Show DevTools Panel needs no picker. */
     private static readonly launched = new Set<number>();
     /** Connections kept after the user closed a panel, so the app's Open in DevTools still reaches VS Code. */
@@ -270,6 +281,10 @@ export class DevToolsPanel {
     private bindingHealthKey = '';
     /** With more than one window, the HWND whose tree is shown; the engine otherwise lists every window. */
     private activeWindow: string | undefined;
+    /** Counts debugger stops and resumes, so a read that spans one is not shown. */
+    private debugEpoch = 0;
+    /** Just my XAML was turned on and no tree refresh has handled a selection it hides yet. */
+    private hidingRaw = false;
 
     /** Shared across panels so protocol noise lands in one place. */
     private static output: vscode.OutputChannel | undefined;
@@ -472,15 +487,35 @@ export class DevToolsPanel {
     /** The app ended: close its panel and forget it. */
     static closeFor(processId: number): void {
         DevToolsPanel.launched.delete(processId);
+        DevToolsPanel.debuggerPauses.delete(processId);
         DevToolsPanel.dropStandby(processId);
         DevToolsPanel.open.get(processId)?.dispose();
     }
 
-    /** The last live edit sent to this app, so a crash right after it can name it. */
+    /** The last live edit sent to this app, so a crash right after it can name it; time stopped in a debugger doesn't count. */
     static lastEditFor(processId: number): { name: string; secondsAgo: number } | undefined {
         const edit = DevToolsPanel.lastEdits.get(processId);
         DevToolsPanel.lastEdits.delete(processId);
-        return edit ? { name: edit.name, secondsAgo: Math.round(((edit.droppedAt ?? Date.now()) - edit.at) / 1000) } : undefined;
+        if (!edit) { return undefined; }
+        const end = edit.droppedAt ?? Date.now();
+        const pause = DevToolsPanel.debuggerPauses.get(processId);
+        const paused = edit.pausedMs + (pause ? pausedDuring(edit, pause.since, end) : 0);
+        return { name: edit.name, secondsAgo: Math.max(0, Math.round((end - edit.at - paused) / 1000)) };
+    }
+
+    /** A debug session attached to the app stopped it (a breakpoint, Pause) or let it run again. */
+    static debuggerPaused(processId: number, sessionId: string, paused: boolean): void {
+        const pause = DevToolsPanel.debuggerPauses.get(processId);
+        if (paused) {
+            if (pause) { pause.sessions.add(sessionId); return; }
+            DevToolsPanel.debuggerPauses.set(processId, { sessions: new Set([sessionId]), since: Date.now() });
+        } else {
+            if (!pause?.sessions.delete(sessionId) || pause.sessions.size) { return; }
+            DevToolsPanel.debuggerPauses.delete(processId);
+            const edit = DevToolsPanel.lastEdits.get(processId);
+            if (edit) { edit.pausedMs += pausedDuring(edit, pause.since, Date.now()); }
+        }
+        DevToolsPanel.open.get(processId)?.debuggerStateChanged(paused);
     }
 
     /** The panel's pick shortcut; a contributed keybinding so it never also opens VS Code UI. */
@@ -541,7 +576,43 @@ export class DevToolsPanel {
         const message = error instanceof Error ? error.message : String(error);
         const method = error instanceof DevToolsError ? (error.data as { method?: string } | undefined)?.method : undefined;
         this.log(method ? `${method}: ${message}` : message);
+        // Requests fail while the debugger holds the app; the panel already says it is paused.
+        if (recoverable && this.debuggerPaused) { return; }
         this.post({ type: 'status', status: { state: 'error', message, recoverable } });
+    }
+
+    private get debuggerPaused(): boolean {
+        return this.processId !== undefined && DevToolsPanel.debuggerPauses.has(this.processId);
+    }
+
+    /** Paused: say so at once instead of after a request times out. Resumed: read the selection again. */
+    private debuggerStateChanged(paused: boolean): void {
+        this.debugEpoch++;
+        if (!this.connected || this.disposed) { return; }
+        this.lastPropsKey = undefined;
+        const handle = this.selectedHandle;
+        if (paused) {
+            if (handle) { this.post({ type: 'propertiesError', handle, message: PAUSED_NOTICE }); }
+            return;
+        }
+        if (handle) { void this.loadProperties(handle); }
+        this.post({ type: 'refreshCaptions' });
+    }
+
+    /** An edit the engine can't run while the app is stopped is refused where it was made, never silently dropped. */
+    private refuseWhilePaused(message: WebviewToExtensionMessage): void {
+        const handle = 'handle' in message ? message.handle : undefined;
+        const name = 'name' in message ? message.name : undefined;
+        if (message.type === 'writeSource') {
+            this.post({ type: 'sourceWriteFailed', handle: message.handle, name: message.name, message: PAUSED_EDIT });
+        } else if (message.type === 'setReactorState' || message.type === 'runReactorHandler') {
+            this.post({ type: 'reactorEditResult', handle: message.handle, problem: PAUSED_EDIT });
+        } else if (message.type === 'undoEdit' || message.type === 'restoreBinding') {
+            void vscode.window.showWarningMessage(`Could not restore ${message.name}: ${PAUSED_EDIT}`);
+        } else if (handle && name) {
+            this.post({ type: 'setPropertyFailed', handle, name, message: PAUSED_EDIT });
+        }
+        if (this.selectedHandle) { this.post({ type: 'propertiesError', handle: this.selectedHandle, message: PAUSED_NOTICE }); }
     }
 
     /** An element that left the app (a page navigated away) is simply no longer selected. */
@@ -858,7 +929,7 @@ export class DevToolsPanel {
         if (this.propertyPoll) { return; }
         this.propertyPoll = setInterval(() => {
             const handle = this.selectedHandle;
-            if (!handle || this.propertyPollBusy || this.disposed || !this.connected || !this.panel.visible) { return; }
+            if (!handle || this.propertyPollBusy || this.disposed || !this.connected || !this.panel.visible || this.debuggerPaused) { return; }
             this.propertyPollBusy = true;
             void this.loadProperties(handle, true)
                 .then(() => this.refreshLayout(handle))
@@ -891,7 +962,8 @@ export class DevToolsPanel {
     private async sendPreviews(handles: string[]): Promise<void> {
         const client = this.client;
         if (!client || this.disposed || handles.length === 0) { return; }
-        if (!client.supports('VisualTree.getPreviews')) { return; }
+        // A stopped app answers captions with nothing, which would drop the rows' line numbers.
+        if (!client.supports('VisualTree.getPreviews') || this.debuggerPaused) { return; }
 
         const previews: NonNullable<VisualTreePreviewResult['previews']> = [];
         for (let i = 0; i < handles.length; i += PREVIEW_BATCH) {
@@ -957,7 +1029,7 @@ export class DevToolsPanel {
     private startCaptionPoll(): void {
         if (this.captionPoll) { return; }
         this.captionPoll = setInterval(() => {
-            if (this.disposed || !this.connected || !this.panel.visible) { return; }
+            if (this.disposed || !this.connected || !this.panel.visible || this.debuggerPaused) { return; }
             this.post({ type: 'refreshCaptions' });
         }, CAPTION_POLL_MS);
     }
@@ -980,6 +1052,7 @@ export class DevToolsPanel {
         }, TREE_REFRESH_DEBOUNCE_MS);
     }
 
+    /** Just my XAML was just turned on, so a selection it hides moves up instead of becoming a root. */
     private async refreshTree(): Promise<void> {
         const client = this.client;
         if (!client || this.disposed) { return; }
@@ -1005,6 +1078,9 @@ export class DevToolsPanel {
                 if (rawFallback) { result = raw; nodes = normalizeEnumerateResult(raw); }
             }
             if (revision !== this.treeRevision) { return; }
+            // Kept until a refresh that isn't superseded uses it: a tree-change refresh can overtake the toggle's.
+            const hidingRaw = this.hidingRaw;
+            this.hidingRaw = false;
             const annotations = reactorAnnotationsOf(result);
             if (this.reactorPresent === undefined) {
                 this.reactorPresent = annotations?.present === true;
@@ -1019,7 +1095,8 @@ export class DevToolsPanel {
             const selected = this.selectedHandle;
             if (selected && !findTreeNode(nodes, selected)) {
                 try {
-                    await this.revealPickedElement(selected, false);
+                    if (hidingRaw && !rawFallback) { await this.selectNearestAuthored(client, selected); }
+                    else { await this.revealPickedElement(selected, false); }
                 } catch (err) {
                     if (!isNotFound(err)) { throw err; }
                     this.clearSelection(selected);
@@ -1102,6 +1179,23 @@ export class DevToolsPanel {
             `Focus is on ${focused}, which isn't from ${scope}. Selected the nearest element you did write: ${label}.`);
     }
 
+    /** Just my XAML hides the selected element: select the nearest element above it from the app's XAML, or nothing. */
+    private async selectNearestAuthored(client: DevToolsClient, hidden: string): Promise<void> {
+        const { nodes, authored } = await this.fullRawTree(client);
+        if (this.selectedHandle !== hidden || this.disposed) { return; }
+        const path = pathTo(nodes, hidden) ?? [];
+        const target = path.slice(0, -1).reverse().find(node => authored.has(node.handle) || !!findTreeNode(this.lastTree, node.handle));
+        if (!target) { this.clearSelection(hidden); return; }
+        await this.revealPickedElement(target.handle, false);
+        if (this.selectedHandle !== target.handle || this.disposed) { return; }
+        this.post({ type: 'selectHandle', handle: target.handle, keepView: true });
+        const hiddenNode = path.at(-1);
+        const scope = this.reactorPresent ? 'your code' : 'your XAML';
+        this.post({ type: 'status', status: { state: 'notice', message:
+            `${elementLabel(hiddenNode?.type, hiddenNode?.name) ?? 'The selected element'} isn't from ${scope}, so `
+            + `${this.reactorPresent ? 'Just my code' : 'Just my XAML'} selected the nearest element you did write: ${elementLabel(target.type, target.name)}.` } });
+    }
+
     /** Loads a row for an element the tree hasn't reached yet, then selects it as a focus change. */
     private async revealFocused(focus: { handle: string; type?: string; name?: string }, generation: number, notice?: string): Promise<void> {
         await this.revealPickedElement(focus.handle, false);
@@ -1116,6 +1210,20 @@ export class DevToolsPanel {
         await this.loadProperties(handle);
     }
 
+    /** One diagnosis per property at a time; fresh skips one already running, which may predate an edit. */
+    private async inspectBinding(client: DevToolsClient, handle: string, name: string, fresh = false): Promise<void> {
+        const key = JSON.stringify([handle, name]);
+        let pending = fresh ? undefined : this.bindingInspections.get(key);
+        if (!pending) {
+            pending = diagnoseBinding(client, handle, name);
+            this.bindingInspections.set(key, pending);
+        }
+        try { this.post(await pending); }
+        finally {
+            if (this.bindingInspections.get(key) === pending) { this.bindingInspections.delete(key); }
+        }
+    }
+
     /** Resource.assign, Binding.install and Binding.writeSource share one shape: an edit with undo steps. */
     private async runEdit(
         client: DevToolsClient,
@@ -1124,6 +1232,7 @@ export class DevToolsPanel {
         params: Record<string, unknown>,
     ): Promise<void> {
         const key = JSON.stringify([message.handle, message.name]);
+        let installed = false;
         try {
             await this.bindingInspections.get(key);
             // A refusal, including a binding the app could not change, arrives as an error.
@@ -1140,6 +1249,7 @@ export class DevToolsPanel {
             if (method === 'Resource.assign' && result?.warning) {
                 void vscode.window.showWarningMessage(`${message.name}: ${result.warning}`);
             }
+            installed = method === 'Binding.install';
         } catch (err) {
             const detail = err instanceof DevToolsError ? err.message : String(err);
             // A refused path is explained in the binding editor, next to the path, as the window does.
@@ -1154,6 +1264,10 @@ export class DevToolsPanel {
                 this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name });
                 void vscode.window.showWarningMessage(`Could not change ${message.name}: ${detail}`);
             }
+        }
+        // The new binding may give the same value as the old one, so no reload would re-read its status.
+        if (installed && this.selectedHandle === message.handle) {
+            await this.inspectBinding(client, message.handle, message.name, true);
         }
         await this.reloadIfSelected(message.handle);
     }
@@ -1196,12 +1310,22 @@ export class DevToolsPanel {
             const detail = err instanceof DevToolsError || err instanceof Error ? err.message : String(err);
             void vscode.window.showWarningMessage(`Could not restore ${name}: ${detail}`);
         }
+        // Putting a binding back may leave the value as it was, so its status is read again here too.
+        if (steps.some(step => step.method.startsWith('Binding.')) && this.selectedHandle === handle) {
+            await this.inspectBinding(client, handle, name, true);
+        }
         await this.reloadIfSelected(handle);
     }
 
     private async loadProperties(handle: string, onlyIfChanged = false): Promise<void> {
         const client = this.client;
         if (!client || this.disposed) { return; }
+        if (this.debuggerPaused) {
+            this.lastPropsKey = undefined;
+            this.post({ type: 'propertiesError', handle, message: PAUSED_NOTICE });
+            return;
+        }
+        const epoch = this.debugEpoch;
 
         try {
             const result = await client.send<PropertyGetResult>('Property.get', { handle });
@@ -1234,12 +1358,13 @@ export class DevToolsPanel {
                     canEdit: client.canMutate,
                 } : undefined,
             };
-            if (this.selectedHandle !== handle || !this.connected) { return; }
+            if (this.selectedHandle !== handle || !this.connected || epoch !== this.debugEpoch) { return; }
             this.post({ type: 'properties', properties: payload });
             void this.checkBindingHealth(client, handle, payload.props);
         } catch (err) {
             if (this.disposed) { return; }
-            if (this.selectedHandle !== handle || !this.connected) { return; }
+            // A stop or resume since the read began has already said what to show.
+            if (this.selectedHandle !== handle || !this.connected || epoch !== this.debugEpoch) { return; }
             if (isNotFound(err)) {
                 this.clearSelection(handle);
                 return;
@@ -1329,8 +1454,9 @@ export class DevToolsPanel {
     private async dispatchMessage(message: WebviewToExtensionMessage): Promise<void> {
         const client = this.client;
         if (PanelComments.handles(message)) { return this.comments.handleMessage(message); }
+        if (this.debuggerPaused && PAUSE_BLOCKED.has(message.type)) { this.refuseWhilePaused(message); return; }
         if (this.processId !== undefined && LIVE_EDITS.has(message.type) && 'name' in message) {
-            DevToolsPanel.lastEdits.set(this.processId, { name: message.name, at: Date.now() });
+            DevToolsPanel.lastEdits.set(this.processId, { name: message.name, at: Date.now(), pausedMs: 0 });
         }
 
         switch (message.type) {
@@ -1346,15 +1472,17 @@ export class DevToolsPanel {
                 await this.connect();
                 return;
 
-            case 'refreshTree':
+            case 'refreshTree': {
+                this.hidingRaw = message.authored && (this.hidingRaw || !this.authoredOnly);
                 this.authoredOnly = message.authored;
                 await this.refreshTree();
                 return;
+            }
 
             case 'selectNode':
                 this.selectedHandle = message.handle;
                 await this.loadProperties(message.handle);
-                if (this.selectedHandle !== message.handle) { return; }
+                if (this.selectedHandle !== message.handle || this.debuggerPaused) { return; }
                 if (client?.supports('Overlay.highlight')) {
                     await client.trySend('Overlay.highlight', {
                         handle: message.handle,
@@ -1454,20 +1582,10 @@ export class DevToolsPanel {
                 await this.sendPreviews(message.handles ?? []);
                 return;
 
-            case 'diagnoseBinding': {
+            case 'diagnoseBinding':
                 if (!client) { return; }
-                const key = JSON.stringify([message.handle, message.name]);
-                let pending = this.bindingInspections.get(key);
-                if (!pending) {
-                    pending = diagnoseBinding(client, message.handle, message.name);
-                    this.bindingInspections.set(key, pending);
-                }
-                try { this.post(await pending); }
-                finally {
-                    if (this.bindingInspections.get(key) === pending) { this.bindingInspections.delete(key); }
-                }
+                await this.inspectBinding(client, message.handle, message.name);
                 return;
-            }
 
             case 'restoreBinding': {
                 if (!client) { return; }

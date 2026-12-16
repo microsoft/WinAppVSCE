@@ -31,7 +31,7 @@ EDITOR_SUPPORT.md
 server/**
 test/**
 .vscode-test.mjs
-server-test.log
+*.log
 dist/server/**/*.pdb
 dist/server/**/*.xml
 # Native-linker intermediates. The AOT publish output is clean today, but an SDK or PublishAot

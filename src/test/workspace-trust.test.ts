@@ -85,6 +85,7 @@ function createHost(trusted = false, overrides: HostOverrides = {}) {
 			registerManifestIntelliSense: () => calls.push('manifestIntelliSense')
 		},
 		'./xaml/xamlLanguageService': { activateXaml: () => calls.push('xaml') },
+		'./devtools/debug-pause': { trackDebuggerPauses: () => disposable },
 		...overrides.imports
 	};
 	const cache = new Map<string, Record<string, Callback>>();
@@ -176,7 +177,7 @@ test('all debugger entry points reject untrusted workspaces', async () => {
 	assert.deepEqual(host.calls, ['manifestEditor', 'manifestIntelliSense', 'xaml']);
 });
 
-type DapMessage = { type: string; request_seq?: number; success?: boolean; body?: { error?: { showUser?: boolean } } };
+type DapMessage = { type: string; request_seq?: number; success?: boolean; command?: string; message?: string };
 interface DebugAdapterStub { handleMessage(message: object): void; onDidSendMessage(listener: (message: DapMessage) => void): void }
 
 /** A trusted host whose WinApp debug adapter launches a fake `winapp run` the test controls. */
@@ -252,7 +253,8 @@ test('Stop during the build cancels it, so no app or debugger starts and F5 work
 	const response = await launchResponse();
 	assert.ok(runs[0].signal.aborted, 'the build was cancelled');
 	assert.equal(response.success, false);
-	assert.equal(response.body?.error?.showUser, false, 'ends quietly, with no VS Code dialog');
+	assert.deepEqual([response.command, response.message], ['canceled', 'canceled'],
+		'the one shape VS Code treats as a cancel, so a Restart shows no "Canceled" toast');
 	assert.equal(children.length, 0);
 	assert.deepEqual(events, []);
 });

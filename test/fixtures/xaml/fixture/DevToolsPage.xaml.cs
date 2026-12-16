@@ -20,6 +20,9 @@ public sealed partial class DevToolsPage : Page, INotifyPropertyChanged
 
     public string[] Chips { get; } = ["Text", "Image", "Audio"];
 
+    /// <summary>Empty, like a search box nobody typed in; FixtureBrokenEcho misspells it.</summary>
+    public string Filter { get; } = "";
+
     private bool _isCompact;
 
     public bool IsCompact
@@ -39,6 +42,7 @@ public sealed partial class DevToolsPage : Page, INotifyPropertyChanged
         InitializeComponent();
         DataContext = this;
         _clock.Tick += (_, _) => FixtureLiveClock.Text = DateTime.Now.ToString("HH:mm:ss");
+        Loaded += (_, _) => VisualStateManager.GoToState(this, "FixtureHighlighted", false);
     }
 
     /// <summary>A clock rewriting <c>FixtureLiveClock</c> every second while on: a live element for the panel to follow.</summary>

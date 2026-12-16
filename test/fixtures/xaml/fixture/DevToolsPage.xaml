@@ -22,6 +22,16 @@
 
     <!-- Read by the DevTools E2E specs: renaming an element or changing a value fails them. -->
     <Grid x:Name="FixtureRoot">
+        <!-- Turned on when the page loads, so FixtureAnimatedText's Foreground comes from an animation. -->
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="FixtureStates">
+                <VisualState x:Name="FixtureHighlighted">
+                    <VisualState.Setters>
+                        <Setter Target="FixtureAnimatedText.Foreground" Value="{StaticResource FixtureAltBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
         <StackPanel x:Name="FixturePanel" Margin="24" Spacing="12">
             <TextBlock x:Name="FixtureHeading" Text="DevTools Fixture" FontSize="24" />
             <TextBlock x:Name="FixtureBoundLabel" Text="{Binding Title, Mode=OneWay}" />
@@ -55,6 +65,10 @@
             <TextBlock x:Name="FixtureStaleText" Text="Stale start" />
             <Button x:Name="FixtureClockToggle" Content="Toggle clock" Click="OnClockToggle_Click" />
             <TextBlock x:Name="FixtureLiveClock" Text="Clock stopped" />
+            <TextBox x:Name="FixtureHeaderBox" Header="Fixture header" />
+            <TextBlock x:Name="FixtureAnimatedText" Text="Animated" Foreground="{StaticResource FixtureAccentBrush}" />
+            <!-- A mistyped path; the right one (Filter) is empty too, so fixing it leaves the text as it was. -->
+            <TextBlock x:Name="FixtureBrokenEcho" Text="{Binding Filtr, Mode=OneWay}" />
         </StackPanel>
     </Grid>
 </Page>

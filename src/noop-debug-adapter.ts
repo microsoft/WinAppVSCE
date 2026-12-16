@@ -80,16 +80,19 @@ export class NoOpDebugAdapter implements vscode.DebugAdapter {
 		} as vscode.DebugProtocolMessage);
 	}
 
-	/** The failure was already reported (or was a cancel); `showUser: false` keeps VS Code from adding a dialog. */
+	/**
+	 * The failure was already reported (or was a cancel). VS Code shows nothing only for this exact
+	 * `canceled` shape; a Restart rethrows any other error as a toast, even with `showUser: false`.
+	 */
 	private sendQuietFailure(request: DebugRequest): void {
 		this.sendMessageEmitter.fire({
 			seq: this.seq++,
 			type: 'response',
 			request_seq: request.seq,
 			success: false,
-			command: request.command,
-			message: 'Canceled',
-			body: { error: { id: 1, format: 'Canceled', showUser: false } }
+			command: 'canceled',
+			message: 'canceled',
+			body: { error: { id: 1, format: 'canceled', showUser: false } }
 		} as vscode.DebugProtocolMessage);
 	}
 

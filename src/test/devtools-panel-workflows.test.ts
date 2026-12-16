@@ -43,9 +43,13 @@ let confirmAnswer: string | undefined = 'Delete';
 const findExcludes: string[] = [];
 const watchedFolders: string[] = [];
 const watcher = (pattern: { base: { fsPath: string } }) => (watchedFolders.push(pattern.base.fsPath), { onDidChange: () => disposable, onDidCreate: () => disposable, onDidDelete: () => disposable, dispose() {} });
+const trackerFactories: vscode.DebugAdapterTrackerFactory[] = [];
 const stub = {
     ViewColumn: { Active: -1, Beside: -2 },
     ProgressLocation: { Notification: 15 },
+    debug: {
+        registerDebugAdapterTrackerFactory: (_type: string, factory: vscode.DebugAdapterTrackerFactory) => { trackerFactories.push(factory); return disposable; },
+    },
     Uri: { file: uri, joinPath: (base: { fsPath: string }, ...parts: string[]) => uri(path.join(base.fsPath, ...parts)) },
     RelativePattern: class { constructor(readonly base: unknown, readonly pattern: string) {} },
     TabInputWebview: class { constructor(readonly viewType: string) {} },
@@ -93,12 +97,14 @@ const originalLoad = loader._load;
 let panelModule: typeof import('../devtools/devtools-panel');
 let sourceModule: typeof import('../devtools/source-navigation');
 let commandsModule: typeof import('../devtools/commands');
+let debugPauseModule: typeof import('../devtools/debug-pause');
 try {
     loader._load = (request, parent, isMain) => request === 'vscode'
         ? stub : originalLoad(request, parent, isMain);
     panelModule = require('../devtools/devtools-panel');
     sourceModule = require('../devtools/source-navigation');
     commandsModule = require('../devtools/commands');
+    debugPauseModule = require('../devtools/debug-pause');
 } finally {
     loader._load = originalLoad;
 }
@@ -116,6 +122,15 @@ async function until(predicate: () => boolean): Promise<void> {
         await new Promise(resolve => setTimeout(resolve, 10));
     }
 }
+
+/** The tracker VS Code would create for a debug session attached to processId. */
+function debugTracker(processId: number | undefined, id = 'session-' + processId): vscode.DebugAdapterTracker | undefined {
+    if (!trackerFactories.length) { debugPauseModule.trackDebuggerPauses(); }
+    const session = { id, configuration: processId === undefined ? {} : { processId } } as unknown as vscode.DebugSession;
+    return trackerFactories.at(-1)!.createDebugAdapterTracker(session) as vscode.DebugAdapterTracker | undefined;
+}
+const STOPPED = { type: 'event', event: 'stopped', body: { reason: 'breakpoint', threadId: 1 } };
+const CONTINUE = { type: 'request', command: 'continue', arguments: { threadId: 1 } };
 
 test('the panel closes when its app closes', async t => {
     const pid = 830500 + process.pid;
@@ -759,6 +774,49 @@ test('an app paused at a breakpoint shows a plain paused state in Properties, no
     paused = false;
     const at = panel.messages.length;
     await until(() => panel.messages.slice(at).some(m => m.type === 'properties'));
+});
+
+test('a debugger stop shows the paused state at once and refuses edits; continuing reads the selection again', async t => {
+    const pid = 899270 + process.pid;
+    let frozen = false;
+    // A stopped UI thread never answers; the client would wait 15 s for its timeout.
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Property.get': params => frozen ? undefined : { props: [{ name: 'Width', value: 'Auto', type: 'Double', writeType: 'Double' }], handle: params.handle },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); DevToolsPanel.closeFor(pid); DevToolsPanel.closeFor(pid + 1); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.visible = true;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'dialog' });
+    await until(() => panel.messages.some(m => m.type === 'properties'));
+    assert.equal(debugTracker(undefined), undefined, 'a launch session with no process is not watched');
+    debugTracker(pid + 1)!.onDidSendMessage!(STOPPED);
+    assert.ok(!panel.messages.some(m => m.type === 'propertiesError'), 'another app\'s debugger stop changes nothing here');
+    const tracker = debugTracker(pid)!;
+
+    frozen = true;
+    let at = panel.messages.length;
+    tracker.onDidSendMessage!(STOPPED);
+    const pausedFor = (handle: string) => panel.messages.slice(at).some(m => m.type === 'propertiesError' && m.handle === handle
+        && /^The app is paused in the debugger/.test(m.message));
+    assert.ok(pausedFor('dialog'), 'said at once, not after a timeout');
+    panel.receive({ type: 'selectNode', handle: 'spacing' });
+    await until(() => pausedFor('spacing'));
+    const edits = engine.received.filter(m => m.method === 'HotReload.setProperty').length;
+    panel.receive({ type: 'setProperty', handle: 'spacing', name: 'Width', value: '200', writeType: 'Double' });
+    await until(() => panel.messages.some(m => m.type === 'setPropertyFailed' && m.name === 'Width'));
+    const refused = panel.messages.find(m => m.type === 'setPropertyFailed');
+    assert.match(refused?.type === 'setPropertyFailed' ? refused.message ?? '' : '', /paused in the debugger, so nothing was changed/);
+    assert.equal(engine.received.filter(m => m.method === 'HotReload.setProperty').length, edits, 'nothing sent to a stopped app');
+    assert.ok(!engine.received.some(m => m.method === 'Property.get' && m.params.handle === 'spacing'));
+
+    frozen = false;
+    at = panel.messages.length;
+    tracker.onWillReceiveMessage!(CONTINUE);
+    await until(() => panel.messages.slice(at).some(m => m.type === 'properties' && m.properties.handle === 'spacing'));
+    assert.ok(panel.messages.slice(at).some(m => m.type === 'refreshCaptions'), 'tree captions are read again');
 });
 
 test('Show DevTools Panel opens the app this window launched without asking', async t => {
@@ -1538,6 +1596,78 @@ test('a page restored with Just my XAML off gets the full tree, not the authored
     assert.equal(engine.received.find(m => m.method === 'VisualTree.enumerate')?.params.authored, false);
 });
 
+test('turning Just my XAML back on moves a hidden selection to the nearest authored element, with no extra root', async t => {
+    const pid = 867150 + process.pid;
+    const node = (handle: string, type: string, children: unknown[] = [], name = '') => ({ handle, type, name, childCount: children.length, children });
+    const raw = [node('root', 'Grid', [node('presenter', 'Microsoft.UI.Xaml.Controls.ContentPresenter',
+        [node('part', 'Microsoft.UI.Xaml.Controls.Grid', [], 'PART_Root')], 'ClientAreaPresenter')], 'LayoutRoot'),
+    node('popup', 'Microsoft.UI.Xaml.Controls.Primitives.PopupRoot')];
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'VisualTree.enumerate': params => ({ nodes: params.authored === false ? raw : [node('root', 'Grid', [], 'LayoutRoot')] }),
+        'VisualTree.getAppAuthored': () => ({ appAuthored: ['root'], sourceInstrumented: true, truncated: false,
+            classifiedNodes: 4, censusNodes: 4, classifier: 'test' }),
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready', authored: false });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'presenter' });
+    await until(() => panel.messages.some(m => m.type === 'properties' && m.properties.handle === 'presenter'));
+
+    let at = panel.messages.length;
+    panel.receive({ type: 'refreshTree', authored: true });
+    // A second refresh, like one from a tree change, overtakes the toggle's and must still move the selection.
+    panel.receive({ type: 'refreshTree', authored: true });
+    await until(() => panel.messages.slice(at).some(m => m.type === 'properties' && m.properties.handle === 'root'));
+    const trees = panel.messages.slice(at).filter(m => m.type === 'tree');
+    assert.deepEqual(trees.at(-1)?.type === 'tree' ? trees.at(-1)!.tree.nodes.map(n => n.handle) : [], ['root'], 'no ghost raw root');
+    await until(() => panel.messages.slice(at).some(m => m.type === 'selectHandle' && m.handle === 'root'));
+    const notice = panel.messages.slice(at).find(m => m.type === 'status' && m.status.state === 'notice');
+    assert.match(notice?.type === 'status' ? notice.status.message ?? '' : '',
+        /ContentPresenter #ClientAreaPresenter isn't from your XAML.*nearest element you did write: Grid #LayoutRoot/);
+
+    // Nothing above a popup's root is the app's, so the selection clears.
+    panel.receive({ type: 'refreshTree', authored: false });
+    panel.receive({ type: 'selectNode', handle: 'popup' });
+    await until(() => panel.messages.some(m => m.type === 'properties' && m.properties.handle === 'popup'));
+    at = panel.messages.length;
+    panel.receive({ type: 'refreshTree', authored: true });
+    await until(() => panel.messages.slice(at).some(m => m.type === 'selectionCleared' && m.handle === 'popup'));
+    assert.ok(!panel.messages.slice(at).some(m => m.type === 'tree' && m.tree.nodes.length > 1), 'no ghost raw root');
+});
+
+test('applying a binding re-reads its status at once, though the value it gives is unchanged', async t => {
+    const pid = 867250 + process.pid;
+    let path = 'FilterTxt';
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Property.get': () => ({ props: [{ name: 'Text', value: '', valueType: 'String', binding: `{Binding ${path}}` }] }),
+        'Binding.diagnose': () => path === 'FilterTxt'
+            ? { state: 'bad-segment', path, segment: path, reason: `no public property or field '${path}' on Vm` }
+            : { state: 'evaluated', path, mode: 'OneWay', resolvedValue: '' },
+        'Binding.install': params => { path = String(params.path); return { state: 'installed', undo: [{ method: 'Binding.restore', params: {} }] }; },
+        'Binding.restore': () => { path = 'FilterTxt'; return { state: 'restored' }; },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    panel.receive({ type: 'selectNode', handle: 'h' });
+    panel.receive({ type: 'diagnoseBinding', handle: 'h', name: 'Text' });
+    const bindings = () => panel.messages.filter(m => m.type === 'binding').map(m => m.type === 'binding' ? m.binding : undefined);
+    await until(() => bindings().length === 1);
+    assert.equal(bindings()[0]?.status, 'Broken at FilterTxt');
+
+    panel.receive({ type: 'installBinding', handle: 'h', name: 'Text', path: 'FilterText', mode: 'OneWay', firstEdit: true });
+    await until(() => bindings().length === 2);
+    assert.deepEqual([bindings()[1]?.status, bindings()[1]?.path], ['Works', 'FilterText']);
+
+    panel.receive({ type: 'undoEdit', handle: 'h', name: 'Text' });
+    await until(() => bindings().length === 3);
+    assert.equal(bindings()[2]?.status, 'Broken at FilterTxt', 'Restore original puts the broken binding back');
+});
+
 test('replacing a binding re-checks its health, though the property name is the same', async t => {
     const pid = 867300 + process.pid;
     let expression = '{Binding DoesNotExist}';
@@ -1894,6 +2024,40 @@ test('a crash still names the last edit when the app exits long after its DevToo
     const now = Date.now();
     t.mock.method(Date, 'now', () => now + 85_000);
     assert.deepEqual(DevToolsPanel.lastEditFor(pid), { name: 'FontSize', secondsAgo: 0 });
+});
+
+test('time the app spent stopped in the debugger does not count toward a crash naming the last edit', async t => {
+    const pid = 851970 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS] });
+    t.after(async () => { DevToolsPanel.disposeAll(); DevToolsPanel.closeFor(pid); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    const edit = async () => {
+        const start = Date.now();
+        panel.receive({ type: 'setProperty', handle: 'h-title', name: 'MinWidth', value: 'Infinity', writeType: 'Double' });
+        await until(() => engine.received.filter(m => m.method === 'HotReload.setProperty').length > 0);
+        engine.received.length = 0;
+        return start;
+    };
+    const tracker = debugTracker(pid)!;
+    const clock = { now: 0 };
+    let start = await edit();
+    const mock = t.mock.method(Date, 'now', () => clock.now);
+    // As in the study: stopped at Debugger.Break a second later, continued after 40 s, exited 42 s after the edit.
+    clock.now = start + 1_000; tracker.onDidSendMessage!(STOPPED);
+    clock.now = start + 41_000; tracker.onWillReceiveMessage!(CONTINUE);
+    clock.now = start + 42_000;
+    assert.deepEqual(DevToolsPanel.lastEditFor(pid), { name: 'MinWidth', secondsAgo: 2 });
+
+    mock.mock.restore();
+    start = await edit();
+    t.mock.method(Date, 'now', () => clock.now);
+    // Still stopped on the crash when the app exits.
+    clock.now = start + 3_000; tracker.onDidSendMessage!(STOPPED);
+    clock.now = start + 60_000;
+    assert.deepEqual(DevToolsPanel.lastEditFor(pid), { name: 'MinWidth', secondsAgo: 3 });
 });
 
 test('the tree total is the engine\'s count for the tree shown', () => {

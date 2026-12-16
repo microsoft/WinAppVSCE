@@ -178,13 +178,13 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
 
         // A brush row edits as a whole colour; its sub-properties cannot be written over the RPC.
         // As in the native window, a value the engine can't show (a gradient, null) still takes a new one of writeType.
-        // No writeType is the engine's read-only signal (ActualWidth, DesiredSize): such a row shows no editor.
+        const readOnly = isReadOnlyProp(prop);
         const writableWhenMissing = !!prop.writeType && valueIsMissing(prop);
         const editable = payload.canEdit
             && state.caps.canEdit
             && !prop.redacted
             && !prop.parent
-            && !!prop.writeType
+            && !readOnly
             && (!READONLY_EDIT_KINDS.has(prop.editKind || '') || writableWhenMissing)
             && (!(prop.children && prop.children.length) || prop.editKind === 'color' || writableWhenMissing);
 
@@ -225,6 +225,9 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             card.appendChild(buildEditor(kind,
                 staged && staged.value !== undefined ? Object.assign({}, prop, { value: staged.value }) : prop,
                 payload));
+            if (animationWins(prop)) {
+                card.appendChild(note('An active animation or visual state supplies this value; your edit shows when it ends.'));
+            }
             if (staged) { card.appendChild(buildStaged(prop, staged)); }
             const refused = state.editErrors[editKey(payload.handle, prop.name)];
             if (refused) {
@@ -240,9 +243,8 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
                 card.appendChild(caption('EDITED', true));
                 const was = document.createElement('div');
                 was.className = 'pwit-text';
-                was.textContent = record.wasSet
-                    ? 'was ' + (glyphLabel(record.value) || record.value)
-                    : 'was ' + (glyphLabel(record.value) || record.value) + ' (not set on this element)';
+                const before = record.replaced || glyphLabel(record.value) || record.value || 'empty';
+                was.textContent = record.wasSet ? 'was ' + before : 'was ' + before + ' (not set on this element)';
                 card.appendChild(was);
                 if (record.engine && record.undoable === false) {
                     card.appendChild(note('Restore original is not available: '
@@ -261,7 +263,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             }
 
             card.appendChild(buildValueActions(prop, payload));
-        } else if (payload.canEdit && state.caps.canEdit && !prop.redacted && !prop.parent && !prop.writeType) {
+        } else if (payload.canEdit && state.caps.canEdit && !prop.redacted && !prop.parent && readOnly) {
             card.appendChild(note('Read-only: ' + prop.name + ' can\\u2019t be set on this element.'));
         }
 
@@ -766,7 +768,12 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         state.editsInFlight[key] = { assigned: previousAssigned };
         delete state.editErrors[key];
         const firstEdit = recordOriginal(handle, prop, true);
-        if (firstEdit) { state.edited[editKey(handle, prop.name)].pending = true; }
+        if (firstEdit) {
+            const record = state.edited[editKey(handle, prop.name)];
+            record.pending = true;
+            // A new binding replaces the old expression, not its value, so that is what "was" names.
+            if (type === 'installBinding') { record.replaced = prop.binding || (record.bound ? prop.authored : undefined); }
+        }
         noteOwnWrite(handle, prop);
         vscode.postMessage(Object.assign({ type: type, handle: handle, name: prop.name, firstEdit: firstEdit }, fields));
         renderProperties();
@@ -830,12 +837,14 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const resolved = document.createElement('div');
         resolved.className = 'pnote';
         const found = state.resources[prop.name];
+        // Under a winning animation the element shows the animated value, not the key's.
+        const live = animationWins(prop) ? valueUnderAnimation(prop) : prop.value;
         // Resource.resolve returns the concrete value, not a key, and a bare object handle for brushes.
         if (!assigned && found && found.resolved && isResourceAuthored(prop)) {
-            const value = /^\\d{10,}$/.test(found.resolved) ? prop.value : found.resolved;
-            resolved.textContent = 'currently ' + (prop.authoredKey || found.key) + ' = ' + value;
+            const value = /^\\d{10,}$/.test(found.resolved) ? live : found.resolved;
+            resolved.textContent = 'currently ' + (prop.authoredKey || found.key) + (value ? ' = ' + value : '');
         } else if (assigned) {
-            resolved.textContent = 'currently ' + assigned.key + ' = ' + prop.value;
+            resolved.textContent = 'currently ' + assigned.key + (live ? ' = ' + live : '');
         }
         host.appendChild(resolved);
 
