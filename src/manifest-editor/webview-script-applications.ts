@@ -19,7 +19,7 @@ export function getApplicationsScript(): string {
                         '<div class="browse-row">' +
                         '<input type="text" data-section="applications" data-field-name="visualElements.' + asset.field + '" data-index="' + idx + '" value="' + escapeHtml(val) + '" placeholder="' + escapeHtml(asset.placeholder) + '" />' +
                         '<button class="btn btn-sm browse-image-btn" data-section="applications" data-field-name="visualElements.' + asset.field + '" data-index="' + idx + '">Choose file</button>' +
-                        '<button class="btn-remove-field" type="button" data-section="applications" data-field-name="visualElements.' + asset.field + '" data-index="' + idx + '" title="Remove ' + escapeHtml(asset.label) + '">✕</button>' +
+                        '<button class="btn-remove-field" type="button" data-section="applications" data-field-name="visualElements.' + asset.field + '" data-index="' + idx + '" aria-label="Remove ' + escapeHtml(asset.label) + '" title="Remove ' + escapeHtml(asset.label) + '">✕</button>' +
                         '</div>' +
                         '<div class="description">' + escapeHtml(asset.description) + '</div>' +
                         '<div class="validation-msg"></div>' +
@@ -113,7 +113,9 @@ export function getApplicationsScript(): string {
                             return '<div class="form-group' + errorClass + '"><label>' + shownLabel + ':</label>' +
                                 inputHtml + descHtml + errorMsg + '</div>';
                         }).join('');
-                        extListHtml += '<div class="list-item"><div class="item-header"><span class="item-title">Extension #' + (eidx + 1) + '</span><button class="btn-remove-field remove-ext" data-app-index="' + idx + '" data-ext-index="' + eidx + '" title="Remove">✕</button></div>' + fieldsHtml + '</div>';
+                        const category = fields.find(f => f.label === 'Category')?.value;
+                        const removeLabel = 'Remove extension #' + (eidx + 1) + (category ? ' (' + escapeHtml(category) + ')' : '');
+                        extListHtml += '<div class="list-item"><div class="item-header"><span class="item-title">Extension #' + (eidx + 1) + '</span><button class="btn-remove-field remove-ext" type="button" aria-label="' + removeLabel + '" data-app-index="' + idx + '" data-ext-index="' + eidx + '" title="Remove">✕</button></div>' + fieldsHtml + '</div>';
                     });
                 }
 
@@ -129,7 +131,7 @@ export function getApplicationsScript(): string {
                 card.innerHTML = \`
                     <div class="app-card-header">
                         <span class="app-card-title">Application: \${escapeHtml(app.id || '(unnamed)')}</span>
-                        \${apps.length > 1 ? '<button class="btn-remove-field remove-app-btn" data-app-index="' + idx + '" title="Remove">✕</button>' : ''}
+                        \${apps.length > 1 ? '<button class="btn-remove-field remove-app-btn" type="button" aria-label="Remove application ' + escapeHtml(app.id || '#' + (idx + 1)) + '" data-app-index="' + idx + '" title="Remove">✕</button>' : ''}
                     </div>
                     <div class="app-sub-tabs">
                         <button class="app-sub-tab \${activeTab === 'info' ? 'active' : ''}" data-subtab="info" data-app-idx="\${idx}">Info</button>
@@ -172,7 +174,7 @@ export function getApplicationsScript(): string {
                                         <div class="custom-select-option\${app.trustLevel === 'mediumIL' ? ' selected' : ''}" data-value="mediumIL">mediumIL</div>
                                     </div>
                                 </div>
-                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-trustlevel-group" data-section="applications" data-field-name="trustLevel" data-index="\${idx}" title="Remove Trust Level">✕</button>
+                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-trustlevel-group" data-section="applications" data-field-name="trustLevel" data-index="\${idx}" aria-label="Remove Trust Level" title="Remove Trust Level">✕</button>
                             </div>
                             <div class="description">App trust level — appContainer (sandboxed UWP) or mediumIL (classic desktop, requires runFullTrust capability)</div>
                             <div class="validation-msg"></div>
@@ -188,7 +190,7 @@ export function getApplicationsScript(): string {
                                         <div class="custom-select-option\${app.runtimeBehavior === 'win32App' ? ' selected' : ''}" data-value="win32App">win32App</div>
                                     </div>
                                 </div>
-                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-runtimebehavior-group" data-section="applications" data-field-name="runtimeBehavior" data-index="\${idx}" title="Remove Runtime Behavior">✕</button>
+                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-runtimebehavior-group" data-section="applications" data-field-name="runtimeBehavior" data-index="\${idx}" aria-label="Remove Runtime Behavior" title="Remove Runtime Behavior">✕</button>
                             </div>
                             <div class="description">Runtime model — windowsApp (UWP), packagedClassicApp (packaged desktop), or win32App (unpackaged desktop)</div>
                             <div class="validation-msg"></div>
@@ -203,7 +205,7 @@ export function getApplicationsScript(): string {
                                         <div class="custom-select-option\${app.supportsMultipleInstances === 'false' ? ' selected' : ''}" data-value="false">false</div>
                                     </div>
                                 </div>
-                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-multiinstance-group" data-section="applications" data-field-name="supportsMultipleInstances" data-index="\${idx}" title="Remove Supports Multiple Instances">✕</button>
+                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-multiinstance-group" data-section="applications" data-field-name="supportsMultipleInstances" data-index="\${idx}" aria-label="Remove Supports Multiple Instances" title="Remove Supports Multiple Instances">✕</button>
                             </div>
                             <div class="description">Whether multiple instances of this app can run simultaneously</div>
                             <div class="validation-msg"></div>
@@ -212,7 +214,7 @@ export function getApplicationsScript(): string {
                             <label>Parameters:</label>
                             <div class="optional-field-content">
                                 <input type="text" data-section="applications" data-field-name="parameters" data-index="\${idx}" value="\${escapeHtml(app.parameters || '')}" placeholder="e.g. --flag value" />
-                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-parameters-group" data-section="applications" data-field-name="parameters" data-index="\${idx}" title="Remove Parameters">✕</button>
+                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-parameters-group" data-section="applications" data-field-name="parameters" data-index="\${idx}" aria-label="Remove Parameters" title="Remove Parameters">✕</button>
                             </div>
                             <div class="description">Command-line parameters passed to the executable at launch</div>
                             <div class="validation-msg"></div>
@@ -301,7 +303,7 @@ export function getApplicationsScript(): string {
                                         <div class="custom-select-option\${app.visualElements.appListEntry === 'none' ? ' selected' : ''}" data-value="none">none</div>
                                     </div>
                                 </div>
-                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-applistentry-group" data-section="applications" data-field-name="visualElements.appListEntry" data-index="\${idx}" title="Remove App List Entry">✕</button>
+                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-applistentry-group" data-section="applications" data-field-name="visualElements.appListEntry" data-index="\${idx}" aria-label="Remove App List Entry" title="Remove App List Entry">✕</button>
                             </div>
                             <div class="description">Whether the app appears in the All Apps list — "default" shows it, "none" hides it (e.g. for background tasks)</div>
                             <div class="validation-msg"></div>
@@ -310,7 +312,7 @@ export function getApplicationsScript(): string {
                             <label>Short Name:</label>
                             <div class="optional-field-content">
                                 <input type="text" data-section="applications" data-field-name="visualElements.shortName" data-index="\${idx}" value="\${escapeHtml(app.visualElements.shortName || '')}" placeholder="Short display name (max 40 chars)" />
-                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-shortname-group" data-section="applications" data-field-name="visualElements.shortName" data-index="\${idx}" title="Remove Short Name">✕</button>
+                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-shortname-group" data-section="applications" data-field-name="visualElements.shortName" data-index="\${idx}" aria-label="Remove Short Name" title="Remove Short Name">✕</button>
                             </div>
                             <div class="description">Abbreviated name shown on the app tile when space is limited (1–40 characters, on uap:DefaultTile)</div>
                             <div class="validation-msg"></div>
@@ -322,7 +324,7 @@ export function getApplicationsScript(): string {
                                     <input type="color" data-section="applications" data-field-name="visualElements.splashScreenBackgroundColor" data-index="\${idx}" value="\${toColorValue(app.visualElements.splashScreenBackgroundColor || '#FFFFFF')}" />
                                     <input type="text" data-section="applications" data-field-name="visualElements.splashScreenBackgroundColor" data-index="\${idx}" value="\${escapeHtml(app.visualElements.splashScreenBackgroundColor || '')}" placeholder="#FFFFFF or transparent" />
                                 </div>
-                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-splashbgcolor-group" data-section="applications" data-field-name="visualElements.splashScreenBackgroundColor" data-index="\${idx}" title="Remove Splash Screen Background Color">✕</button>
+                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-splashbgcolor-group" data-section="applications" data-field-name="visualElements.splashScreenBackgroundColor" data-index="\${idx}" aria-label="Remove Splash Screen Background Color" title="Remove Splash Screen Background Color">✕</button>
                             </div>
                             <div class="description">Background color for the splash screen, displayed behind the SplashScreen image</div>
                             <div class="validation-msg"></div>
@@ -337,7 +339,7 @@ export function getApplicationsScript(): string {
                                         <div class="custom-select-option\${app.visualElements.lockScreenNotification === 'badgeAndTileText' ? ' selected' : ''}" data-value="badgeAndTileText">badgeAndTileText</div>
                                     </div>
                                 </div>
-                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-lockscreennotif-group" data-section="applications" data-field-name="visualElements.lockScreenNotification" data-index="\${idx}" title="Remove Lock Screen Notification">✕</button>
+                                <button class="btn-remove-field" type="button" data-target="app-\${idx}-lockscreennotif-group" data-section="applications" data-field-name="visualElements.lockScreenNotification" data-index="\${idx}" aria-label="Remove Lock Screen Notification" title="Remove Lock Screen Notification">✕</button>
                             </div>
                             <div class="description">Lock screen notification style — "badge" (icon only) or "badgeAndTileText" (icon + text). Requires BadgeLogo and lock screen capability.</div>
                             <div class="validation-msg"></div>

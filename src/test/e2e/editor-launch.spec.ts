@@ -82,8 +82,19 @@ test('View XML button is visible', async () => {
 // ─── Info banner ────────────────────────────────────────
 
 test('info banner with feedback link is visible', async () => {
-    const banner = frame.locator('.info-banner');
+    const banner = frame.locator('.tab-content.active .info-banner');
     await expect(banner).toBeVisible();
     await expect(banner).toContainText('This editor does not support all appxmanifest customizations');
     await expect(banner.locator('a[href*="github.com"]')).toBeVisible();
+});
+
+test('View XML opens the manifest in the text editor', async () => {
+    await frame.getByRole('button', { name: 'View XML' }).click();
+    try {
+        await expect(ctx.page.locator('.editor-group-container.active .view-lines')).toContainText('<Package');
+    } finally {
+        // Subsequent specs reuse this VS Code instance and its manifest webview.
+        await ctx.page.locator('.editor-actions a.action-label[aria-label*="Open Manifest Editor"]').first().click();
+        frame = await resetManifest(ctx);
+    }
 });

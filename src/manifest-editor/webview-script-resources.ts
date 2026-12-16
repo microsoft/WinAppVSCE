@@ -17,6 +17,8 @@ export function getResourcesScript(): string {
             const dxOptions = ['', 'dx9', 'dx10', 'dx11', 'dx12'];
             renderReorderableList('resources-list', resources, {
                 titleFn: () => 'Language:',
+                itemType: 'resource',
+                itemName: res => res.language || res.scale || res.dxFeatureLevel,
                 removeType: 'removeResource',
                 moveType: 'moveResource',
                 hasCustomSelects: true,
