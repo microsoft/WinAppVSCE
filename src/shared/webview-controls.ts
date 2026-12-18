@@ -112,7 +112,8 @@ body.vscode-high-contrast-light { color-scheme: light; }
     color: var(--vscode-button-foreground);
     background: var(--vscode-button-background);
 `),
-        suffixed(primaryButtonSelectors, ':hover:not(:disabled)', `
+        // :where keeps the hover at a plain :hover's specificity, so a page's own hover rule (.btn-sm:hover) still wins.
+        suffixed(primaryButtonSelectors, ':hover:where(:not(:disabled))', `
     background: var(--vscode-button-hoverBackground);
 `),
 
@@ -121,7 +122,7 @@ body.vscode-high-contrast-light { color-scheme: light; }
     color: var(--vscode-button-secondaryForeground);
     background: var(--vscode-button-secondaryBackground);
 `),
-        suffixed(secondaryButtonSelectors, ':hover:not(:disabled)', `
+        suffixed(secondaryButtonSelectors, ':hover:where(:not(:disabled))', `
     background: var(--vscode-button-secondaryHoverBackground);
 `),
 

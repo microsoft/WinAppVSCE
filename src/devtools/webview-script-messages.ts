@@ -233,6 +233,8 @@ export const MESSAGES_FRAGMENT = `
             case 'setPropertyFailed': {
                 const key = editKey(message.handle, message.name);
                 if (message.message) { state.editErrors[key] = message.message; }
+                // A refused Clear value never lands, so nothing waits for it.
+                delete state.clearing[key];
                 const flight = state.editsInFlight[key];
                 delete state.editsInFlight[key];
                 forgetRejectedEdit(message.handle, message.name, flight);
@@ -315,6 +317,13 @@ export const MESSAGES_FRAGMENT = `
             case 'pickStateChanged':
                 state.picking = !!message.armed;
                 updatePickButton();
+                break;
+
+            case 'focusTrackingFailed':
+                state.focusTracking = false;
+                setPressed(el.focusBtn, false);
+                showFocusNotice('');
+                setStatus(message.message, 'error', true);
                 break;
 
             case 'treeInvalidated':

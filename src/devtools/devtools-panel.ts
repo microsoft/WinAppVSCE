@@ -1557,9 +1557,21 @@ export class DevToolsPanel {
 
             case 'toggleFocusTracking':
                 if (message.armed === this.focusTracking) { return; }
-                this.focusTracking = message.armed;
-                if (!client) { return; }
-                if (message.armed) { await client.trySend('Focus.enable', {}); } else { await stopFollowingFocus(client); }
+                if (!message.armed) {
+                    this.focusTracking = false;
+                    if (client) { await stopFollowingFocus(client); }
+                    return;
+                }
+                // The toggle stays on only once the engine has started following focus.
+                try {
+                    if (!client) { throw new Error('the app is not connected'); }
+                    await client.send('Focus.enable', {});
+                    this.focusTracking = true;
+                } catch (err) {
+                    const detail = err instanceof Error ? err.message : String(err);
+                    this.log(`Focus.enable: ${detail}`);
+                    this.post({ type: 'focusTrackingFailed', message: `Track keyboard focus could not start: ${detail}` });
+                }
                 return;
 
             case 'layoutExpanded':
@@ -1670,10 +1682,15 @@ export class DevToolsPanel {
 
             case 'clearProperty':
                 if (!client) { return; }
-                await client.trySend('HotReload.clearProperty', {
-                    handle: message.handle,
-                    prop: message.name,
-                });
+                try {
+                    await client.send('HotReload.clearProperty', { handle: message.handle, prop: message.name });
+                } catch (err) {
+                    // A refused clear is reported under the row, like a refused write, instead of looking done.
+                    const detail = err instanceof Error ? err.message : String(err);
+                    this.log(`HotReload.clearProperty ${message.name}: ${detail}`);
+                    this.post({ type: 'setPropertyFailed', handle: message.handle, name: message.name,
+                        message: `Could not clear ${message.name}: ${detail}` });
+                }
                 await this.reloadIfSelected(message.handle);
                 return;
 

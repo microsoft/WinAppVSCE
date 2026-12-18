@@ -169,6 +169,7 @@ export type ExtensionToWebviewMessage =
     | { type: 'showComments' }
     | { type: 'togglePick' }
     | { type: 'pickStateChanged'; armed: boolean }
+    | { type: 'focusTrackingFailed'; message: string }
     | { type: 'treeInvalidated'; reason?: string }
     | { type: 'comments'; comments: CommentPayload[]; storeError?: string }
     | { type: 'previews'; previews: PreviewPayload[] }

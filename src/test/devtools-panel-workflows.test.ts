@@ -302,6 +302,30 @@ test('the app follows keyboard focus only while Track keyboard focus is on', asy
     assert.deepEqual(focusCalls(), ['Focus.enable', 'Focus.disable', 'select 0']);
 });
 
+test('a refused Clear value or Track keyboard focus says so instead of looking done', async t => {
+    const pid = 819950 + process.pid;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'HotReload.clearProperty': () => { throw Object.assign(new Error('Width is not settable here'), { code: -32005 }); },
+        'Focus.enable': () => { throw Object.assign(new Error('focus tracking is unavailable'), { code: -32005 }); },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready' });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+
+    panel.receive({ type: 'clearProperty', handle: 'h', name: 'Width' });
+    await until(() => panel.messages.some(m => m.type === 'setPropertyFailed'));
+    const failed = panel.messages.find(m => m.type === 'setPropertyFailed');
+    assert.match(failed?.type === 'setPropertyFailed' ? failed.message ?? '' : '', /Could not clear Width: Width is not settable here/);
+
+    panel.receive({ type: 'toggleFocusTracking', armed: true });
+    await until(() => panel.messages.some(m => m.type === 'focusTrackingFailed'));
+    // The panel did not start following focus, so turning the toggle on again tries again.
+    panel.receive({ type: 'toggleFocusTracking', armed: true });
+    await until(() => engine.received.filter(m => m.method === 'Focus.enable').length === 2);
+});
+
 test('expanding a truncated node fetches its children and surfaces subtree failures', async t => {
     const pid = 820000 + process.pid;
     let fail = false;

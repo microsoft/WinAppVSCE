@@ -4,6 +4,7 @@ import * as vm from 'node:vm';
 import { getDevToolsScript } from '../devtools/webview-script';
 import { getDevToolsStyles } from '../devtools/webview-styles';
 import { getDevToolsWebviewContent } from '../devtools/webview-content';
+import { getSharedControlStyles } from '../shared/webview-controls';
 
 const NONCE = 'test-nonce-0123456789';
 
@@ -33,6 +34,20 @@ test('styles are emitted inside a nonced style tag', () => {
     const styles = getDevToolsStyles(NONCE);
     assert.ok(styles.includes(`<style nonce="${NONCE}">`));
     assert.ok(styles.trimEnd().endsWith('</style>'));
+});
+
+// The manifest editor's .btn-sm:hover must still beat the shared .btn hover on a "btn btn-sm" button.
+test('shared button hovers weigh no more than a plain .btn:hover', () => {
+    const css = getSharedControlStyles({ primaryButtonSelectors: ['.btn'], secondaryButtonSelectors: ['.btn-secondary'] });
+    const hovers = (css.match(/[^{}]*:hover[^{}]*(?=\{)/g) ?? [])
+        .flatMap(group => group.split(',')).map(selector => selector.trim())
+        .filter(selector => /^\.btn(-secondary)?:hover/.test(selector));
+    assert.ok(hovers.length >= 2, css);
+    for (const selector of hovers) {
+        // Class and pseudo-class count outside :where(), which adds nothing.
+        const weight = (selector.replace(/:where\([^)]*\)+/g, '').match(/[.:][\w-]/g) ?? []).length;
+        assert.equal(weight, 2, selector);
+    }
 });
 
 test('html shell locks down content with a nonce-based CSP', () => {

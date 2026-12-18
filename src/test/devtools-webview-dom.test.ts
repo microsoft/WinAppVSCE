@@ -1713,6 +1713,18 @@ test('focus tracking is off until asked for, then follows the app', async () => 
     );
 });
 
+test('focus tracking the app refused turns the toggle back off and says why', async () => {
+    const h = loadPanel();
+    const toggle = h.doc.getElementById('btn-focus')!;
+    toggle.dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true }));
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+    h.send({ type: 'focusTrackingFailed', message: 'Track keyboard focus could not start: focus tracking is unavailable' } as ExtensionToWebviewMessage);
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+    assert.match(h.doc.getElementById('status')?.textContent ?? '', /could not start: focus tracking is unavailable/);
+    h.send({ type: 'focusChanged', handle: '117441013', label: 'Button' });
+    assert.ok(h.doc.getElementById('focus-notice')?.className.includes('hidden'), 'no focus is followed');
+});
+
 test('disconnect status is surfaced to the user', async () => {
     const h = loadPanel();    h.send({
         type: 'status',
