@@ -2071,6 +2071,25 @@ test('resolving the comment being edited closes its box instead of saving over a
     assert.ok(!h.posted.some(m => m.type === 'addComment'));
 });
 
+test('a comment store that cannot be read keeps the comment being edited and its text', async () => {
+    const h = loadPanel();
+    const comment = { id: 'first', text: 'one', status: 'open', handle: '234881525' };
+    h.send({ type: 'comments', comments: [comment] } as unknown as ExtensionToWebviewMessage);
+    await showEditable(h);
+    (h.doc.querySelector('#props-header button[aria-label="Edit comment"]') as HTMLButtonElement).click();
+    const box = () => h.doc.querySelector('#props-header .comment-box-text') as HTMLTextAreaElement | null;
+    box()!.value = 'one, edited';
+    box()!.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
+
+    // A failed read (merge conflict markers, a write in progress) arrives as an empty list plus the error.
+    h.send({ type: 'comments', comments: [], storeError: 'UI comments store is corrupt (invalid JSON).' } as unknown as ExtensionToWebviewMessage);
+    assert.equal(box()?.value, 'one, edited', 'the draft stays open');
+    assert.doesNotMatch(h.doc.getElementById('status')?.textContent ?? '', /was resolved or deleted/);
+
+    h.send({ type: 'comments', comments: [comment] } as unknown as ExtensionToWebviewMessage);
+    assert.equal(box()?.value, 'one, edited', 'and survives the next good read');
+});
+
 test('an unsaved comment comes back with its element, and Esc discards it', async () => {
     const h = loadPanel();
     await showEditable(h);

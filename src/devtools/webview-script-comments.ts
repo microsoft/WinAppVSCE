@@ -270,9 +270,10 @@ export const COMMENTS_FRAGMENT = `
         return !!shown && shown.handle === handle && !(shown.source && shown.source.file);
     }
 
-    /** Whether the comment a box was opened to edit has since been resolved or deleted. */
+    /** Whether the comment a box was opened to edit has since been resolved or deleted. An unreadable store proves neither. */
     function commentBoxOrphaned(box) {
-        return !!box && !!box.id && !state.comments.some(function (c) { return c.id === box.id && c.status === 'open'; });
+        if (!box || !box.id || state.commentStoreError) { return false; }
+        return !state.comments.some(function (c) { return c.id === box.id && c.status === 'open'; });
     }
 
     function openCommentBox(handle) {

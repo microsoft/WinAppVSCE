@@ -14,23 +14,15 @@ import {
     teardown,
     type VSCodeTestContext,
 } from './helpers';
-import { ensureFixtureAppBuilt, createDevToolsWorkspace, cliSupportsDevTools, FIXTURE_APP_DIR } from './devtools-fixture';
+import { ensureFixtureAppBuilt, createDevToolsWorkspace, cliSupportsDevTools, panelProcessId, isProcessRunning, unregisterFixture, FIXTURE_APP_DIR } from './devtools-fixture';
 import { RUN_EXIT_GRACE_MS } from '../../process-tree';
 
 test.describe.configure({ mode: 'serial' });
 
 let ctx: VSCodeTestContext | undefined;
 let launchFailure: string | undefined;
-
-function cliPath(): string {
-    return path.resolve(__dirname, '..', '..', '..', 'bin', process.arch === 'arm64' ? 'win-arm64' : 'win-x64', 'winapp.exe');
-}
-
-function fixtureProcessId(): number | undefined {
-    const result = spawnSync(cliPath(), ['devtools', 'list', '--include-available', '--json'], { encoding: 'utf-8', timeout: 60_000 });
-    const apps = (JSON.parse(result.stdout || '{}').apps ?? []) as { processId?: number; processName?: string }[];
-    return apps.find(app => app.processName === 'SmokeFixture')?.processId;
-}
+/** The app this spec launched; cleanup touches no other SmokeFixture. */
+let launched: number | undefined;
 
 /** Ends the app the way a XAML crash does: exit code 0xC000027B. */
 function crashFixture(processId: number): void {
@@ -43,11 +35,13 @@ function crashFixture(processId: number): void {
 
 const devToolsTab = () => ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' });
 
-async function launchAndWaitForPanel(): Promise<void> {
+async function launchAndWaitForPanel(): Promise<number> {
     await ctx!.page.keyboard.press('F5');
     const frame = await getWebviewFrameWaitingFor(ctx!.page, '#tree-viewport', 240_000);
     await dismissLateStartupDialogs(ctx!.page);
     await expect(frame.locator('.tree-row').first()).toBeVisible({ timeout: 120_000 });
+    launched = await panelProcessId(ctx!.page);
+    return launched;
 }
 
 test.beforeAll(async () => {
@@ -62,19 +56,19 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-    test.setTimeout(RUN_EXIT_GRACE_MS + 30_000);
+    test.setTimeout(RUN_EXIT_GRACE_MS + 150_000);
     if (!ctx) { return; }
-    const running = fixtureProcessId();
-    if (running) { try { process.kill(running); } catch { /* already gone */ } }
+    if (launched && isProcessRunning(launched)) { try { process.kill(launched); } catch { /* already gone */ } }
     await ctx.page.waitForTimeout(RUN_EXIT_GRACE_MS + 1_000);
     await teardown(ctx);
+    // This spec runs with unregister-on-exit off, so nothing else removes the registration.
+    unregisterFixture();
 });
 
 test('when the app crashes, VS Code says so with its exit code @winui-app', async () => {
     test.setTimeout(400_000);
     if (launchFailure) { test.skip(true, `DevTools E2E skipped: ${launchFailure}`); }
-    await launchAndWaitForPanel();
-    crashFixture(fixtureProcessId()!);
+    crashFixture(await launchAndWaitForPanel());
     await expect(devToolsTab()).toHaveCount(0, { timeout: 60_000 });
     await expect(ctx!.page.locator('.notification-toast', { hasText: 'The app exited unexpectedly (exit code 0xC000027B)' }))
         .toBeVisible({ timeout: 30_000 });
@@ -83,12 +77,12 @@ test('when the app crashes, VS Code says so with its exit code @winui-app', asyn
 test('after Restart Extension Host the app stops with it, its dead tab closes, and F5 opens one panel @winui-app', async () => {
     test.setTimeout(500_000);
     if (launchFailure) { test.skip(true, `DevTools E2E skipped: ${launchFailure}`); }
-    await launchAndWaitForPanel();
+    const first = await launchAndWaitForPanel();
     await runCommand(ctx!.page, 'Developer: Restart Extension Host');
     const confirm = ctx!.page.locator('.monaco-dialog-box').getByRole('button', { name: 'Restart Anyway' });
     if (await confirm.isVisible({ timeout: 5_000 }).catch(() => false)) { await confirm.click(); }
     // Apps the window launched end with its extension host, as a debugged app ends with its session.
-    await expect.poll(() => fixtureProcessId(), { timeout: 60_000 }).toBeUndefined();
+    await expect.poll(() => isProcessRunning(first), { timeout: 60_000 }).toBe(false);
     await expect(devToolsTab(), 'no dead tab is left behind').toHaveCount(0, { timeout: 60_000 });
     await ctx!.page.keyboard.press('F5');
     await expect(async () => {
@@ -96,4 +90,5 @@ test('after Restart Extension Host the app stops with it, its dead tab closes, a
         await expect(frame.locator('.tree-row').first()).toBeVisible({ timeout: 60_000 });
     }).toPass({ timeout: 400_000 });
     await expect(devToolsTab()).toHaveCount(1);
+    launched = await panelProcessId(ctx!.page);
 });

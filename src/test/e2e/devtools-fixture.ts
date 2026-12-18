@@ -5,6 +5,7 @@
  */
 
 import { spawnSync } from 'child_process';
+import type { Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -176,4 +177,21 @@ export function createDevToolsWorkspace(input: string, options: { headless?: boo
     );
 
     return tmpDir;
+}
+
+/** The PID of the app this test launched, from its panel's tab title, so cleanup never stops another SmokeFixture. */
+export async function panelProcessId(page: Page): Promise<number> {
+    const label = await page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' }).first().textContent({ timeout: 60_000 }) ?? '';
+    const processId = Number(/\(PID (\d+)\)/.exec(label)?.[1]);
+    if (!(processId > 0)) { throw new Error(`The DevTools tab title names no PID: "${label}"`); }
+    return processId;
+}
+
+export function isProcessRunning(processId: number): boolean {
+    try { process.kill(processId, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
+/** Removes the fixture's development registration, which a run with unregister-on-exit off leaves behind. */
+export function unregisterFixture(): void {
+    spawnSync(cliPath(), ['unregister', path.join(FIXTURE_APP_DIR, 'SmokeFixture.csproj')], { encoding: 'utf-8', timeout: 120_000 });
 }

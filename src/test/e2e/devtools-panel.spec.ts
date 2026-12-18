@@ -21,6 +21,8 @@ import {
     createDevToolsWorkspace,
     cliSupportsDevTools,
     readOverlayState,
+    panelProcessId,
+    isProcessRunning,
     FIXTURE_APP_DIR,
     type OverlayState,
 } from './devtools-fixture';
@@ -41,26 +43,6 @@ const TREE_VIEWPORT = '#tree-viewport';
 function devToolsCliPath(): string {
     const arch = process.arch === 'arm64' ? 'win-arm64' : 'win-x64';
     return path.resolve(__dirname, '..', '..', '..', 'bin', arch, 'winapp.exe');
-}
-
-function fixtureProcessId(): number {
-    const result = spawnSync(
-        devToolsCliPath(),
-        ['devtools', 'list', '--include-available', '--json'],
-        { encoding: 'utf-8', timeout: 60_000 },
-    );
-    expect(result.status, result.stderr).toBe(0);
-    const parsed = JSON.parse(result.stdout) as {
-        apps?: { processId?: number; processName?: string }[];
-    };
-    const app = parsed.apps?.find(candidate => candidate.processName === 'SmokeFixture');
-    expect(app?.processId).toBeTruthy();
-    return app!.processId!;
-}
-
-function fixtureRunning(): boolean {
-    const result = spawnSync('tasklist', ['/FI', 'IMAGENAME eq SmokeFixture.exe', '/NH'], { encoding: 'utf-8', timeout: 30_000 });
-    return /SmokeFixture\.exe/i.test(result.stdout ?? '');
 }
 
 function readNativeWindowOpen(): boolean {
@@ -435,7 +417,7 @@ test('VS Code registers as the exclusive external inspector @winui-app', async (
     const frame = await devToolsFrame();
     await expect(frame.locator(TREE_VIEWPORT)).toBeVisible();
 
-    const client = await DevToolsClient.connect(fixtureProcessId());
+    const client = await DevToolsClient.connect(await panelProcessId(ctx!.page));
     try {
         expect(client.supports('Inspector.registerExternal')).toBe(true);
         await expect(client.send('Window.open', {})).rejects.toMatchObject({
@@ -1130,9 +1112,10 @@ test('after the panel is closed, the app toolbar opens it in VS Code, not the na
 test('after Reload Window the app stops and its panel closes, and F5 brings both back @winui-app', async () => {
     test.setTimeout(420_000);
     await devToolsFrame();
+    const launched = await panelProcessId(ctx!.page);
     await runCommand(ctx!.page, 'Developer: Reload Window');
     const tab = ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' });
-    await expect.poll(() => fixtureRunning(), { timeout: 60_000 }).toBe(false);
+    await expect.poll(() => isProcessRunning(launched), { timeout: 60_000 }).toBe(false);
     await expect(tab).toHaveCount(0, { timeout: 60_000 });
     await ctx!.page.keyboard.press('F5');
     const frame = await devToolsFrame(240_000);
@@ -1147,6 +1130,6 @@ test('closing the app closes its DevTools panel @winui-app', async () => {
     await devToolsFrame();
     const tab = ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' });
     await expect(tab).toHaveCount(1);
-    process.kill(fixtureProcessId());
+    process.kill(await panelProcessId(ctx!.page));
     await expect(tab).toHaveCount(0, { timeout: 60_000 });
 });
