@@ -168,6 +168,12 @@ describe('package.json contributions', () => {
 		assert.equal(xml.aliases, undefined);
 	});
 
+	// The panel stays the active editor after focus moves to the terminal, where Ctrl+Shift+C copies.
+	it('leaves Ctrl+Shift+C to the terminal when it has focus', () => {
+		const pick = manifest.contributes.keybindings.find((entry: { command: string }) => entry.command === 'winapp.devToolsTogglePick');
+		assert.match(pick.when, /!terminalFocus/);
+	});
+
 	it('activates for the debug flows that have no launch.json yet', () => {
 		const activationEvents: string[] = manifest.activationEvents;
 		// guessDebugger() fires onDebugInitialConfigurations before asking any
