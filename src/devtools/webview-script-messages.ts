@@ -9,22 +9,28 @@ export const MESSAGES_FRAGMENT = `
     // Restarting or disabling the extension can leave this tab behind: an old extension host may still post to it,
     // but nothing receives what it sends. Only a reply to its own ping proves the extension still hears it.
     const HOST_SILENCE_MS = 10000;
-    let lastPong = Date.now();
+    // Timed from the oldest unanswered ping, so a stall in this page (which sends none) is not the host's silence.
+    let waitingSince = 0;
     let hostLost = false;
     setInterval(function () {
+        if (!waitingSince) { waitingSince = Date.now(); }
         vscode.postMessage({ type: 'ping' });
-        if (hostLost || Date.now() - lastPong < HOST_SILENCE_MS) { return; }
-        hostLost = true;
-        window.dispatchEvent(new MessageEvent('message', { data: { type: 'status', local: true, status: {
-            state: 'disconnected',
-            message: 'The WinApp extension stopped (it was restarted or disabled). Close this tab, then run WinApp: Show DevTools Panel.',
-        } } }));
+        if (hostLost || Date.now() - waitingSince < HOST_SILENCE_MS) { return; }
+        // A pong queued behind this tick, after a stall, still counts.
+        setTimeout(function () {
+            if (hostLost || !waitingSince || Date.now() - waitingSince < HOST_SILENCE_MS) { return; }
+            hostLost = true;
+            window.dispatchEvent(new MessageEvent('message', { data: { type: 'status', local: true, status: {
+                state: 'disconnected',
+                message: 'The WinApp extension stopped (it was restarted or disabled). Close this tab, then run WinApp: Show DevTools Panel.',
+            } } }));
+        }, 500);
     }, 2000);
 
     window.addEventListener('message', function (event) {
         const message = event.data;
         if (message.type === 'pong') {
-            lastPong = Date.now();
+            waitingSince = 0;
             // The extension answers again (a long pause, not a restart): start over with it.
             if (hostLost) { hostLost = false; setStatus(''); vscode.postMessage({ type: 'ready', authored: state.authored }); }
         }

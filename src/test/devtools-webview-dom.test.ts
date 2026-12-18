@@ -647,9 +647,10 @@ test('a tab the extension stopped answering says so and disables itself, then re
     const h = loadPanel();
     t.after(() => h.dom.window.close());
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    await new Promise(resolve => setTimeout(resolve, 2300));
     const realNow = h.dom.window.Date.now;
     h.dom.window.Date.now = () => realNow() + 60_000;
-    await new Promise(resolve => setTimeout(resolve, 2300));
+    await new Promise(resolve => setTimeout(resolve, 2800));
     const status = h.doc.getElementById('status')!;
     assert.match(status.textContent ?? '', /WinApp extension stopped/);
     assert.equal((h.doc.getElementById('btn-pick') as HTMLButtonElement).disabled, true);
@@ -662,6 +663,22 @@ test('a tab the extension stopped answering says so and disables itself, then re
     h.send({ type: 'pong' });
     assert.ok(h.posted.some(m => m.type === 'ready'), 'asks the extension to send everything again');
     assert.ok(status.className.includes('hidden'));
+});
+
+test('a stall in the tab itself is not taken for a silent extension, so nothing is reloaded', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    await new Promise(resolve => setTimeout(resolve, 2300));
+    // The page froze for a minute with a ping out; its pong is queued just behind the tick it wakes to.
+    const realNow = h.dom.window.Date.now;
+    h.dom.window.Date.now = () => realNow() + 60_000;
+    h.posted.length = 0;
+    while (!h.posted.some(m => m.type === 'ping')) { await new Promise(resolve => setTimeout(resolve, 20)); }
+    h.send({ type: 'pong' });
+    await new Promise(resolve => setTimeout(resolve, 800));
+    assert.doesNotMatch(h.doc.getElementById('status')!.textContent ?? '', /WinApp extension stopped/);
+    assert.ok(!h.posted.some(m => m.type === 'ready'), 'no reload that would collapse what the user has open');
 });
 
 test('a broken binding is marked on its collapsed row', async t => {
