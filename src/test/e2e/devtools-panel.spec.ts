@@ -483,11 +483,19 @@ test('enum dropdowns list every member the engine sends, and picking one changes
         await row.getByRole('combobox', { name: prop, exact: true }).press('Escape');
     }
     const row = await openProperty(frame, 'FixtureResourceLabel', 'FlowDirection');
-    await row.getByRole('combobox', { name: 'FlowDirection', exact: true }).click();
-    await row.getByRole('option', { name: 'RightToLeft', exact: true }).click();
-    await expect.poll(() => liveValue('FixtureResourceLabel', 'FlowDirection'), { timeout: 30_000 }).toBe('RightToLeft');
-    await row.getByRole('button', { name: 'Restore original value of FlowDirection' }).click();
-    await expect.poll(() => liveValue('FixtureResourceLabel', 'FlowDirection'), { timeout: 30_000 }).toBe('LeftToRight');
+    try {
+        await row.getByRole('combobox', { name: 'FlowDirection', exact: true }).click();
+        await row.getByRole('option', { name: 'RightToLeft', exact: true }).click();
+        await expect.poll(() => liveValue('FixtureResourceLabel', 'FlowDirection'), { timeout: 30_000 }).toBe('RightToLeft');
+        await row.getByRole('button', { name: 'Restore original value of FlowDirection' }).click();
+        await expect.poll(() => liveValue('FixtureResourceLabel', 'FlowDirection'), { timeout: 30_000 }).toBe('LeftToRight');
+    } finally {
+        // A failure part way must not leave the shared app mirrored for the tests after this one.
+        if (liveValue('FixtureResourceLabel', 'FlowDirection') !== 'LeftToRight') {
+            spawnSync(devToolsCliPath(), ['devtools', 'set-property', 'FixtureResourceLabel', 'FlowDirection', 'LeftToRight',
+                '-a', 'SmokeFixture'], { encoding: 'utf8' });
+        }
+    }
 });
 
 test('assigning a resource key changes the app, and Restore original puts it back @winui-app', async () => {
