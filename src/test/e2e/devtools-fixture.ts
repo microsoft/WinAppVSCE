@@ -100,7 +100,8 @@ function findBuildOutput(): string | undefined {
             continue;
         }
         for (const entry of entries) {
-            if (entry.isFile() && entry.name === FIXTURE_EXE) {
+            // Only this machine's RID: the extension's CLI cannot inject into another architecture's build.
+            if (entry.isFile() && entry.name === FIXTURE_EXE && path.basename(dir) === FIXTURE_RID) {
                 return dir;
             }
             // AppX is the CLI's staged copy of the build output, not the output itself.
@@ -189,6 +190,27 @@ export async function panelProcessId(page: Page): Promise<number> {
 
 export function isProcessRunning(processId: number): boolean {
     try { process.kill(processId, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+
+/**
+ * Drives the fixture app, including its DevTools toolbar, through UI Automation as a user clicking would.
+ * Tries every app window, since `-a` picks the foreground one, and retries while the toolbar is rebuilt.
+ */
+export async function invokeInApp(automationId: string, action?: string, timeoutMs = 30_000): Promise<void> {
+    const ui = (...args: string[]) => spawnSync(cliPath(), ['ui', ...args], { encoding: 'utf-8', timeout: 60_000 });
+    const deadline = Date.now() + timeoutMs;
+    let last = '';
+    do {
+        let windows: { hwnd: number }[] = [];
+        try { windows = JSON.parse(ui('list-windows', '-a', 'SmokeFixture', '--json').stdout || '[]'); } catch { /* app not up yet */ }
+        for (const { hwnd } of windows) {
+            const result = ui('invoke', automationId, '-w', String(hwnd), ...(action ? ['--action', action] : []));
+            if (result.status === 0) { return; }
+            last = (result.stdout ?? '') + (result.stderr ?? '');
+        }
+        await new Promise(resolve => setTimeout(resolve, 1_000));
+    } while (Date.now() < deadline);
+    throw new Error(`ui invoke ${automationId} failed in every SmokeFixture window: ${last}\nOverlay state: ${JSON.stringify(readOverlayState())}`);
 }
 
 /** Removes the fixture's development registration, which a run with unregister-on-exit off leaves behind. */

@@ -19,6 +19,7 @@ import {
     createDevToolsWorkspace,
     cliSupportsDevTools,
     readOverlayState,
+    invokeInApp,
 } from './devtools-fixture';
 import { RUN_EXIT_GRACE_MS } from '../../process-tree';
 
@@ -48,13 +49,6 @@ test.afterAll(async () => {
     await teardown(ctx);
 });
 
-function cli(...args: string[]): void {
-    const arch = process.arch === 'arm64' ? 'win-arm64' : 'win-x64';
-    const exe = path.resolve(__dirname, '..', '..', '..', 'bin', arch, 'winapp.exe');
-    const result = spawnSync(exe, [...args, '-a', 'SmokeFixture'], { encoding: 'utf-8', timeout: 60_000 });
-    expect(result.status, result.stdout + result.stderr).toBe(0);
-}
-
 test('a headless launch opens no panel; opened, it explains what is off until the toolbar is shown @winui-app', async () => {
     test.setTimeout(300_000);
     if (launchFailure) { test.skip(true, `DevTools E2E skipped: ${launchFailure}`); }
@@ -83,7 +77,7 @@ test('after a headless launch, the toolbar\'s Open DevTools opens the panel in V
     await tab.hover();
     await tab.locator('.tab-actions .action-label').first().click();
     await expect(tab).toHaveCount(0, { timeout: 30_000 });
-    cli('ui', 'invoke', 'DevToolsToolbarOpenWindow');
+    await invokeInApp('DevToolsToolbarOpenWindow');
     await expect(tab).toHaveCount(1, { timeout: 60_000 });
     const result = spawnSync(path.resolve(__dirname, '..', '..', '..', 'bin', process.arch === 'arm64' ? 'win-arm64' : 'win-x64', 'winapp.exe'),
         ['devtools', 'call', 'Window.getState', '-a', 'SmokeFixture', '--json'], { encoding: 'utf-8', timeout: 60_000 });

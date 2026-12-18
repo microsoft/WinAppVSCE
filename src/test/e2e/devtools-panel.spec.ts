@@ -23,6 +23,7 @@ import {
     readOverlayState,
     panelProcessId,
     isProcessRunning,
+    invokeInApp,
     FIXTURE_APP_DIR,
     type OverlayState,
 } from './devtools-fixture';
@@ -198,7 +199,7 @@ test('moving focus in the app boxes nothing while Track keyboard focus is off @w
 
     // Clicking in the app moves keyboard focus, which the engine boxes while the panel follows focus.
     // FixtureButton focuses the TextBox from inside the app, since this window may be in the background.
-    invokeInApp('FixtureButton');
+    await invokeInApp('FixtureButton');
     await new Promise(resolve => setTimeout(resolve, 2_000));
     expect(readOverlayState()?.highlightHandle).toBe(NO_HIGHLIGHT);
 });
@@ -627,14 +628,6 @@ test('References lists an accessibility label link both ways @winui-app', async 
     await openProperty(frame, 'FixtureHeading', 'Text');
     await expect(refs).toContainText('TextBox #FixtureTwoWayBox \u2192 this (LabeledBy)', { timeout: 30_000 });
 });
-/** Drives the fixture app, including the DevTools toolbar in it, through UI Automation as a user clicking would. */
-function invokeInApp(automationId: string, action?: string): void {
-    const result = spawnSync(devToolsCliPath(),
-        ['ui', 'invoke', automationId, '-a', 'SmokeFixture', ...(action ? ['--action', action] : [])],
-        { encoding: 'utf-8', timeout: 60_000 });
-    expect(result.status, result.stdout + result.stderr).toBe(0);
-}
-
 async function selectRow(frame: Awaited<ReturnType<typeof devToolsFrame>>, name: string) {
     await frame.locator('#filter').fill(name);
     const row = frame.locator('.tree-row', { hasText: name }).first();
@@ -889,7 +882,7 @@ test('a live element refreshing every second keeps keyboard focus and leaves the
     const frame = await devToolsFrame();
     await frame.locator('#prop-filter').fill('');
     await selectRow(frame, 'FixtureLiveClock');
-    invokeInApp('FixtureClockToggle');
+    await invokeInApp('FixtureClockToggle');
     try {
         const text = frame.locator('.prow[data-prop="Text"] .pvalue');
         await expect(text).toHaveText(/^\d\d:\d\d:\d\d$/, { timeout: 15_000 });
@@ -907,7 +900,7 @@ test('a live element refreshing every second keeps keyboard focus and leaves the
         await ctx!.page.waitForTimeout(2_500);
         await expect(text).toBeFocused();
     } finally {
-        invokeInApp('FixtureClockToggle');
+        await invokeInApp('FixtureClockToggle');
     }
 });
 
@@ -970,14 +963,14 @@ test('navigating away from the selected element deselects it without an error @w
     await selectRow(frame, 'FixtureHeading');
     await frame.locator('#filter').fill('');
 
-    invokeInApp('NavDetails');
+    await invokeInApp('NavDetails');
     await expect(frame.locator('#props-viewport')).toContainText('Select an element', { timeout: 30_000 });
     await expect(frame.locator('.tree-row[aria-selected="true"]')).toHaveCount(0);
     await expect(frame.locator('#status')).not.toContainText(/not found|handle/i);
     await frame.locator('#filter').fill('DetailsHeading');
     await expect(frame.locator('.tree-row', { hasText: 'DetailsHeading' }).first()).toBeVisible({ timeout: 30_000 });
 
-    invokeInApp('NavigationViewBackButton');
+    await invokeInApp('NavigationViewBackButton');
     await frame.locator('#filter').fill('FixtureHeading');
     await expect(frame.locator('.tree-row', { hasText: 'FixtureHeading' }).first()).toBeVisible({ timeout: 30_000 });
     await frame.locator('#filter').fill('');
@@ -986,19 +979,19 @@ test('navigating away from the selected element deselects it without an error @w
 test('elements the app adds appear in the tree, and removing the selected one deselects it @winui-app', async () => {
     test.setTimeout(240_000);
     const frame = await devToolsFrame();
-    invokeInApp('NavDynamic');
+    await invokeInApp('NavDynamic');
     // Code-created elements aren't in any XAML file, so Just my XAML hides them, as in the CLI.
     const jmx = frame.locator('#btn-jmx');
     await jmx.click();
     await expect(jmx).toHaveAttribute('aria-pressed', 'false');
     try {
-        invokeInApp('AddItemButton');
-        invokeInApp('AddItemButton');
+        await invokeInApp('AddItemButton');
+        await invokeInApp('AddItemButton');
         await selectRow(frame, 'DynamicItem2');
         await frame.locator('#filter').fill('DynamicItem');
         await expect(frame.locator('.tree-row', { hasText: 'DynamicItem1' }).first()).toBeVisible({ timeout: 30_000 });
 
-        invokeInApp('RemoveItemButton');
+        await invokeInApp('RemoveItemButton');
         await expect(frame.locator('.tree-row', { hasText: 'DynamicItem2' })).toHaveCount(0, { timeout: 30_000 });
         await expect(frame.locator('#props-viewport')).toContainText('Select an element', { timeout: 30_000 });
         await expect(frame.locator('.tree-row', { hasText: 'DynamicItem1' }).first()).toBeVisible();
@@ -1006,7 +999,7 @@ test('elements the app adds appear in the tree, and removing the selected one de
     } finally {
         await frame.locator('#filter').fill('');
         await jmx.click();
-        invokeInApp('NavInspect');
+        await invokeInApp('NavInspect');
     }
 });
 
@@ -1069,8 +1062,8 @@ test('Restore original of a XAML value clears the changed marker @winui-app', as
 test('the window switcher shows a second window\u2019s tree @winui-app', async () => {
     test.setTimeout(180_000);
     const frame = await devToolsFrame();
-    invokeInApp('NavDynamic');
-    invokeInApp('SecondWindowButton');
+    await invokeInApp('NavDynamic');
+    await invokeInApp('SecondWindowButton');
     const picker = frame.locator('#surface .pdrop-btn[aria-label="Window"]');
     await expect(picker).toBeVisible({ timeout: 30_000 });
     const choose = async (title: string) => {
@@ -1087,7 +1080,7 @@ test('the window switcher shows a second window\u2019s tree @winui-app', async (
     await expect(frame.locator('#status')).not.toContainText(/couldn.t switch/);
     await choose('SmokeFixture');
     await expect(frame.locator('.tree-row', { hasText: 'RootFrame' }).first()).toBeVisible({ timeout: 30_000 });
-    invokeInApp('NavInspect');
+    await invokeInApp('NavInspect');
 });
 
 /** The toolbar's layout adorners as the engine reports them; `placed` means they are drawn on an element. */
@@ -1104,11 +1097,11 @@ test('the toolbar layout adorners draw on the element selected in the panel @win
     const frame = await devToolsFrame();
     await selectRow(frame, 'FixtureButton');
     // The engine draws them only around its own selection, so the panel's selection must be the app's.
-    invokeInApp('DevToolsToolbarLayout', 'toggle-on');
+    await invokeInApp('DevToolsToolbarLayout', 'toggle-on');
     try {
         await expect.poll(() => readLayout().placed, { timeout: 30_000 }).toBe(true);
     } finally {
-        invokeInApp('DevToolsToolbarLayout', 'toggle-off');
+        await invokeInApp('DevToolsToolbarLayout', 'toggle-off');
     }
 });
 
@@ -1123,7 +1116,7 @@ test('after the panel is closed, the app toolbar opens it in VS Code, not the na
     };
 
     await closePanel('first close');
-    invokeInApp('DevToolsToolbarOpenWindow');
+    await invokeInApp('DevToolsToolbarOpenWindow');
     await expect(tab).toHaveCount(1, { timeout: 60_000 });
     expect(readNativeWindowOpen()).toBe(false);
 
@@ -1132,8 +1125,8 @@ test('after the panel is closed, the app toolbar opens it in VS Code, not the na
     await runCommand(ctx!.page, 'WinApp: Show DevTools Panel');
     const frame = await devToolsFrame();
     await expect(frame.locator('.tree-row').first()).toBeVisible({ timeout: 60_000 });
-    invokeInApp('DevToolsToolbarComments', 'expand');
-    invokeInApp('DevToolsCommentsMenuOpenList');
+    await invokeInApp('DevToolsToolbarComments', 'expand');
+    await invokeInApp('DevToolsCommentsMenuOpenList');
     await expect(frame.locator('#comments-viewport')).toBeVisible({ timeout: 30_000 });
     expect(readNativeWindowOpen()).toBe(false);
     await frame.locator('#tab-tree').click();
