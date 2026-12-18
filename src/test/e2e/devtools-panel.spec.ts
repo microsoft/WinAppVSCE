@@ -467,6 +467,29 @@ async function chooseKind(row: ReturnType<Awaited<ReturnType<typeof devToolsFram
     await row.getByRole('option', { name: label, exact: true }).click();
 }
 
+// winappCli#1549 fixed blank enum dropdowns in the native window; the panel lists the engine's own members.
+test('enum dropdowns list every member the engine sends, and picking one changes the app @winui-app', async () => {
+    test.setTimeout(150_000);
+    const frame = await devToolsFrame();
+    const expected: Record<string, string[]> = {
+        TextDecorations: ['None', 'Underline', 'Strikethrough'],
+        FlowDirection: ['LeftToRight', 'RightToLeft'],
+        HorizontalTextAlignment: ['Center', 'Left', 'Start', 'Right', 'End', 'Justify', 'DetectFromContent'],
+    };
+    for (const [prop, members] of Object.entries(expected)) {
+        const row = await openProperty(frame, 'FixtureResourceLabel', prop);
+        await row.getByRole('combobox', { name: prop, exact: true }).click();
+        await expect(row.getByRole('option')).toHaveText(members);
+        await row.getByRole('combobox', { name: prop, exact: true }).press('Escape');
+    }
+    const row = await openProperty(frame, 'FixtureResourceLabel', 'FlowDirection');
+    await row.getByRole('combobox', { name: 'FlowDirection', exact: true }).click();
+    await row.getByRole('option', { name: 'RightToLeft', exact: true }).click();
+    await expect.poll(() => liveValue('FixtureResourceLabel', 'FlowDirection'), { timeout: 30_000 }).toBe('RightToLeft');
+    await row.getByRole('button', { name: 'Restore original value of FlowDirection' }).click();
+    await expect.poll(() => liveValue('FixtureResourceLabel', 'FlowDirection'), { timeout: 30_000 }).toBe('LeftToRight');
+});
+
 test('assigning a resource key changes the app, and Restore original puts it back @winui-app', async () => {
     const frame = await devToolsFrame();
     const row = await openProperty(frame, 'FixtureResourceLabel', 'Foreground');
