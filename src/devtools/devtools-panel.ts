@@ -1562,12 +1562,13 @@ export class DevToolsPanel {
                     if (client) { await stopFollowingFocus(client); }
                     return;
                 }
-                // The toggle stays on only once the engine has started following focus.
+                // On from the request, so a focus event sent before the reply counts; a refusal turns it back off.
+                this.focusTracking = true;
                 try {
                     if (!client) { throw new Error('the app is not connected'); }
                     await client.send('Focus.enable', {});
-                    this.focusTracking = true;
                 } catch (err) {
+                    this.focusTracking = false;
                     const detail = err instanceof Error ? err.message : String(err);
                     this.log(`Focus.enable: ${detail}`);
                     this.post({ type: 'focusTrackingFailed', message: `Track keyboard focus could not start: ${detail}` });
