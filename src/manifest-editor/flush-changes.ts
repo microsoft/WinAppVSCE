@@ -4,7 +4,7 @@
  * Kept free of `vscode` imports so the save path can be unit-tested directly.
  */
 
-import { parseManifest, applyFieldChange, updateExtensionField } from './manifest-parser';
+import { parseManifest, applyFieldChange, updateExtensionField, hideXmlNoise } from './manifest-parser';
 import { FlushedChange } from './manifest-types';
 
 export interface FlushResult {
@@ -43,9 +43,11 @@ export function applyFlushedChanges(text: string, changes: FlushedChange[]): Flu
     let result = text;
     for (const change of changes) {
         try {
-            result = change.kind === 'extField'
-                ? updateExtensionField(result, change.appIndex, change.extIndex, change.fieldPath, change.value, change.isTextContent)
-                : applyFieldChange(result, change.section, change.field, change.value, change.index);
+            // Hide per change: an earlier change may have just written new CDATA.
+            const noise = hideXmlNoise(result);
+            result = noise.restore(change.kind === 'extField'
+                ? updateExtensionField(noise.xml, change.appIndex, change.extIndex, change.fieldPath, change.value, change.isTextContent, change.elementPath)
+                : applyFieldChange(noise.xml, change.section, change.field, change.value, change.index));
         } catch {
             failed.push(describeChange(change));
         }

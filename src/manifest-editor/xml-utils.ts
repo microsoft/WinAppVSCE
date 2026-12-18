@@ -14,6 +14,7 @@ export const NS = {
     uap5: MANIFEST_NAMESPACES['uap5'],
     uap7: MANIFEST_NAMESPACES['uap7'],
     uap10: MANIFEST_NAMESPACES['uap10'],
+    uap13: MANIFEST_NAMESPACES['uap13'],
     rescap: MANIFEST_NAMESPACES['rescap'],
     desktop: MANIFEST_NAMESPACES['desktop'],
     desktop4: MANIFEST_NAMESPACES['desktop4'],
@@ -50,6 +51,60 @@ export function escapeXmlAttr(s: string): string {
 
 export function escapeXmlText(s: string): string {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// Opaque stand-ins for CDATA sections and comments while text-based edits run (private-use characters).
+const NOISE_OPEN = '\uE000';
+const NOISE_CLOSE = '\uE001';
+const CDATA_TOKEN = `${NOISE_OPEN}[0-9a-f]{8}C\\d+${NOISE_CLOSE}`;
+const CDATA_CONTENT = new RegExp(`^(\\s*)(?:<!\\[CDATA\\[[\\s\\S]*\\]\\]>|${CDATA_TOKEN}(?:\\s*${CDATA_TOKEN})*)(\\s*)$`);
+const NOISE_TOKEN = new RegExp(`${NOISE_OPEN}([0-9a-f]{8})[CM](\\d+)${NOISE_CLOSE}`, 'g');
+const NOISE_TERMINATORS: Record<string, string> = { '<?': '?>', '<![CDATA[': ']]>', '<!--': '-->' };
+
+/**
+ * Replaces CDATA sections and comments with placeholders (one per line, so line structure is kept)
+ * so regex-based edits can't match tag-like text inside them; restore() puts the originals back.
+ */
+export function hideXmlNoise(xml: string): { xml: string; restore: (edited: string) => string } {
+    const nonce = Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, '0');
+    const saved: string[] = [];
+    const placeholders = (section: string, kind: string): string => section.split(/(\r?\n)/).map((part, i) => {
+        if (i % 2 === 1 || part === '') { return part; }
+        saved.push(part);
+        return `${NOISE_OPEN}${nonce}${kind}${saved.length - 1}${NOISE_CLOSE}`;
+    }).join('');
+
+    // Linear scan: a terminator that is missing once is missing for every later opener too.
+    const opener = /<(?:\?|!\[CDATA\[|!--)/g;
+    const missing = new Set<string>();
+    let hidden = '';
+    let pos = 0;
+    for (let m = opener.exec(xml); m; m = opener.exec(xml)) {
+        const close = NOISE_TERMINATORS[m[0]];
+        const end = missing.has(close) ? -1 : xml.indexOf(close, m.index + m[0].length);
+        if (end < 0) { missing.add(close); continue; }
+        const sectionEnd = end + close.length;
+        const section = xml.slice(m.index, sectionEnd);
+        // Processing instructions are matched only so a "<!--" inside one isn't read as a comment.
+        hidden += xml.slice(pos, m.index) + (m[0] === '<?' ? section : placeholders(section, m[0] === '<!--' ? 'M' : 'C'));
+        pos = sectionEnd;
+        opener.lastIndex = sectionEnd;
+    }
+    hidden += xml.slice(pos);
+
+    const restore = (edited: string): string => edited.replace(NOISE_TOKEN, (token, tokenNonce: string, index: string) =>
+        tokenNonce === nonce && Number(index) < saved.length ? saved[Number(index)] : token);
+    return { xml: hidden, restore };
+}
+
+/**
+ * Encode new element text, keeping the CDATA wrapper when the previous content was CDATA.
+ * A literal "]]>" is split across two sections so the CDATA stays well-formed.
+ */
+export function encodeElementText(previousInner: string, value: string): string {
+    const cdata = CDATA_CONTENT.exec(previousInner);
+    if (!cdata) { return escapeXmlText(value); }
+    return `${cdata[1]}<![CDATA[${value.split(']]>').join(']]]]><![CDATA[>')}]]>${cdata[2]}`;
 }
 
 /** Replace an XML attribute value in-place. Returns `null` if the element or attribute is not found. */
@@ -120,15 +175,14 @@ export function replaceElementText(xml: string, tagPattern: RegExp, newValue: st
     const match = tagPattern.exec(xml);
     if (!match) { return xml; }
 
-    // Escape XML-special characters in text content
-    const escaped = newValue.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     // match[0] is the full match including tags, match[1] is the opening tag, match[2] is the old text
-    return xml.substring(0, match.index) + match[1] + escaped + match[3] + xml.substring(match.index + match[0].length);
+    const encoded = encodeElementText(match[2], newValue);
+    return xml.substring(0, match.index) + match[1] + encoded + match[3] + xml.substring(match.index + match[0].length);
 }
 
 /** Find the bounds of a parent element by local name (handles optional namespace prefix). */
 export function findParentBounds(xml: string, localName: string): { openStart: number; contentStart: number; contentEnd: number; closeEnd: number } | null {
-    const openPattern = new RegExp(`<(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}\\b`);
+    const openPattern = new RegExp(`<(?:[\\w.-]+:)?${escapeRegex(localName)}\\b`);
     const openMatch = openPattern.exec(xml);
     if (!openMatch) { return null; }
     const openStart = openMatch.index;
@@ -137,12 +191,28 @@ export function findParentBounds(xml: string, localName: string): { openStart: n
     if (xml[gt - 1] === '/') { return null; } // self-closing
     const contentStart = gt + 1;
     // Find matching close tag
-    const closePattern = new RegExp(`</(?:[a-zA-Z0-9]+:)?${escapeRegex(localName)}\\s*>`);
+    const closePattern = new RegExp(`</(?:[\\w.-]+:)?${escapeRegex(localName)}\\s*>`);
     const closeMatch = closePattern.exec(xml.substring(contentStart));
     if (!closeMatch) { return null; }
     const contentEnd = contentStart + closeMatch.index;
     const closeEnd = contentEnd + closeMatch[0].length;
     return { openStart, contentStart, contentEnd, closeEnd };
+}
+
+/** Index of the ">" that ends the tag starting at `lt`, ignoring ">" inside quoted attribute values. */
+export function findTagEnd(xml: string, lt: number): number {
+    let quote = '';
+    for (let i = lt + 1; i < xml.length; i++) {
+        const c = xml[i];
+        if (quote) {
+            if (c === quote) { quote = ''; }
+        } else if (c === '"' || c === '\'') {
+            quote = c;
+        } else if (c === '>') {
+            return i;
+        }
+    }
+    return -1;
 }
 
 /** Find the start/end positions of direct child elements within an XML region. */
@@ -183,7 +253,7 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
 
         // This is an element opening tag
         const elemStart = lt;
-        const gt = xml.indexOf('>', lt);
+        const gt = findTagEnd(xml, lt);
         if (gt === -1) { break; }
 
         if (xml[gt - 1] === '/') {
@@ -215,6 +285,14 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
                 continue;
             }
 
+            // Processing instructions don't open or close an element
+            if (xml[nextLt + 1] === '?') {
+                const pe = xml.indexOf('?>', nextLt);
+                if (pe === -1) { break; }
+                pos = pe + 2;
+                continue;
+            }
+
             if (xml[nextLt + 1] === '/') {
                 depth--;
                 const closeGt = xml.indexOf('>', nextLt);
@@ -224,7 +302,7 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
                     elements.push({ start: elemStart, end: closeGt + 1 });
                 }
             } else {
-                const openGt = xml.indexOf('>', nextLt);
+                const openGt = findTagEnd(xml, nextLt);
                 if (openGt === -1) { break; }
                 if (xml[openGt - 1] === '/') {
                     // Self-closing nested element, doesn't change depth
@@ -240,8 +318,85 @@ export function findDirectChildElementBounds(xml: string, regionStart: number, r
     return elements;
 }
 
+/**
+ * Walk from the element at `root` through child-element indexes (comments, CDATA and PIs are
+ * not counted). Returns the bounds of the element at the end of `path`, or null if it is gone.
+ */
+export function findElementByPath(
+    xml: string, root: { start: number; end: number }, path: readonly number[],
+): { start: number; end: number } | null {
+    let current = root;
+    if (!Array.isArray(path)) { return null; }
+    for (const index of path) {
+        if (!Number.isInteger(index) || index < 0) { return null; }
+        const openEnd = findTagEnd(xml, current.start);
+        if (openEnd < 0 || openEnd >= current.end || xml[openEnd - 1] === '/') { return null; }
+        const closeStart = xml.lastIndexOf('</', current.end - 1);
+        if (closeStart <= openEnd) { return null; }
+        const children = findDirectChildElementBounds(xml, openEnd + 1, closeStart);
+        if (index >= children.length) { return null; }
+        current = children[index];
+    }
+    return current;
+}
+
+/** Locate the root <Package> start tag, ignoring comments, PIs, and ">" inside quoted values. */
+export function findPackageStartTag(xmlText: string): { nameEnd: number; end: number } | undefined {
+    const masked = xmlText.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, match => ' '.repeat(match.length));
+    const start = /<Package\b/.exec(masked);
+    if (!start) { return undefined; }
+    const close = findTagEnd(masked, start.index);
+    if (close < 0) { return undefined; }
+    return { nameEnd: start.index + start[0].length, end: masked[close - 1] === '/' ? close - 1 : close };
+}
+
+/** Attributes of the root <Package> tag, or undefined when the tag text isn't clean name="value" pairs. */
+function readPackageAttributes(xmlText: string): Map<string, string> | undefined {
+    const tag = findPackageStartTag(xmlText);
+    if (!tag) { return undefined; }
+    const inner = xmlText.substring(tag.nameEnd, tag.end);
+    const attributes = new Map<string, string>();
+    const attrRegex = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let leftover = inner;
+    for (let m = attrRegex.exec(inner); m; m = attrRegex.exec(inner)) {
+        if (attributes.has(m[1])) { return undefined; }
+        attributes.set(m[1], m[2] ?? m[3]);
+        leftover = leftover.replace(m[0], '');
+    }
+    return leftover.trim() === '' ? attributes : undefined;
+}
+
+/** Ensure a prefix is listed in the root Package tag's IgnorableNamespaces attribute. */
+export function ensureIgnorableNamespace(xmlText: string, prefix: string): string {
+    const tag = findPackageStartTag(xmlText);
+    if (!tag) { return xmlText; }
+    const m = /(\sIgnorableNamespaces\s*=\s*)(["'])([^"']*)\2/.exec(xmlText.substring(tag.nameEnd, tag.end));
+    if (!m) {
+        return xmlText.substring(0, tag.nameEnd) + ` IgnorableNamespaces="${prefix}"` + xmlText.substring(tag.nameEnd);
+    }
+    if (m[3].split(/\s+/).includes(prefix)) { return xmlText; }
+    const closeQuote = tag.nameEnd + m.index + m[0].length - 1;
+    return xmlText.substring(0, closeQuote) + (m[3].trim() ? ' ' : '') + prefix + xmlText.substring(closeQuote);
+}
+
 /** Ensure a namespace declaration is present on the Package element. */
 export function ensureNamespace(xmlText: string, prefix: string, uri: string): string {
+    const formatted = formatNamespaceDeclaration(xmlText, prefix, uri);
+    const before = readPackageAttributes(xmlText);
+    if (formatted === xmlText || !before) { return formatted; }
+
+    // The formatting heuristics are regex-based; keep them only if the tag gained exactly this attribute.
+    const after = readPackageAttributes(formatted);
+    const name = `xmlns:${prefix}`;
+    if (after && after.size === before.size + 1 && after.get(name) === uri
+        && Array.from(before).every(([key, value]) => after.get(key) === value)) {
+        return formatted;
+    }
+    const tag = findPackageStartTag(xmlText)!;
+    return xmlText.substring(0, tag.nameEnd) + ` ${name}="${uri}"` + xmlText.substring(tag.nameEnd);
+}
+
+function formatNamespaceDeclaration(xmlText: string, prefix: string, uri: string): string {
     const decl = `xmlns:${prefix}="${uri}"`;
     // Check for both double-quoted and single-quoted declarations
     if (xmlText.includes(`xmlns:${prefix}="${uri}"`) || xmlText.includes(`xmlns:${prefix}='${uri}'`)) {
@@ -408,6 +563,13 @@ export function getCapabilityElementInfo(capability: string): { elementName: str
         return { elementName: 'uap4:CustomCapability', ns: null, attrName: capability };
     }
     return { elementName: 'Capability', ns: NS.default, attrName: capability };
+}
+
+/** Rewrite generated `uap:` tags to the prefix the document binds to the uap namespace. */
+export function useDocumentUapPrefix(fragment: string, xmlText: string): string {
+    const match = new RegExp(`xmlns:([^\\s=:"'<>/]+)\\s*=\\s*(["'])${escapeRegex(NS.uap)}\\2`).exec(xmlText);
+    if (!match || match[1] === 'uap') { return fragment; }
+    return fragment.replace(/<(\/?)uap:/g, (_tag, slash: string) => `<${slash}${match[1]}:`);
 }
 
 /** Build the XML string for a new child element inside VisualElements. */

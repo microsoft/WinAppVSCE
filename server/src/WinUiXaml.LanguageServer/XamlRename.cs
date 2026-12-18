@@ -135,6 +135,7 @@ internal static class XamlRename
         if (kind == XamlRenameKind.Name && typeSystem is not null)
         {
             XamlLanguageServer.EnsureCompleteBindRename(doc, offset, name, typeSystem);
+            XamlLanguageServer.EnsureNoHostDependentElementName(doc, name, typeSystem);
         }
         if (kind == XamlRenameKind.Key)
         {
@@ -209,6 +210,61 @@ internal static class XamlRename
         SyntaxFacts.GetKeywordKind(value) == SyntaxKind.None &&
         !value.StartsWith('@');
 
+    /// <summary>True when renaming declaration to newName would change which element any classic ElementName binding resolves to.</summary>
+    private static bool ChangesElementNameResolution(
+        TextDocument doc, XamlElement declaration, string oldName, string newName, XamlTypeSystem typeSystem)
+    {
+        foreach (var reference in XamlLanguageServer.EnumerateElementNameReferences(doc, typeSystem))
+        {
+            // A shared template's host is unknown, so any element already named newName could capture or shadow it.
+            if (XamlSemanticFacts.FindHostDependentElementNameTemplate(doc, reference.Attribute, reference.Name, typeSystem) is not null)
+            {
+                if (reference.Name == newName ||
+                    (reference.Name == oldName &&
+                     XamlSemanticFacts.GetNameScopes(doc.Parsed.Root!, typeSystem).Any(scope => scope.Any(entry => entry.Name == newName))))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            var current = XamlSemanticFacts.FindElementNameBindingTarget(doc, reference.Attribute, reference.Name, typeSystem);
+
+            // A renamed reference must not be shadowed by newName, and a newName reference (even an unresolved one) must not be captured.
+            if ((reference.Name == oldName && ReferenceEquals(current, declaration) &&
+                 XamlSemanticFacts.FindElementNameBindingTarget(doc, reference.Attribute, newName, typeSystem) is { } other &&
+                 IsFoundFirst(doc, reference.Attribute, other, declaration, typeSystem)) ||
+                (reference.Name == newName &&
+                 IsFoundFirst(doc, reference.Attribute, declaration, current, typeSystem)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when an ElementName lookup from context reaches first's namescope before second's (or at all, when second is null).</summary>
+    private static bool IsFoundFirst(
+        TextDocument doc, XamlNode context, XamlElement first, XamlElement? second, XamlTypeSystem typeSystem)
+    {
+        foreach (var (_, element) in XamlSemanticFacts.EnumerateElementNameBindingTargets(doc, context, typeSystem, includeShadowed: true))
+        {
+            if (ReferenceEquals(element, first))
+            {
+                return true;
+            }
+
+            if (ReferenceEquals(element, second))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
     internal static void EnsureNoCollision(
         TextDocument doc, int offset, string newName, XamlRenameKind kind, XamlTypeSystem? typeSystem)
     {
@@ -231,6 +287,19 @@ internal static class XamlRename
                 {
                     throw new RenameValidationException(
                         $"The name '{newName}' already exists in the current name scope.");
+                }
+            }
+
+            if (occurrences?.FirstOrDefault(occurrence => occurrence.IsDeclaration) is { IsDeclaration: true } declared)
+            {
+                int start = doc.OffsetAt(declared.Range.Start);
+                var oldName = doc.Text.Substring(start, doc.OffsetAt(declared.Range.End) - start);
+                if (oldName != newName &&
+                    XamlSemanticFacts.FindElementNameBindingTarget(doc, doc.Parsed.FindNode(start), oldName, typeSystem) is { } declaration &&
+                    ChangesElementNameResolution(doc, declaration, oldName, newName, typeSystem))
+                {
+                    throw new RenameValidationException(
+                        $"Renaming to '{newName}' would change which element an ElementName binding refers to.");
                 }
             }
         }

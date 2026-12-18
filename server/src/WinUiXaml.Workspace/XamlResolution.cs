@@ -18,7 +18,8 @@ namespace WinUiXaml.Workspace
             ImmutableArray<string> unresolvedProjectReferences = default,
             string? generatorFailure = null,
             ImmutableHashSet<string>? projectPaths = null,
-            ImmutableHashSet<string>? generatorInputFiles = null)
+            ImmutableHashSet<string>? generatorInputFiles = null,
+            bool bindingDiagnosticsEnabled = false)
         {
             XamlPath = xamlPath;
             ProjectPath = projectPath;
@@ -29,6 +30,7 @@ namespace WinUiXaml.Workspace
             XamlFiles = xamlFiles;
             ApplicationDefinitionPath = applicationDefinitionPath;
             GeneratorFailure = generatorFailure;
+            BindingDiagnosticsEnabled = bindingDiagnosticsEnabled;
             ProjectPaths = projectPaths ?? ImmutableHashSet<string>.Empty;
             GeneratorInputFiles = generatorInputFiles ?? ImmutableHashSet<string>.Empty;
             UnresolvedProjectReferences = unresolvedProjectReferences.IsDefault
@@ -76,6 +78,9 @@ namespace WinUiXaml.Workspace
         /// <summary>Analyzer-config and AdditionalFiles inputs consumed by source generators.</summary>
         public ImmutableHashSet<string> GeneratorInputFiles { get; }
 
+        /// <summary>True when the project's WinUI compiler reports untyped-Binding AOT warnings (EnableBindingDiagnostics).</summary>
+        public bool BindingDiagnosticsEnabled { get; }
+
         /// <summary>Rebinds the document's in-memory <c>x:Class</c> against the same immutable project compilation. This avoids rebuilding project-wide XAML metadata for an XML-only edit.</summary>
         public XamlResolution WithClassName(string? className) =>
             new(
@@ -90,6 +95,7 @@ namespace WinUiXaml.Workspace
                 UnresolvedProjectReferences,
                 GeneratorFailure,
                 ProjectPaths,
-                GeneratorInputFiles);
+                GeneratorInputFiles,
+                BindingDiagnosticsEnabled);
     }
 }

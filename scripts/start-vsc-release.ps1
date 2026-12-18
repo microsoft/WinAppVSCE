@@ -1,33 +1,33 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    Automate the release process for the WinApp VS Code Extension
+    Prepare a release branch for the WinApp VS Code Extension
 .DESCRIPTION
-    This script automates the VS Code extension release workflow:
+    This script prepares a VS Code extension release locally:
     1. Verifies you are on the main branch with a clean working tree and latest changes
     2. Reads and optionally overrides the extension version from package.json
-    3. Creates and pushes a vsc-rel/v{version} branch to origin (triggers the VSC release pipeline)
-    4. Returns to main, bumps the patch version in package.json
-    5. Creates a PR to merge the version bump back into main
+    3. Creates the local vsc-rel/v{version} branch
+    4. Generates the CHANGELOG.md entry from PRs merged since the last published release and commits it
+
+    Nothing is pushed. Review and edit the generated notes, commit, then push the branch yourself
+    to start the release pipeline. Afterwards, run update-main-after-vsc-release.ps1.
 
     Prerequisites:
     - Git must be installed and authenticated with push access to origin
-    - GitHub CLI (gh) must be installed and authenticated (for PR creation)
+    - GitHub CLI (gh) must be installed and authenticated (for release notes)
 .PARAMETER SkipConfirmation
-    Skip the interactive confirmation prompt before creating the release branch
+    Skip the interactive confirmation prompts
 .PARAMETER DryRun
-    Show what would happen without making any changes (no branches created, no pushes, no PRs)
+    Show what would happen without making any changes (no branches, commits, or tags)
 .PARAMETER Version
     Override the VS Code extension version instead of reading from package.json.
     Must be Major.Minor.Patch format.
 .EXAMPLE
     .\scripts\start-vsc-release.ps1
 .EXAMPLE
-    .\scripts\start-vsc-release.ps1 -SkipConfirmation
-.EXAMPLE
     .\scripts\start-vsc-release.ps1 -DryRun
 .EXAMPLE
-    .\scripts\start-vsc-release.ps1 -Version 0.2.0
+    .\scripts\start-vsc-release.ps1 -Version 0.5.0
 #>
 
 param(
@@ -40,6 +40,8 @@ $ErrorActionPreference = "Stop"
 $ProjectRoot = $PSScriptRoot | Split-Path -Parent
 $VscPackageJsonPath = Join-Path $ProjectRoot "package.json"
 $VscPackageLockPath = Join-Path $ProjectRoot "package-lock.json"
+$ChangelogPath = Join-Path $ProjectRoot "CHANGELOG.md"
+$ChangelogScript = Join-Path $PSScriptRoot "changelog.mjs"
 
 # ─── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -68,19 +70,6 @@ function Invoke-GitOrDryRun {
         & git @Arguments
         if ($LASTEXITCODE -ne 0) {
             throw "git $($Arguments -join ' ') failed with exit code $LASTEXITCODE"
-        }
-    }
-}
-
-function Invoke-GhOrDryRun {
-    param([string]$Description, [string[]]$Arguments)
-    if ($DryRun) {
-        Write-Warn "[DRY RUN] gh $($Arguments -join ' ')"
-    } else {
-        Write-Info "gh $($Arguments -join ' ')"
-        & gh @Arguments
-        if ($LASTEXITCODE -ne 0) {
-            throw "gh $($Arguments -join ' ') failed with exit code $LASTEXITCODE"
         }
     }
 }
@@ -121,6 +110,9 @@ try {
     Write-Step "Pulling latest from origin/main..."
     Invoke-GitOrDryRun -Description "Fetch and pull latest" -Arguments @("pull", "--ff-only", "origin", "main")
     Write-Ok "Up to date with origin/main"
+    # Release notes start from the last published vsc-v tag.
+    git fetch origin --tags --quiet
+    if ($LASTEXITCODE -ne 0) { throw "Failed to fetch release tags from origin" }
 
     # 4. Determine the release version
     if ($Version) {
@@ -148,15 +140,7 @@ try {
         exit 1
     }
 
-    $versionParts = $releaseVersion -split '\.'
-    $major = [int]$versionParts[0]
-    $minor = [int]$versionParts[1]
-    $patch = [int]$versionParts[2]
-
     $releaseBranch = "vsc-rel/v$releaseVersion"
-    $nextPatch = $patch + 1
-    $nextVersion = "$major.$minor.$nextPatch"
-    $bumpBranch = "bump/vsc-v$nextVersion"
 
     # 5. Check that the release branch doesn't already exist
     Write-Step "Checking for existing release branch..."
@@ -177,33 +161,70 @@ try {
         Write-Error "Release branch '$releaseBranch' already exists on origin. Has this version already been released?"
         exit 1
     }
+    git rev-parse --quiet --verify "refs/heads/$releaseBranch" *> $null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Error "Local branch '$releaseBranch' already exists. Continue on it, or delete it to start over: git branch -D $releaseBranch"
+        exit 1
+    }
     Write-Ok "Branch '$releaseBranch' does not exist yet — good to go"
+
+    # 6. Find the previous published release; generated notes cover PRs merged since it
+    $previousVersion = & node $ChangelogScript previous-version
+    if ($LASTEXITCODE -ne 0) { throw "Could not read the previous release from CHANGELOG.md" }
+    $previousTag = "vsc-v$previousVersion"
+    git rev-parse --quiet --verify "refs/tags/$previousTag" *> $null
+    $tagPreviousRelease = $LASTEXITCODE -ne 0
+    if ($tagPreviousRelease) {
+        git fetch origin "vsc-rel/v$previousVersion" --quiet
+        if ($LASTEXITCODE -ne 0) { throw "Neither $previousTag nor vsc-rel/v$previousVersion exists on origin" }
+    }
 
     Confirm-Step "Is '$releaseVersion' the correct version to release?"
 
-    # 6. Confirm with user
+    # 7. Confirm with user
     Write-Host ""
-
     Write-Host "  VSC Extension Release Plan" -ForegroundColor White
     Write-Host "  ─────────────────────────────────────────────" -ForegroundColor White
     Write-Host "  Release version : $releaseVersion" -ForegroundColor White
-    Write-Host "  Release branch  : $releaseBranch" -ForegroundColor White
-    Write-Host "  Next dev version: $nextVersion" -ForegroundColor White
-    Write-Host "  Bump branch     : $bumpBranch" -ForegroundColor White
+    Write-Host "  Release branch  : $releaseBranch (local)" -ForegroundColor White
+    Write-Host "  Notes since     : $previousTag" -ForegroundColor White
     Write-Host "" -ForegroundColor White
     Write-Host "  Steps:" -ForegroundColor White
-    Write-Host "  1. Create & push '$releaseBranch'" -ForegroundColor White
-    Write-Host "  2. Bump version to $nextVersion on main" -ForegroundColor White
-    Write-Host "  3. Create PR to merge bump into main" -ForegroundColor White
+    if ($tagPreviousRelease) {
+        Write-Host "  0. Tag and push $previousTag at the vsc-rel/v$previousVersion release branch" -ForegroundColor White
+    }
+    Write-Host "  1. Create '$releaseBranch'" -ForegroundColor White
+    Write-Host "  2. Generate and commit the $releaseVersion CHANGELOG.md entry" -ForegroundColor White
+    Write-Host "  Nothing else is pushed; you review the notes and push the branch." -ForegroundColor White
     Write-Host "  ─────────────────────────────────────────────" -ForegroundColor White
 
     Confirm-Step "Does this release plan look correct? Proceed?"
 
-    # ─── Step 1: Create and push the release branch ─────────────────────────────
+    if ($tagPreviousRelease) {
+        Write-Step "Tagging previous release $previousTag..."
+        Invoke-GitOrDryRun -Description "Tag previous release" -Arguments @("tag", $previousTag, "FETCH_HEAD")
+        Invoke-GitOrDryRun -Description "Push previous release tag" -Arguments @("push", "origin", "refs/tags/$previousTag")
+    }
 
-    Write-Step "Step 1/3: Creating release branch '$releaseBranch'..."
+    # ─── Step 1: Create the release branch ──────────────────────────────────────
+
+    Write-Step "Step 1/2: Creating release branch '$releaseBranch'..."
     Invoke-GitOrDryRun -Description "Create release branch" -Arguments @("checkout", "-b", $releaseBranch)
-    Write-Ok "Local branch '$releaseBranch' created"
+
+    # ─── Step 2: Generate the release notes ─────────────────────────────────────
+    # Generate before any local commit: GitHub can only resolve commits already on origin.
+
+    Write-Step "Step 2/2: Generating CHANGELOG.md entry for $releaseVersion..."
+    if ($DryRun -and $tagPreviousRelease) {
+        Write-Warn "[DRY RUN] Skipping notes preview until $previousTag exists on origin"
+    } else {
+        $changelogArguments = @($ChangelogScript, "generate", "--version", $releaseVersion, "--previous-tag", $previousTag)
+        if ($DryRun) { $changelogArguments += "--dry-run" }
+        & node @changelogArguments
+        if ($LASTEXITCODE -ne 0) { throw "Changelog generation failed" }
+    }
+    Invoke-GitOrDryRun -Description "Stage release notes" -Arguments @("add", $ChangelogPath)
+    Invoke-GitOrDryRun -Description "Commit release notes" -Arguments @("commit", "-m", "Add generated $releaseVersion release notes to CHANGELOG.md")
 
     # If -Version was provided, update the package.json on the release branch
     if ($Version) {
@@ -229,94 +250,17 @@ try {
         Invoke-GitOrDryRun -Description "Commit version update" -Arguments @("commit", "-m", "Set VS Code extension version to $releaseVersion for release")
     }
 
-    Confirm-Step "Push '$releaseBranch' to origin? This will kick off the VSC release pipeline"
-
-    Invoke-GitOrDryRun -Description "Push release branch" -Arguments @("push", "-u", "origin", $releaseBranch)
-    Write-Ok "Release branch '$releaseBranch' pushed to origin"
-
-    # ─── Step 2: Go back to main and bump the version ───────────────────────────
-
-    Write-Step "Step 2/3: Bumping extension version to $nextVersion..."
-    Invoke-GitOrDryRun -Description "Switch back to main" -Arguments @("checkout", "main")
-
-    # Create the bump branch from main
-    Invoke-GitOrDryRun -Description "Create bump branch" -Arguments @("checkout", "-b", $bumpBranch)
-
-    # Update package.json
-    if ($DryRun) {
-        Write-Warn "[DRY RUN] Would update package.json: $releaseVersion -> $nextVersion"
-    } else {
-        $vscPackageJson = Get-Content $VscPackageJsonPath -Raw | ConvertFrom-Json
-        $vscPackageJson.version = $nextVersion
-        $updatedJson = $vscPackageJson | ConvertTo-Json -Depth 100
-        Set-Content -Path $VscPackageJsonPath -Value $updatedJson -NoNewline
-        Write-Info "Updated package.json: $releaseVersion -> $nextVersion"
-
-        # Update package-lock.json to keep it in sync
-        Push-Location $ProjectRoot
-        npm install --package-lock-only --ignore-scripts 2>&1 | Out-Null
-        Pop-Location
-        Write-Info "Updated package-lock.json to match version $nextVersion"
-    }
-
-    Invoke-GitOrDryRun -Description "Stage version bump" -Arguments @("add", $VscPackageJsonPath, $VscPackageLockPath)
-    Invoke-GitOrDryRun -Description "Commit version bump" -Arguments @("commit", "-m", "Bump VS Code extension version to $nextVersion for development")
-
-    Confirm-Step "Push version bump branch '$bumpBranch' to origin and create PR?"
-
-    Invoke-GitOrDryRun -Description "Push bump branch" -Arguments @("push", "-u", "origin", $bumpBranch)
-    Write-Ok "Bump branch '$bumpBranch' pushed to origin"
-
-    # ─── Step 3: Create a PR for the version bump ───────────────────────────────
-
-    Write-Step "Step 3/3: Creating pull request..."
-
-    $prTitle = "Bump VS Code extension version to $nextVersion for development"
-    $prBody  = "Auto-generated version bump after releasing VS Code extension v$releaseVersion.`n`nThis PR bumps the patch version in ``package.json`` from ``$releaseVersion`` to ``$nextVersion`` so that prerelease builds pick up the new version number."
-
-    $ghAvailable = Get-Command gh -ErrorAction SilentlyContinue
-    $prCreated = $false
-    if (-not $ghAvailable -and -not $DryRun) {
-        $encodedTitle = [System.Uri]::EscapeDataString($prTitle)
-        $encodedBody  = [System.Uri]::EscapeDataString($prBody)
-        $prUrl = "https://github.com/microsoft/WinAppVSCE/compare/main...$($bumpBranch)?expand=1&title=$encodedTitle&body=$encodedBody"
-        Write-Warn "GitHub CLI (gh) is not installed. Open this link to create the PR:"
-        Write-Host ""
-        Write-Host "    $prUrl" -ForegroundColor Yellow
-        Write-Host ""
-    } else {
-        Invoke-GhOrDryRun -Description "Create pull request" -Arguments @(
-            "pr", "create",
-            "--base", "main",
-            "--head", $bumpBranch,
-            "--title", $prTitle,
-            "--body", $prBody
-        )
-        $prCreated = $true
-        Write-Ok "Pull request created"
-    }
-
     # ─── Done ───────────────────────────────────────────────────────────────────
 
-    Invoke-GitOrDryRun -Description "Switch back to main" -Arguments @("checkout", "main")
-
     Write-Host ""
-    Write-Host "  VSC Extension release started!" -ForegroundColor Green
+    Write-Host "  Release branch '$releaseBranch' is ready locally (not pushed)." -ForegroundColor Green
     Write-Host "  ─────────────────────────────────────────────" -ForegroundColor Green
-    Write-Host "  • Release branch '$releaseBranch' pushed" -ForegroundColor Green
-    if ($prCreated) {
-        Write-Host "  • Version bump PR created for $nextVersion" -ForegroundColor Green
-    } else {
-        Write-Host "  • Version bump branch '$bumpBranch' pushed (create PR manually)" -ForegroundColor Green
-    }
-    Write-Host "" -ForegroundColor Green
     Write-Host "  Next steps:" -ForegroundColor Green
-    Write-Host "  1. Monitor the VSC release pipeline" -ForegroundColor Green
-    if ($prCreated) {
-        Write-Host "  2. Review & merge the version bump PR" -ForegroundColor Green
-    } else {
-        Write-Host "  2. Create & merge the version bump PR using the link above" -ForegroundColor Green
-    }
+    Write-Host "  1. Edit the $releaseVersion entry in CHANGELOG.md into customer-facing notes" -ForegroundColor Green
+    Write-Host "  2. Check it: npm run changelog:validate -- --version $releaseVersion" -ForegroundColor Green
+    Write-Host "  3. Commit, then push to start the release pipeline:" -ForegroundColor Green
+    Write-Host "       git push -u origin $releaseBranch" -ForegroundColor Green
+    Write-Host "  4. Update main: .\scripts\update-main-after-vsc-release.ps1 -Version $releaseVersion" -ForegroundColor Green
     Write-Host "  ─────────────────────────────────────────────" -ForegroundColor Green
     Write-Host ""
 
@@ -326,12 +270,9 @@ try {
     Write-Host ""
     Write-Warn "The release process did not complete. You may need to manually clean up:"
     Write-Warn "  - Check your current branch: git rev-parse --abbrev-ref HEAD"
-    Write-Warn "  - Switch back to main:       git checkout main"
+    Write-Warn "  - Switch back to main:       git checkout -f main"
     if ($releaseBranch) {
         Write-Warn "  - Delete local release branch: git branch -D $releaseBranch"
-    }
-    if ($bumpBranch) {
-        Write-Warn "  - Delete local bump branch:    git branch -D $bumpBranch"
     }
     exit 1
 } finally {

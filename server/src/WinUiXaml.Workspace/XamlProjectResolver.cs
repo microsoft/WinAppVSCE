@@ -205,7 +205,8 @@ namespace WinUiXaml.Workspace
                 workspace.UnresolvedProjectReferences,
                 workspace.GeneratorFailure,
                 workspace.ProjectPaths,
-                workspace.GeneratorInputFiles);
+                workspace.GeneratorInputFiles,
+                workspace.BindingDiagnosticsEnabled);
         }
 
         /// <summary>Resolves framework metadata from the owning project's exact MSBuild-selected references without compiling project sources or running source generators.</summary>

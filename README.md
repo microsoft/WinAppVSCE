@@ -14,6 +14,19 @@ The **WinApp** extension brings the [Windows App Development CLI (WinApp CLI)](h
 
 Try the WinApp extension today: [**VS Code Markplace**](https://marketplace.visualstudio.com/items?itemName=Microsoft-WinAppCLI.winapp)
 
+## Documentation
+
+| Guide | Covers |
+|---|---|
+| [Create and set up a project](docs/project-setup.md) | Create WinUI App, Initialize Project, package restore and update, SDK tools |
+| [Run and debug](docs/run-and-debug.md) | Run Application, F5 debugging, `launch.json` reference, debug identity |
+| [Package and sign](docs/packaging-and-signing.md) | MSIX packages and bundles, signing, certificates |
+| [Sparse packaging](docs/sparse-packaging.md) | Package identity for an existing executable |
+| [AppxManifest Editor](docs/manifest-editor.md) | The visual manifest editor and manifest commands |
+| [AppxManifest IntelliSense](docs/manifest-intellisense.md) | Schema-aware manifest editing |
+| [WinUI XAML IntelliSense](docs/xaml-intellisense.md) | The XAML language service |
+| [Workspaces and multi-project repos](docs/workspace.md) | Project detection, `winapp.appDirectories`, workspace trust |
+
 ## Features
 
 ### Workspace Trust
@@ -57,6 +70,7 @@ packaging, and language-service commands.
 | **WinApp: Attach DevTools to Running App** | Open [WinUI DevTools](#winui-devtools) for a WinUI 3 app that is already running. |
 | **WinApp: Show DevTools Panel** | Reopen the DevTools panel for the app you're debugging. |
 | **WinApp: Open DevTools Comments** | Read and manage saved DevTools comments without running the app. |
+| **WinApp: Toggle Pick Element in DevTools** | Turn pick mode on or off in the focused DevTools panel (`Ctrl+Shift+C`), then click an element in the app to select it. |
 
 #### Workspace & Multi-Project Support
 
@@ -283,7 +297,7 @@ Other statuses appear only when something needs attention — unrestored package
 |---------|---------|-------------|
 | `winapp.xaml.intelliSense.enable` | `true` | Starts the XAML language server when XAML files are opened. Disabling it keeps syntax highlighting active. |
 | `winapp.xaml.diagnostics.level` | `all` | Controls XAML diagnostics: `all`, `errorsOnly`, or `off`. Changes apply immediately to open XAML documents. |
-| `winapp.xaml.formatting.provider` | `auto` | Avoids competing formatters by using the C# extension's XAML formatter when its XAML tools are enabled. Set to `winapp` to opt into WinApp formatting, or `disabled` to register neither WinApp formatter. |
+| `winapp.xaml.formatting.provider` | `auto` | Avoids competing formatters by deferring to C# Dev Kit's XAML formatter when C# Dev Kit is installed and its XAML tools are enabled. Set to `winapp` to opt into WinApp formatting, or `disabled` to register neither WinApp formatter. |
 
 #### C# code-behind IntelliSense
 
@@ -302,11 +316,11 @@ When you edit an `AppxManifest.xml` or `.appxmanifest` file in the text editor, 
 
 **What you get:**
 
-- **Element completions**: context-aware child element suggestions for the current XML location
-- **Attribute completions**: valid attributes for the current element
+- **Element completions**: context-aware child element suggestions for the current XML location, including elements from namespaces the manifest hasn't declared yet (accepting one adds the `xmlns` declaration to `<Package>`)
+- **Attribute completions**: valid attributes for the current element, with the same automatic `xmlns` declaration
 - **Attribute value completions**: allowed enum values from XSD restrictions
 - **Hover documentation**: element and attribute descriptions from XSD annotations
-- **Diagnostics**: errors for missing required attributes/elements, invalid values, and pattern violations; warnings for undeclared attributes
+- **Diagnostics**: errors for missing required attributes/elements, elements repeated beyond their schema limit or combined with an exclusive sibling, invalid values, and pattern violations; warnings for undeclared attributes
 - **Go to Definition**: **F12** / **Ctrl+Click** jumps to the relevant schema definition
 
 **Supported files:**
@@ -464,7 +478,7 @@ For debugging, install the debugger extension that matches your app's language (
 | **DevTools panel doesn't open on F5** | There's no WinApp launch configuration, so F5 used another debugger; or `devTools` is `off`, the app isn't a WinUI 3 app, or the CLI's saved default is off. | Add a WinApp configuration to `launch.json` and set `"devTools": "on"` for a WinUI 3 app. If you requested DevTools for another app type, a warning explains why it was skipped. |
 | **DevTools panel opens but never connects** | The app is packaged and App execution aliases are off, or the app closed before DevTools attached. | Enable **App execution aliases** in Windows Settings and relaunch. The panel reports the reason it couldn't connect. |
 | **A property edit disappeared after rebuilding** | Edits in the property grid change the running app only. | Make the change in your XAML to keep it; the grid is for trying things out, not for authoring. |
-| **"Access denied" or permission errors** | Some operations (package registration) require elevation. Certificate install now prompts for admin automatically. | Approve the UAC prompt when it appears, or run VS Code as Administrator. |
+| **"Access denied" or permission errors** | Some operations (package registration) require elevation. Certificate install now prompts for admin automatically. | Approve the UAC prompt when it appears. |
 
 ## Feedback and Support
 

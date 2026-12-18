@@ -83,6 +83,9 @@ namespace WinUiXaml.Workspace
             public ImmutableArray<string> BuildInputFiles { get; }
             public string? TargetFramework { get; }
             public bool MarkupCompilationFailed { get; init; }
+
+            /// <summary>The WinUI compiler's EnableBindingDiagnostics, which it turns on for IsAotCompatible or PublishAot.</summary>
+            public bool BindingDiagnosticsEnabled { get; init; }
             public string? AssemblyName { get; }
 
             /// <summary>The project's semicolon-separated <c>TargetFrameworks</c>, or null for a single framework; non-null means an outer build with no <c>Compile</c> target.</summary>
@@ -571,6 +574,7 @@ namespace WinUiXaml.Workspace
             arguments.Add("-getProperty:MSBuildAllProjects");
             arguments.Add("-getProperty:UseWinUI");
             arguments.Add("-getProperty:TargetPlatformIdentifier");
+            arguments.Add("-getProperty:EnableBindingDiagnostics");
         }
 
         private static Evaluation ReadEvaluation(
@@ -644,7 +648,11 @@ namespace WinUiXaml.Workspace
                 (ReadProperty(root, "MSBuildAllProjects") ?? "")
                     .Split(';', StringSplitOptions.RemoveEmptyEntries)
                     .Select(path => Path.GetFullPath(path, projectDirectory)).ToImmutableArray(),
-                ReadProperty(root, "TargetFramework"));
+                ReadProperty(root, "TargetFramework"))
+            {
+                BindingDiagnosticsEnabled = string.Equals(
+                    ReadProperty(root, "EnableBindingDiagnostics"), "true", StringComparison.OrdinalIgnoreCase),
+            };
         }
 
         internal static bool IsWinUiEvaluation(JsonElement root) =>

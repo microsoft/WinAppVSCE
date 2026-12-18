@@ -271,12 +271,12 @@ ${getEditorStyles(nonce)}
         <p class="page-description">Use this section to configure automatic update behavior and content integrity enforcement for your package.</p>
         <div class="optional-fields-group">
         <div class="form-group optional-field" data-field="properties.autoUpdateUri" id="props-autoupdate-group">
-            <label>Auto Update App Installer URI:</label>
+            <label>Auto Update App Installer File:</label>
             <div class="optional-field-content">
-                <input type="text" id="props-autoUpdateUri" data-section="properties" data-field-name="autoUpdateUri" placeholder="https://example.com/install/MyApp.appinstaller" />
-                <button class="btn-remove-field" type="button" data-target="props-autoupdate-group" data-section="properties" data-field-name="autoUpdateUri" title="Remove Auto Update App Installer URI">✕</button>
+                <input type="text" id="props-autoUpdateUri" data-section="properties" data-field-name="autoUpdateUri" placeholder="MyApp.appinstaller" />
+                <button class="btn-remove-field" type="button" data-target="props-autoupdate-group" data-section="properties" data-field-name="autoUpdateUri" title="Remove Auto Update App Installer File">✕</button>
             </div>
-            <div class="description">URI to an .appinstaller file that enables automatic updates for sideloaded apps</div>
+            <div class="description">Package-relative path to an .appinstaller file that enables automatic updates and repair</div>
             <div class="validation-msg"></div>
         </div>
         <div class="form-group optional-field" data-field="properties.packageIntegrityEnforcement" id="props-pkgintegrity-group">
@@ -315,7 +315,7 @@ ${getEditorStyles(nonce)}
             <div class="validation-msg"></div>
         </div>
         <div class="btn-add-buttons-row">
-            <button class="btn-add-field" type="button" id="add-props-autoupdate" data-target="props-autoupdate-group" data-section="properties" data-field-name="autoUpdateUri" data-default="" title="Add Auto Update App Installer URI">+ Add Auto Update App Installer URI</button>
+            <button class="btn-add-field" type="button" id="add-props-autoupdate" data-target="props-autoupdate-group" data-section="properties" data-field-name="autoUpdateUri" data-default="" title="Add Auto Update App Installer File">+ Add Auto Update App Installer File</button>
             <button class="btn-add-field" type="button" id="add-props-pkgintegrity" data-target="props-pkgintegrity-group" data-section="properties" data-field-name="packageIntegrityEnforcement" data-default="default" title="Add Package Integrity Content Enforcement">+ Add Package Integrity Content Enforcement</button>
             <button class="btn-add-field" type="button" id="add-props-updatewhileinuse" data-target="props-updatewhileinuse-group" data-section="properties" data-field-name="updateWhileInUse" data-default="defer" title="Add Update While In Use">+ Add Update While In Use</button>
         </div>

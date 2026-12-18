@@ -61,13 +61,37 @@ internal static partial class XamlValidator
             return;
         }
 
-        // Validate cast paths only when the target type is unambiguous.
+        // WinUI casts the whole path's result, so the operand is looked up on the bind root first.
         if (TryGetCastPath(path, out var castTypeName, out var castMembers, out var castMemberOffset))
         {
-            if (ResolveTypeName(castTypeName, scope, typeSystem) is { } castType)
+            if (castTypeName.StartsWith('('))
+            {
+                return; // A parenthesized cast such as ((T)Items[0]).Member is not modeled, so stay silent.
+            }
+
+            var castSegments = castMembers.SplitBindPath();
+            int castBracket = castSegments[0].IndexOf('[');
+            var castFirst = (castBracket < 0 ? castSegments[0] : castSegments[0].Substring(0, castBracket)).Trim();
+            if (typeSystem.GetBindableMembers(bindRoot, allowRootNonPublic, pageClass)
+                    .Any(m => string.Equals(m.Name, castFirst, System.StringComparison.Ordinal)))
             {
                 ValidateMemberChain(
-                    castType, castMembers.Split('.'), castMemberOffset, valueSpan,
+                    bindRoot, castSegments, castMemberOffset, valueSpan,
+                    skipFirst: false, allowRootNonPublic, pageClass,
+                    typeSystem, doc, diagnostics);
+            }
+            else if (IsLookupIncomplete(bindRoot) ||
+                     (castFirst.Length > 0 &&
+                      (XamlSemanticFacts.FindBindNamedElement(doc, attribute.Parent, castFirst, typeSystem) is not null ||
+                       typeSystem.GetBindableStaticMembers(bindRoot, pageClass)
+                           .Any(m => string.Equals(m.Name, castFirst, System.StringComparison.Ordinal)))))
+            {
+                // The operand may be an inherited root member we cannot see, a named element, or a root static.
+            }
+            else if (ResolveTypeName(castTypeName, scope, typeSystem) is { } castType)
+            {
+                ValidateMemberChain(
+                    castType, castSegments, castMemberOffset, valueSpan,
                     skipFirst: false, includeRootNonPublic: false, pageClass,
                     typeSystem, doc, diagnostics);
             }
@@ -133,11 +157,19 @@ internal static partial class XamlValidator
             return;
         }
 
-        if (typeSystem.GetBindableMembers(
+        // On the page, WinUI resolves an x:Name before an inherited member of the same name.
+        bool namedElementFirst =
+            !(TryParseBindFunctionCall(path, out var rootCall) &&
+              string.Equals(rootCall.FunctionPath, segment, System.StringComparison.Ordinal)) &&
+            SymbolEqualityComparer.Default.Equals(bindRoot, pageClass) &&
+            XamlSemanticFacts.FindNamedElementInScope(doc, attribute.Parent, segment, typeSystem) is not null;
+        if (!namedElementFirst &&
+            (typeSystem.GetBindableMembers(
                 bindRoot,
                 includeRootNonPublic: allowRootNonPublic,
                 accessWithin: pageClass)
-            .Any(m => string.Equals(m.Name, segment, System.StringComparison.Ordinal)))
+            .Any(m => string.Equals(m.Name, segment, System.StringComparison.Ordinal)) ||
+            IsRootObjectMethodCall(path, segment, bindRoot, allowRootNonPublic, pageClass, typeSystem)))
         {
             // The first segment is valid — validate any remaining dotted segments too, so a bad non-first member (GreetingText.Nope, Items[0].Nope) is caught rather than silently accepted.
             ValidateBindPathTail(
@@ -151,6 +183,13 @@ internal static partial class XamlValidator
             return;
         }
 
+        // WinUI also resolves an unqualified static member of the root ({x:Bind StaticTitle}).
+        if (typeSystem.GetBindableStaticMembers(bindRoot, pageClass)
+            .Any(m => string.Equals(m.Name, segment, System.StringComparison.Ordinal)))
+        {
+            return;
+        }
+
         if (FindInaccessibleMember(bindRoot, segment, pageClass, typeSystem) is not null)
         {
             diagnostics.Add(Diag(doc, valueSpan, SeverityError, InaccessibleBindMemberCode,
@@ -158,7 +197,7 @@ internal static partial class XamlValidator
             return;
         }
 
-        if (XamlSemanticFacts.ResolveNamedElementTypeInScope(
+        if (XamlSemanticFacts.ResolveBindNamedElementType(
                 doc,
                 attribute.Parent,
                 segment,
@@ -199,7 +238,13 @@ internal static partial class XamlValidator
             return;
         }
 
-        diagnostics.Add(Diag(doc, valueSpan, SeverityWarning, UnknownBindMemberCode,
+        if (IsLookupIncomplete(bindRoot) ||
+            IsUnresolvedNamedElement(doc, attribute.Parent, segment, typeSystem))
+        {
+            return;
+        }
+
+        diagnostics.Add(Diag(doc, valueSpan, SeverityError, UnknownBindMemberCode,
             $"'{segment}' is not a member of '{bindRoot.Name}' bound by x:Bind.",
             SuggestData(
                 segment,
@@ -209,6 +254,19 @@ internal static partial class XamlValidator
                         accessWithin: pageClass)
                     .Select(m => m.Name))));
     }
+
+    /// <summary>A root call such as {x:Bind ToString()}: member lookup stops before object, but method lookup reaches it.</summary>
+    private static bool IsRootObjectMethodCall(
+        string path,
+        string segment,
+        INamedTypeSymbol bindRoot,
+        bool allowRootNonPublic,
+        INamedTypeSymbol? pageClass,
+        XamlTypeSystem typeSystem) =>
+        TryParseBindFunctionCall(path, out var call) &&
+        string.Equals(call.FunctionPath, segment, StringComparison.Ordinal) &&
+        typeSystem.GetBindableMethods(bindRoot, allowRootNonPublic, pageClass)
+            .Any(method => string.Equals(method.Name, segment, StringComparison.Ordinal));
 
     private static bool TryGetStaticBindRoot(
         string path, XamlNamespaceScope scope, XamlTypeSystem typeSystem,
@@ -243,25 +301,30 @@ internal static partial class XamlValidator
         ITypeSymbol current = type;
         int offset = chainOffset;
         bool first = true;
-        foreach (var segment in chain.Split('.'))
+        foreach (var segment in chain.SplitBindPath())
         {
             var trimmed = segment.Trim();
             int bracket = trimmed.IndexOf('[');
-            var name = bracket < 0 ? trimmed : trimmed[..bracket];
+            var name = (bracket < 0 ? trimmed : trimmed[..bracket]).TrimEnd();
             ITypeSymbol? next;
             if (first)
             {
+                // A bare static method name is reported as WXAML0048 by the bind-target check.
+                if (bracket < 0 && chain.SplitBindPath().Length == 1 &&
+                    typeSystem.GetBindableStaticMembers(current, accessWithin)
+                        .Any(member => member.Name == name && member is IMethodSymbol))
+                {
+                    return;
+                }
+
                 var symbol = typeSystem.GetBindableStaticMembers(current, accessWithin)
                     .FirstOrDefault(member =>
                         member.Name == name &&
                         member is IPropertySymbol or IFieldSymbol);
                 next = symbol is null ? null : GetSymbolType(symbol);
-                for (int i = bracket; next is not null && bracket >= 0 && i < trimmed.Length; i++)
+                for (int i = CompletionProvider.CountIndexers(trimmed); next is not null && i > 0; i--)
                 {
-                    if (trimmed[i] == '[')
-                    {
-                        next = XamlTypeSystem.GetCollectionElementType(next);
-                    }
+                    next = XamlTypeSystem.GetCollectionElementType(next);
                 }
             }
             else
@@ -272,9 +335,14 @@ internal static partial class XamlValidator
 
             if (next is null)
             {
+                if (IsLookupIncomplete(current))
+                {
+                    return;
+                }
+
                 diagnostics.Add(Diag(doc,
                     new TextSpan(valueSpan.Start + offset, valueSpan.Start + offset + name.Length),
-                    SeverityWarning, UnknownBindMemberCode,
+                    SeverityError, UnknownBindMemberCode,
                     $"'{name}' is not a bindable member of '{current.Name}'."));
                 return;
             }
@@ -285,7 +353,7 @@ internal static partial class XamlValidator
         }
     }
 
-    /// <summary>Reports a segment that did not resolve: an error when the name exists but is out of reach, otherwise a warning with near-miss suggestions. Shared so path and function-argument chains stay consistent.</summary>
+    /// <summary>Reports a segment that did not resolve: inaccessible or missing. Shared so path and function-argument chains stay consistent.</summary>
     private static void ReportUnresolvedBindMember(
         TextDocument doc,
         List<Diagnostic> diagnostics,
@@ -303,12 +371,41 @@ internal static partial class XamlValidator
             return;
         }
 
-        diagnostics.Add(Diag(doc, badSpan, SeverityWarning, UnknownBindMemberCode,
+        if (IsLookupIncomplete(current))
+        {
+            return;
+        }
+
+        // x:Bind sees only the underlying ValueTuple fields, so point a C# element name at its physical path.
+        if (current.GetMembers(baseName).OfType<IFieldSymbol>().FirstOrDefault() is
+            { IsExplicitlyNamedTupleElement: true, CorrespondingTupleField: { } itemField } &&
+            ValueTupleFieldPath(itemField.Name) is { } physicalPath)
+        {
+            diagnostics.Add(Diag(doc, badSpan, SeverityError, UnknownBindMemberCode,
+                $"'{baseName}' is a C# tuple element name that x:Bind cannot see. Use '{physicalPath}'.",
+                new DiagnosticData { Bad = baseName, Suggestions = [physicalPath] }));
+            return;
+        }
+
+        diagnostics.Add(Diag(doc, badSpan, SeverityError, UnknownBindMemberCode,
             $"'{baseName}' is not a member of '{current.Name}' bound by x:Bind.",
             SuggestData(
                 baseName,
                 typeSystem.GetBindableMembers(current, includeRootNonPublic, accessWithin)
                     .Select(m => m.Name))));
+    }
+
+    /// <summary>Maps a C# tuple ItemN to its real ValueTuple field path: Item8 is Rest.Item1, Item15 is Rest.Rest.Item1.</summary>
+    private static string? ValueTupleFieldPath(string itemName)
+    {
+        if (!itemName.StartsWith("Item", StringComparison.Ordinal) ||
+            !int.TryParse(itemName.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out int index) ||
+            index < 1)
+        {
+            return null;
+        }
+
+        return string.Concat(Enumerable.Repeat("Rest.", (index - 1) / 7)) + "Item" + ((index - 1) % 7 + 1);
     }
 
     private static ISymbol? FindInaccessibleMember(
@@ -396,11 +493,16 @@ internal static partial class XamlValidator
         var memberType = typeSystem.GetAttachedMemberType(owner, memberName);
         if (memberType is null)
         {
+            if (IsLookupIncomplete(owner))
+            {
+                return true;
+            }
+
             int memberOffset = path.IndexOf(memberName, open + 1, System.StringComparison.Ordinal);
             var memberSpan = memberOffset >= 0
                 ? new TextSpan(valueSpan.Start + memberOffset, valueSpan.Start + memberOffset + memberName.Length)
                 : valueSpan;
-            diagnostics.Add(Diag(doc, memberSpan, SeverityWarning, UnknownAttachedPropertyCode,
+            diagnostics.Add(Diag(doc, memberSpan, SeverityError, UnknownAttachedPropertyCode,
                 $"'{memberName}' is not an attached property of '{owner.Name}'.",
                 SuggestData(memberName, typeSystem.GetAttachedProperties(owner).Select(m => m.Name))));
             return true;
@@ -432,7 +534,7 @@ internal static partial class XamlValidator
         {
             ValidateMemberChain(
                 memberType,
-                path.Substring(tailStart).Split('.'),
+                path.Substring(tailStart).SplitBindPath(),
                 tailStart,
                 valueSpan,
                 skipFirst: false,
@@ -444,6 +546,40 @@ internal static partial class XamlValidator
         }
 
         return true;
+    }
+
+    /// <summary>Splits an x:Bind path on member dots, ignoring dots inside indexers and quoted keys (Labels['a.b']).</summary>
+    private static string[] SplitBindPath(this string path)
+    {
+        var segments = new List<string>();
+        int depth = 0;
+        int start = 0;
+        char quote = '\0';
+        for (int i = 0; i < path.Length; i++)
+        {
+            if (CompletionProvider.StepQuoted(path, ref i, ref quote))
+            {
+                continue;
+            }
+
+            char c = path[i];
+            if (c == '[')
+            {
+                depth++;
+            }
+            else if (c == ']' && depth > 0)
+            {
+                depth--;
+            }
+            else if (c == '.' && depth == 0)
+            {
+                segments.Add(path.Substring(start, i - start));
+                start = i + 1;
+            }
+        }
+
+        segments.Add(path.Substring(start));
+        return segments.ToArray();
     }
 
     /// <summary>Walks the dotted segments of an {x:Bind} path after the first (which the caller has already validated)</summary>
@@ -472,7 +608,7 @@ internal static partial class XamlValidator
             return;
         }
 
-        var segments = body.Split('.');
+        var segments = body.SplitBindPath();
         if (segments.Length < 2)
         {
             return; // only one segment — already validated by the caller.
@@ -512,7 +648,7 @@ internal static partial class XamlValidator
             return;
         }
 
-        var segments = body.Split('.');
+        var segments = body.SplitBindPath();
         if (segments.Length < 2)
         {
             return;

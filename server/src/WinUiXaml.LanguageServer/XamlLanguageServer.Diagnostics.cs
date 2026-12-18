@@ -129,7 +129,8 @@ internal sealed partial class XamlLanguageServer
                     doc,
                     context.TypeSystem,
                     resourceKeys,
-                    context.TypeSystem.IsResourceCatalogAuthoritative),
+                    context.TypeSystem.IsResourceCatalogAuthoritative,
+                    context.Resolution.BindingDiagnosticsEnabled),
                 diagnosticsLevel);
             if (semantic.Count == 0 || !IsCurrentDiagnostics(doc, diagnosticsGeneration))
             {

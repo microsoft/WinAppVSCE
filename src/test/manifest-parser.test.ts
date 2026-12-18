@@ -45,7 +45,11 @@ import {
     removeExtension,
     updateExtensionField,
     setShowNameOnTiles,
+    hideXmlNoise,
+    removeVisualAsset,
 } from '../manifest-editor/manifest-parser';
+import { loadSchemaModel } from '../manifest-schema/xsd-parser';
+import { validateManifestText } from '../manifest-schema/schema-validation';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -294,6 +298,111 @@ describe('applyFieldChange — Properties', () => {
         const result = applyFieldChange(BASE_MANIFEST, 'properties', 'logo', 'Assets\\NewLogo.png');
         const parsed = parseManifest(result);
         assert.equal(parsed.properties.logo, 'Assets\\NewLogo.png');
+    });
+});
+
+describe('applyFieldChange — nested Properties round-trip (#131)', () => {
+    const schema = loadSchemaModel(join(__dirname, '..', '..', 'schemas'));
+    const cases = [
+        { field: 'autoUpdateUri', element: 'AutoUpdate', prefix: 'uap13', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/13', first: 'App.appinstaller', second: 'Updates.appinstaller' },
+        { field: 'packageIntegrityEnforcement', element: 'PackageIntegrity', prefix: 'uap10', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10', first: 'on', second: 'off' },
+        { field: 'updateWhileInUse', element: 'UpdateWhileInUse', prefix: 'uap17', uri: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/17', first: 'defer', second: 'allow' },
+    ] as const;
+    type Field = typeof cases[number]['field'];
+    const read = (xml: string, field: Field) => parseManifest(xml).properties[field];
+    const count = (xml: string, element: string) => (xml.match(new RegExp(`<(?:[\\w.-]+:)?${element}\\b`, 'g')) || []).length;
+
+    for (const c of cases) {
+        it(`inserts, updates, and removes ${c.field} without disturbing other properties`, () => {
+            const inserted = applyFieldChange(BASE_MANIFEST, 'properties', c.field, c.first);
+            assert.equal(read(inserted, c.field), c.first);
+            assert.ok(inserted.includes(`xmlns:${c.prefix}="${c.uri}"`), `declares ${c.prefix} with its schema URI`);
+            assert.equal(count(inserted, c.element), 1);
+            const schemaIssues = validateManifestText(schema, inserted)
+                .filter(d => d.severity !== 'hint' && (d.message.includes(c.element) || d.schemaUri === c.uri));
+            assert.deepEqual(schemaIssues.map(d => d.message), [], 'inserted markup is schema-valid');
+
+            const updated = applyFieldChange(inserted, 'properties', c.field, c.second);
+            assert.equal(read(updated, c.field), c.second);
+            assert.equal(count(updated, c.element), 1, 'updates in place rather than adding a second element');
+
+            const cleared = applyFieldChange(updated, 'properties', c.field, '');
+            assert.equal(read(cleared, c.field), '');
+            assert.equal(count(cleared, c.element), 0);
+            const { [c.field]: _changed, ...others } = parseManifest(cleared).properties;
+            const { [c.field]: _original, ...originalOthers } = parseManifest(BASE_MANIFEST).properties;
+            assert.deepEqual(others, originalOthers);
+        });
+    }
+
+    it('migrates AutoUpdate markup written by older editor builds to the schema shape', () => {
+        const legacy = BASE_MANIFEST
+            .replace('<Package\n', '<Package\n  xmlns:uap13="http://schemas.microsoft.com/appx/manifest/uap/windows/10/13"\n')
+            .replace('</Properties>', '  <uap13:AutoUpdate>\n      <uap13:AppInstaller Uri="Old.appinstaller" />\n    </uap13:AutoUpdate>\n  </Properties>');
+        assert.equal(read(legacy, 'autoUpdateUri'), 'Old.appinstaller', 'legacy Uri is still shown');
+
+        const migrated = applyFieldChange(legacy, 'properties', 'autoUpdateUri', 'New.appinstaller');
+        assert.match(migrated, /<uap13:AppInstaller File="New\.appinstaller" \/>/);
+        assert.ok(!migrated.includes('windows/10/13'), 'legacy namespace URI is corrected');
+        const schemaIssues = validateManifestText(schema, migrated)
+            .filter(d => d.severity !== 'hint' && /AutoUpdate|AppInstaller/.test(d.message));
+        assert.deepEqual(schemaIssues.map(d => d.message), []);
+
+        const readded = applyFieldChange(applyFieldChange(legacy, 'properties', 'autoUpdateUri', ''), 'properties', 'autoUpdateUri', 'Again.appinstaller');
+        assert.equal(read(readded, 'autoUpdateUri'), 'Again.appinstaller', 'remove then re-add still parses');
+        assert.equal((readded.match(/xmlns:uap13=/g) || []).length, 1, 'declares uap13 once');
+        assert.ok(!readded.includes('windows/10/13'));
+    });
+
+    it('migrates a single-quoted legacy uap13 declaration on remove and re-add', () => {
+        const legacy = BASE_MANIFEST
+            .replace('<Package\n', `<Package\n  xmlns:uap13='http://schemas.microsoft.com/appx/manifest/uap/windows/10/13'\n`)
+            .replace('</Properties>', '  <uap13:AutoUpdate>\n      <uap13:AppInstaller Uri="Old.appinstaller" />\n    </uap13:AutoUpdate>\n  </Properties>');
+        const readded = applyFieldChange(applyFieldChange(legacy, 'properties', 'autoUpdateUri', ''), 'properties', 'autoUpdateUri', 'Again.appinstaller');
+        assert.equal(read(readded, 'autoUpdateUri'), 'Again.appinstaller');
+        assert.equal((readded.match(/xmlns:uap13=/g) || []).length, 1);
+    });
+
+    it('edits and removes nested fields written with a hyphenated namespace prefix', () => {
+        const xml = BASE_MANIFEST
+            .replace('<Package\n', '<Package\n  xmlns:app-updates="http://schemas.microsoft.com/appx/manifest/uap/windows10/13"\n  xmlns:app-use="http://schemas.microsoft.com/appx/manifest/uap/windows10/17"\n')
+            .replace('</Properties>', '  <app-updates:AutoUpdate>\n      <app-updates:AppInstaller File="Old.appinstaller" />\n    </app-updates:AutoUpdate>\n    <app-use:UpdateWhileInUse>allow</app-use:UpdateWhileInUse>\n  </Properties>');
+        assert.equal(read(xml, 'autoUpdateUri'), 'Old.appinstaller');
+
+        const edited = applyFieldChange(applyFieldChange(xml, 'properties', 'autoUpdateUri', 'New.appinstaller'), 'properties', 'updateWhileInUse', 'defer');
+        assert.equal(read(edited, 'autoUpdateUri'), 'New.appinstaller');
+        assert.equal(read(edited, 'updateWhileInUse'), 'defer');
+        assert.equal(count(edited, 'AutoUpdate'), 1);
+
+        const removed = applyFieldChange(applyFieldChange(edited, 'properties', 'autoUpdateUri', ''), 'properties', 'updateWhileInUse', '');
+        assert.equal(read(removed, 'autoUpdateUri'), '');
+        assert.equal(read(removed, 'updateWhileInUse'), '');
+    });
+
+    it('lists newly declared Properties namespaces in IgnorableNamespaces', () => {
+        for (const c of cases) {
+            const result = applyFieldChange(BASE_MANIFEST, 'properties', c.field, c.first);
+            const ignorable = /IgnorableNamespaces="([^"]*)"/.exec(result)![1].split(/\s+/);
+            assert.ok(ignorable.includes(c.prefix), `${c.field}: ${ignorable.join(' ')}`);
+            assert.deepEqual(ignorable.filter(p => p === c.prefix), [c.prefix], 'listed once');
+        }
+    });
+    it('migrates only the uap13 declaration, not other text holding the legacy URI', () => {
+        const legacyUri = 'http://schemas.microsoft.com/appx/manifest/uap/windows/10/13';
+        const xml = BASE_MANIFEST
+            .replace('<Package\n', `<?namespace-reference "${legacyUri}"?>\n<Package\n  xmlns:uap13="${legacyUri}"\n`);
+        const result = applyFieldChange(xml, 'properties', 'autoUpdateUri', 'New.appinstaller');
+        assert.equal(read(result, 'autoUpdateUri'), 'New.appinstaller');
+        assert.equal((result.match(/xmlns:uap13=/g) || []).length, 1);
+        assert.ok(result.includes(`<?namespace-reference "${legacyUri}"?>`), 'unrelated text is untouched');
+    });
+
+    it('adds nested fields inside a Properties element written on one line', () => {
+        const oneLine = BASE_MANIFEST.replace(/<Properties>[\s\S]*?<\/Properties>/, '<Properties><DisplayName>TestApp</DisplayName><PublisherDisplayName>Test</PublisherDisplayName><Logo>a.png</Logo></Properties>');
+        for (const c of cases) {
+            const result = applyFieldChange(oneLine, 'properties', c.field, c.first);
+            assert.equal(read(result, c.field), c.first, c.field);
+        }
     });
 });
 
@@ -1126,6 +1235,319 @@ describe('updateExtensionField', () => {
     });
 });
 
+describe('repeated extension elements (#128, #151)', () => {
+    const XML_REPEATED = `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="App.App">
+      <Extensions>
+        <Extension Category="windows.backgroundTasks" EntryPoint="Tasks.Bg">
+          <BackgroundTasks>
+            <!-- comments are not counted as children -->
+            <Task Type="timer" />
+            <Task Type="systemEvent" />
+          </BackgroundTasks>
+        </Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="docs">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.txt</uap:FileType>
+              <uap:FileType><![CDATA[.md]]></uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>`;
+
+    const fieldsOf = (extIndex: number) => parseManifest(XML_REPEATED).applications[0].extensions[extIndex].fields;
+
+    it('numbers repeated elements in display labels and records their element paths', () => {
+        const tasks = fieldsOf(0).filter(f => f.label === 'Task.Type');
+        assert.deepEqual(tasks.map(f => f.displayLabel), ['Task[1].Type', 'Task[2].Type']);
+        assert.deepEqual(tasks.map(f => f.elementPath), [[0, 0], [0, 1]]);
+        assert.equal(fieldsOf(0).find(f => f.label === 'Extension.EntryPoint')?.displayLabel, undefined);
+    });
+
+    it('edits the second repeated attribute without touching the first', () => {
+        const second = fieldsOf(0).filter(f => f.label === 'Task.Type')[1];
+        const result = updateExtensionField(XML_REPEATED, 0, 0, 'Task.Type', 'pushNotification', false, second.elementPath);
+        assert.ok(result.includes('<Task Type="timer" />'));
+        assert.ok(result.includes('<Task Type="pushNotification" />'));
+    });
+
+    it('edits the second repeated text element and keeps its CDATA wrapper', () => {
+        const fileTypes = fieldsOf(1).filter(f => f.label === 'FileType');
+        assert.deepEqual(fileTypes.map(f => f.displayLabel), ['FileType[1]', 'FileType[2]']);
+        const result = updateExtensionField(XML_REPEATED, 0, 1, 'FileType', '.markdown', true, fileTypes[1].elementPath);
+        assert.ok(result.includes('<uap:FileType>.txt</uap:FileType>'));
+        assert.ok(result.includes('<uap:FileType><![CDATA[.markdown]]></uap:FileType>'));
+    });
+
+    it('leaves the XML unchanged when the element path no longer names the expected element', () => {
+        assert.equal(updateExtensionField(XML_REPEATED, 0, 0, 'Task.Type', 'x', false, [0, 5]), XML_REPEATED);
+        assert.equal(updateExtensionField(XML_REPEATED, 0, 0, 'Task.Type', 'x', false, [0]), XML_REPEATED);
+    });
+
+    // Element paths count children with a text scanner, so it must agree with the XML parser.
+    it('counts children correctly around ">" in attribute values and processing instructions', () => {
+        const xml = XML_REPEATED
+            .replace('<Task Type="timer" />', '<Task Type="timer" Note="a > b" />')
+            .replace('<uap:FileType>.txt</uap:FileType>', '<uap:FileType>.txt<?tool keep?></uap:FileType>');
+        const fields = parseManifest(xml).applications[0].extensions;
+        const task2 = fields[0].fields.filter(f => f.label === 'Task.Type')[1];
+        const afterTask = updateExtensionField(xml, 0, 0, 'Task.Type', 'pushNotification', false, task2.elementPath);
+        assert.ok(afterTask.includes('<Task Type="pushNotification" />'));
+        assert.ok(afterTask.includes('<Task Type="timer" Note="a > b" />'));
+
+        const fileType2 = fields[1].fields.filter(f => f.label === 'FileType')[1];
+        const afterFileType = updateExtensionField(xml, 0, 1, 'FileType', '.markdown', true, fileType2.elementPath);
+        assert.ok(afterFileType.includes('<uap:FileType><![CDATA[.markdown]]></uap:FileType>'));
+        assert.ok(afterFileType.includes('<uap:FileType>.txt<?tool keep?></uap:FileType>'));
+    });
+
+    it('edits the target element itself when its own attributes contain ">"', () => {
+        const xml = XML_REPEATED
+            .replace('<Task Type="systemEvent" />', '<Task Note="a > b" Type="systemEvent" />')
+            .replace('<uap:FileType><![CDATA[.md]]></uap:FileType>', '<uap:FileType Hint="a /> b">.md</uap:FileType>');
+        const exts = parseManifest(xml).applications[0].extensions;
+        const task2 = exts[0].fields.filter(f => f.label === 'Task.Type')[1];
+        const afterTask = updateExtensionField(xml, 0, 0, 'Task.Type', 'timer2', false, task2.elementPath);
+        assert.ok(afterTask.includes('<Task Note="a > b" Type="timer2" />'));
+
+        const fileType2 = exts[1].fields.filter(f => f.label === 'FileType')[1];
+        const afterFileType = updateExtensionField(xml, 0, 1, 'FileType', '.markdown', true, fileType2.elementPath);
+        assert.ok(afterFileType.includes('<uap:FileType Hint="a /> b">.markdown</uap:FileType>'));
+        assert.ok(parseManifest(afterFileType));
+    });
+
+    // The attribute is found by exact name, never inside another attribute's value or longer name.
+    it('edits only the named attribute', () => {
+        const xml = XML_REPEATED.replace('<Extension Category="windows.backgroundTasks" EntryPoint="Tasks.Bg">',
+            '<Extension Category="windows.backgroundTasks" xmlns:EntryPoint="urn:x" DisplayEntryPoint="keep" Args=\'-EntryPoint="x" &gt; y\' EntryPoint="Tasks.Bg">');
+        for (const elementPath of [[], undefined]) {
+            const result = updateExtensionField(xml, 0, 0, 'Extension.EntryPoint', 'Tasks.New', false, elementPath);
+            assert.ok(result.includes('xmlns:EntryPoint="urn:x" DisplayEntryPoint="keep" Args=\'-EntryPoint="x" &gt; y\' EntryPoint="Tasks.New"'), String(elementPath));
+            assert.ok(parseManifest(result));
+        }
+        // Only real namespace declarations are skipped, not ordinary names that start with "xmlns".
+        const custom = XML_REPEATED.replace('<Task Type="timer" />', '<Task xmlnsMode="old" Type="timer" />');
+        const task1 = parseManifest(custom).applications[0].extensions[0].fields.find(f => f.label === 'Task.xmlnsMode');
+        assert.ok(updateExtensionField(custom, 0, 0, 'Task.xmlnsMode', 'new', false, task1?.elementPath).includes('xmlnsMode="new"'));
+    });
+
+    it('edits text after a ">" in the opening tag even without an element path', () => {
+        const xml = XML_REPEATED.replace('<uap:FileType>.txt</uap:FileType>', '<uap:FileType Hint="a > b">.txt</uap:FileType>');
+        const result = updateExtensionField(xml, 0, 1, 'FileType', '.text', true);
+        assert.ok(result.includes('<uap:FileType Hint="a > b">.text</uap:FileType>'));
+    });
+});
+
+describe('CDATA preservation on edit (#152)', () => {
+    const withDescription = (inner: string) => `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+  <Properties>
+    <DisplayName>App</DisplayName>
+    <Description>${inner}</Description>
+  </Properties>
+</Package>`;
+
+    // The editor hides CDATA and comments from its text-search edits (hideXmlNoise), as here.
+    const edit = (xml: string, op: (hidden: string) => string): string => {
+        const noise = hideXmlNoise(xml);
+        return noise.restore(op(noise.xml));
+    };
+    const setDescription = (xml: string, value: string) =>
+        edit(xml, hidden => applyFieldChange(hidden, 'properties', 'description', value));
+
+    it('keeps a CDATA section when the description is edited', () => {
+        const result = setDescription(withDescription('<![CDATA[Old & <b>]]>'), 'New & <i>');
+        assert.ok(result.includes('<Description><![CDATA[New & <i>]]></Description>'));
+        assert.equal(parseManifest(result).properties.description, 'New & <i>');
+    });
+
+    it('splits a literal "]]>" so the CDATA section stays well-formed', () => {
+        const result = setDescription(withDescription('<![CDATA[old]]>'), 'a]]>b');
+        assert.ok(result.includes('<Description><![CDATA[a]]]]><![CDATA[>b]]></Description>'));
+        assert.equal(parseManifest(result).properties.description, 'a]]>b');
+    });
+
+    it('still escapes plain text content', () => {
+        const result = setDescription(withDescription('Old'), 'A & B');
+        assert.ok(result.includes('<Description>A &amp; B</Description>'));
+    });
+
+    it('does not add a second element when the value is unchanged', () => {
+        for (const inner of ['Old', '<![CDATA[Old]]>']) {
+            const xml = withDescription(inner);
+            assert.equal(setDescription(xml, 'Old'), xml, inner);
+        }
+    });
+
+    // Hand-written CDATA can contain the element's own closing tag; the edit must not stop there.
+    it('replaces CDATA that contains the closing tag text', () => {
+        const result = setDescription(withDescription('<![CDATA[Example: </Description>]]>'), 'Updated');
+        assert.ok(result.includes('<Description><![CDATA[Updated]]></Description>'));
+        assert.equal(parseManifest(result).properties.description, 'Updated');
+    });
+
+    it('does not let tag-like CDATA text or comments capture edits to other elements', () => {
+        const xml = withDescription('<![CDATA[old]]>').replace('</Properties>',
+            '  <!-- <Logo>Assets\\Commented.png</Logo> -->\n    <Logo>Assets\\Old.png</Logo>\n  </Properties>');
+        const described = setDescription(xml, 'Use <Logo>, <1:Logo> or <Capabilities> here.');
+        assert.ok(described.includes('<![CDATA[Use <Logo>, <1:Logo> or <Capabilities> here.]]>'));
+        const result = edit(described, hidden => addCapability(applyFieldChange(hidden, 'properties', 'logo', 'Assets\\New.png'), 'internetClient'));
+        const parsed = parseManifest(result);
+        assert.equal(parsed.properties.description, 'Use <Logo>, <1:Logo> or <Capabilities> here.');
+        assert.equal(parsed.properties.logo, 'Assets\\New.png');
+        assert.ok(parsed.capabilities.includes('internetClient'));
+        assert.ok(result.includes('<!-- <Logo>Assets\\Commented.png</Logo> -->'), 'comment left untouched');
+    });
+
+    it('hideXmlNoise restores the document exactly', () => {
+        const xml = withDescription('<![CDATA[a <b> ]]><!-- c <d> -->');
+        const noise = hideXmlNoise(xml);
+        assert.ok(!noise.xml.includes('<b>') && !noise.xml.includes('<d>'));
+        assert.equal(noise.restore(noise.xml), xml);
+    });
+
+    it('keeps line structure so line-based removals do not reach past a multi-line comment', () => {
+        const xml = `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="App.App">
+      <uap:VisualElements DisplayName="App" Description="d" BackgroundColor="transparent" Square150x150Logo="a.png" Square44x44Logo="b.png">
+        <uap:LockScreen BadgeLogo="Assets\\Badge.png" Notification="badge"/> <!-- note
+        --> <uap:SplashScreen Image="Assets\\Splash.png"/>
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+</Package>`;
+        const noise = hideXmlNoise(xml);
+        assert.equal(noise.xml.split('\n').length, xml.split('\n').length);
+        const result = noise.restore(removeVisualAsset(noise.xml, 0, 'badgeLogo'));
+        assert.ok(!result.includes('LockScreen'));
+        assert.ok(result.includes('<uap:SplashScreen Image="Assets\\Splash.png"/>'));
+    });
+
+    // Removing the badge or splash screen takes only that element; a comment sharing its line stays.
+    it('removes LockScreen and SplashScreen without cutting a comment on the same line', () => {
+        const xml = `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="App.App">
+      <uap:VisualElements DisplayName="App" Description="d" BackgroundColor="transparent" Square150x150Logo="a.png" Square44x44Logo="b.png">
+        <uap:LockScreen BadgeLogo="Assets\\Badge.png" Notification="badge"/> <!-- Notes:
+          Use <uap:DefaultTile> to configure tiles. -->
+        <uap:SplashScreen Image="Assets\\Splash.png"></uap:SplashScreen>
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+</Package>`;
+        const remove = (input: string, field: string) => {
+            const noise = hideXmlNoise(input);
+            return noise.restore(removeVisualAsset(noise.xml, 0, field));
+        };
+        const noBadge = remove(xml, 'badgeLogo');
+        assert.ok(noBadge.includes('        <!-- Notes:\n          Use <uap:DefaultTile> to configure tiles. -->'));
+        assert.ok(!noBadge.includes('LockScreen'));
+        assert.equal(parseManifest(noBadge).applications[0].visualElements.splashScreenImage, 'Assets\\Splash.png');
+
+        const noSplash = remove(noBadge, 'splashScreenImage');
+        assert.ok(!noSplash.includes('SplashScreen'));
+        assert.ok(noSplash.includes('<!-- Notes:'));
+        assert.ok(noSplash.includes('configure tiles. -->\n      </uap:VisualElements>'), 'the splash line is removed whole');
+        assert.ok(parseManifest(noSplash));
+
+        // Only the VisualElements child is removed: not look-alike names elsewhere, and a
+        // processing instruction mentioning the close tag doesn't end the element early.
+        const tricky = xml
+            .replace('<uap:VisualElements', '<Extensions><Extension Category="x"><SplashScreen-Docs><SplashScreen-Note>n</SplashScreen-Note></SplashScreen-Docs></Extension></Extensions>\n      <uap:VisualElements')
+            .replace('<uap:SplashScreen Image="Assets\\Splash.png"></uap:SplashScreen>', '<uap:SplashScreen Image="Assets\\Splash.png"><?doc </uap:SplashScreen>?></uap:SplashScreen>');
+        const trickyResult = remove(tricky, 'splashScreenImage');
+        assert.ok(trickyResult.includes('<SplashScreen-Docs><SplashScreen-Note>n</SplashScreen-Note></SplashScreen-Docs>'));
+        assert.ok(!trickyResult.includes('uap:SplashScreen'));
+        assert.ok(parseManifest(trickyResult));
+
+        // Any valid prefix works, e.g. a hyphenated alias for the UAP namespace.
+        const aliased = xml.replace(/uap:/g, 'app-uap:').replace('xmlns:uap=', 'xmlns:app-uap=');
+        const aliasedResult = remove(aliased, 'badgeLogo');
+        assert.ok(!aliasedResult.includes('LockScreen'));
+        assert.ok(parseManifest(aliasedResult));
+    });
+
+    it('ignores "<!--" inside a processing instruction', () => {
+        const xml = withDescription('Old').replace('<Package', '<?test <!--?>\n<Package').replace('</Properties>', '  <!-- legit note -->\n  </Properties>');
+        const result = setDescription(xml, 'Updated');
+        assert.equal(parseManifest(result).properties.description, 'Updated');
+        assert.equal((result.match(/<Properties>/g) || []).length, 1);
+    });
+
+    it('restores only its own placeholders, so look-alike text in values stays literal', () => {
+        const lookalike = '\uE000deadbeefM0\uE001';
+        const xml = withDescription('Old').replace('<Properties>', '<Properties>\n    <!-- a "note" -->');
+        const result = setDescription(xml, lookalike);
+        assert.equal(parseManifest(result).properties.description, lookalike);
+        assert.ok(result.includes('<!-- a "note" -->'));
+    });
+});
+describe('Application isUwp (#263)', () => {
+    const appWith = (attrs: string) => parseManifest(`<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10">
+  <Applications><Application Id="App" Executable="App.exe" ${attrs} /></Applications>
+</Package>`).applications[0];
+
+    it('treats packaged desktop apps as non-UWP', () => {
+        assert.equal(appWith('uap10:RuntimeBehavior="packagedClassicApp"').isUwp, false);
+        assert.equal(appWith('uap10:RuntimeBehavior="win32App"').isUwp, false);
+        assert.equal(appWith('EntryPoint="Windows.FullTrustApplication"').isUwp, false);
+        assert.equal(appWith('EntryPoint="windows.partialTrustApplication"').isUwp, false);
+    });
+
+    it('treats windowsApp and custom entry points as UWP', () => {
+        assert.equal(appWith('uap10:RuntimeBehavior="windowsApp" EntryPoint="App.App"').isUwp, true);
+        assert.equal(appWith('EntryPoint="App.App"').isUwp, true);
+    });
+
+    // Console apps must declare SupportsMultipleInstances, so the editor keeps offering it to them.
+    it('detects Subsystem="console" in any namespace', () => {
+        assert.equal(appWith('EntryPoint="Windows.FullTrustApplication" uap10:Subsystem="console"').isConsole, true);
+        assert.equal(appWith('EntryPoint="Windows.FullTrustApplication" uap10:Subsystem="windows"').isConsole, false);
+        assert.equal(appWith('EntryPoint="Windows.FullTrustApplication"').isConsole, false);
+    });
+
+    describe('template EntryPoint="$targetentrypoint$"', () => {
+        const templateApp = (capability: string, extensions = '', projectKind?: 'desktop' | 'uwp') => parseManifest(`<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10">
+  <Applications><Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="$targetentrypoint$"><Extensions>${extensions}</Extensions></Application></Applications>
+  <Capabilities>${capability}</Capabilities>
+</Package>`, { projectKind }).applications[0].isUwp;
+        const FULL_TRUST = '<rescap:Capability Name="runFullTrust" />';
+
+        it('reads a WinUI 3 template (runFullTrust) as desktop', () => {
+            assert.equal(templateApp(FULL_TRUST), false);
+        });
+
+        it('reads a UWP template (no runFullTrust) as UWP', () => {
+            assert.equal(templateApp('<Capability Name="internetClient" />'), true);
+        });
+
+        it('keeps a UWP app with a full-trust helper process as UWP', () => {
+            assert.equal(templateApp(FULL_TRUST, '<desktop:Extension Category="windows.fullTrustProcess" Executable="Helper.exe" />'), true);
+        });
+
+        it('lets the project file override the manifest heuristic', () => {
+            assert.equal(templateApp(FULL_TRUST, '', 'uwp'), true);
+            assert.equal(templateApp('', '', 'desktop'), false);
+        });
+    });
+});
+
 describe('extension text content parsing', () => {
     it('reads CDATA text content from extension leaf elements', () => {
         const xml = `<?xml version="1.0" encoding="utf-8"?>
@@ -1165,5 +1587,40 @@ describe('extension text content parsing', () => {
         assert.ok(fileTypeField);
         assert.equal(fileTypeField.value, '.txt');
         assert.equal(fileTypeField.isTextContent, true);
+    });
+});
+
+describe('VisualElements children follow the document uap prefix', () => {
+    const F = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10';
+    const U = 'http://schemas.microsoft.com/appx/manifest/uap/windows10';
+    const manifest = (prefix: string, ve: string) => `<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="${F}" xmlns:${prefix}="${U}">
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="Windows.FullTrustApplication">
+      ${ve}
+    </Application>
+  </Applications>
+</Package>`;
+    const attrs = 'DisplayName="T" Description="T" BackgroundColor="transparent" Square150x150Logo="a.png" Square44x44Logo="b.png"';
+
+    for (const prefix of ['uap', 'ux', 'app-ui']) {
+        it(`adds children under ${prefix}:VisualElements without breaking the XML`, () => {
+            const selfClosing = manifest(prefix, `<${prefix}:VisualElements ${attrs} />`);
+            const splash = applyFieldChange(selfClosing, 'applications', 'visualElements.splashScreenImage', 'Assets\\Splash.png', 0);
+            assert.equal(parseManifest(splash).applications[0].visualElements.splashScreenImage, 'Assets\\Splash.png');
+            assert.ok(splash.includes(`<${prefix}:SplashScreen `) && splash.includes(`</${prefix}:VisualElements>`));
+
+            const open = manifest(prefix, `<${prefix}:VisualElements ${attrs}>\n      </${prefix}:VisualElements>`);
+            const tiles = setShowNameOnTiles(open, 0, ['square150x150Logo']);
+            assert.ok(parseManifest(tiles));
+            assert.ok(tiles.includes(`<${prefix}:ShowOn Tile="square150x150Logo" />`));
+            if (prefix !== 'uap') { assert.ok(!tiles.includes('<uap:'), 'no undeclared uap: tags'); }
+        });
+    }
+
+    it('closes a self-closing section that uses a hyphenated prefix with its full name', () => {
+        const xml = `<?xml version="1.0" encoding="utf-8"?>\n<Package xmlns="${F}" xmlns:my-ns="${F}">\n  <my-ns:Capabilities/>\n</Package>`;
+        const result = addCapability(xml, 'internetClient');
+        assert.ok(result.includes('</my-ns:Capabilities>'), result);
     });
 });

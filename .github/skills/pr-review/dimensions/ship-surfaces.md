@@ -54,8 +54,10 @@ fact on one canonical surface and link to it elsewhere.
 - **Versioning.** `package.json` `version` is the base version.
   `scripts/package-vsc.ps1` appends `-prerelease.<build>` (from
   `get-build-number.ps1`) unless `-Stable`. Releases are cut by
-  `scripts/start-vsc-release.ps1`, which pushes `vsc-rel/v<version>` and opens
-  the follow-up patch-bump PR — a hand bump in a feature PR is usually wrong.
+  `scripts/start-vsc-release.ps1` (local `vsc-rel/v<version>` branch with generated
+  notes) and `scripts/update-main-after-vsc-release.ps1` (the changelog and
+  patch-bump PR to main). A hand bump or `CHANGELOG.md` edit in a feature PR is
+  usually wrong.
 - **Breaking changes** — apply the shared compatibility gate first. A command
   ID, setting key, debugger `type`/field, or custom-editor `viewType` in a
   published Marketplace release may be `high`; surface introduced only on this

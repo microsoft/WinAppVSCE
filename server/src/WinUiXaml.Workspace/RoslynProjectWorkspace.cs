@@ -71,7 +71,8 @@ namespace WinUiXaml.Workspace
             string? applicationDefinitionPath,
             ImmutableArray<string> unresolvedProjectReferences,
             ProjectInputSnapshot inputs,
-            string? generatorFailure = null)
+            string? generatorFailure = null,
+            bool bindingDiagnosticsEnabled = false)
         {
             Compilation = compilation;
             MetadataReferences = metadataReferences;
@@ -82,6 +83,7 @@ namespace WinUiXaml.Workspace
             XamlFiles = xamlFiles;
             ApplicationDefinitionPath = applicationDefinitionPath;
             GeneratorFailure = generatorFailure;
+            BindingDiagnosticsEnabled = bindingDiagnosticsEnabled;
             _inputs = inputs;
             UnresolvedProjectReferences = unresolvedProjectReferences.IsDefault
                 ? ImmutableArray<string>.Empty
@@ -110,6 +112,9 @@ namespace WinUiXaml.Workspace
         /// Non-null when the out-of-process generator host could not run, meaning generated members such as <c>[ObservableProperty]</c> are absent from an otherwise healthy compilation.
         /// </summary>
         public string? GeneratorFailure { get; }
+
+        /// <summary>True when the WinUI compiler reports untyped-Binding AOT warnings (EnableBindingDiagnostics).</summary>
+        public bool BindingDiagnosticsEnabled { get; }
         private readonly ProjectInputSnapshot _inputs;
         internal bool InputsChanged() => _inputs.HasChanges();
 
@@ -224,7 +229,8 @@ namespace WinUiXaml.Workspace
                 evaluation.ApplicationDefinition,
                 unresolvedProjectReferences,
                 new ProjectInputSnapshot(graph.KnownProjects, graph.BuildInputFiles, evaluation.MarkupCompilationFailed),
-                graph.GeneratorFailure);
+                graph.GeneratorFailure,
+                evaluation.BindingDiagnosticsEnabled);
         }
 
         /// <summary>Acquires evaluation and csc args in one MSBuild call, falling back to evaluation so unrestored projects report packages-not-restored instead of opaque build failure.</summary>

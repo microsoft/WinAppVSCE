@@ -290,14 +290,16 @@ internal static class XamlSemanticFacts
                 .ToArray();
         }
 
+        /// <summary>Resolves key from reference outward; declarations in skip are passed over, as WinUI does for a key that is already loading.</summary>
         internal XamlElement? FindDeclaration(
             XamlElement reference,
             string key,
             int referenceStart,
-            bool allowForwardReference)
+            bool allowForwardReference,
+            IReadOnlySet<XamlElement>? skip = null)
         {
             LookupCount++;
-            return FindDeclarationCore(reference, key, referenceStart, allowForwardReference);
+            return FindDeclarationCore(reference, key, referenceStart, allowForwardReference, skip);
         }
 
         internal IReadOnlyCollection<string> GetVisibleKeys(
@@ -312,7 +314,8 @@ internal static class XamlSemanticFacts
             XamlElement reference,
             string key,
             int referenceStart,
-            bool allowForwardReference)
+            bool allowForwardReference,
+            IReadOnlySet<XamlElement>? skip = null)
         {
             XamlElement? previousDictionary = null;
             bool sameLogicalDictionary = true;
@@ -335,7 +338,8 @@ internal static class XamlSemanticFacts
                             key,
                             enforceOrder: sameLogicalDictionary && !allowForwardReference,
                             referenceStart,
-                            out var declaration))
+                            out var declaration) &&
+                        skip?.Contains(declaration!) != true)
                     {
                         return declaration;
                     }
@@ -352,7 +356,8 @@ internal static class XamlSemanticFacts
                 {
                     if (IsResourceOwnerPropertyScope(child, _typeSystem) &&
                         !IsAncestorOf(child, reference) &&
-                        TryFind(child, key, enforceOrder: false, referenceStart, out var declaration))
+                        TryFind(child, key, enforceOrder: false, referenceStart, out var declaration) &&
+                        skip?.Contains(declaration!) != true)
                     {
                         return declaration;
                     }
@@ -809,6 +814,143 @@ internal static class XamlSemanticFacts
             .FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal))
             .Element;
 
+    /// <summary>Resolves a classic Binding ElementName. At runtime the lookup walks out of template namescopes.</summary>
+    internal static XamlElement? FindElementNameBindingTarget(
+        TextDocument document,
+        XamlNode? context,
+        string name,
+        XamlTypeSystem typeSystem) =>
+        EnumerateElementNameBindingTargets(document, context, typeSystem)
+            .FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal))
+            .Element;
+
+    /// <summary>Named elements visible to a classic Binding ElementName, innermost namescope first; shadowed names omitted unless requested.</summary>
+    internal static IEnumerable<(string Name, XamlElement Element)> EnumerateElementNameBindingTargets(
+        TextDocument document,
+        XamlNode? context,
+        XamlTypeSystem typeSystem,
+        bool includeShadowed = false)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var candidate in EnumerateNamedElementsInScope(document, context, typeSystem))
+        {
+            if (seen.Add(candidate.Name) || includeShadowed)
+            {
+                yield return candidate;
+            }
+        }
+
+        for (var node = context; node is not null; node = node.Parent)
+        {
+            if (node is not XamlElement element ||
+                !IsNameScopeBoundary(element, typeSystem) ||
+                !IsWithinElementContent(context, element))
+            {
+                continue;
+            }
+
+            foreach (var candidate in EnumerateNamedElementsInScope(document, element, typeSystem))
+            {
+                if (seen.Add(candidate.Name) || includeShadowed)
+                {
+                    yield return candidate;
+                }
+            }
+        }
+    }
+
+    /// <summary>The resource-declared template an ElementName lookup leaves before finding name, or null when the target is statically known.</summary>
+    internal static XamlElement? FindHostDependentElementNameTemplate(
+        TextDocument document,
+        XamlNode? context,
+        string name,
+        XamlTypeSystem typeSystem)
+    {
+        var scopes = new List<XamlNode?> { context };
+        XamlElement? resourceTemplate = null;
+        for (var node = context; node is not null; node = node.Parent)
+        {
+            if (node is not XamlElement element ||
+                !IsNameScopeBoundary(element, typeSystem) ||
+                !IsWithinElementContent(context, element))
+            {
+                continue;
+            }
+
+            if (IsDeclaredInResources(element, typeSystem))
+            {
+                resourceTemplate = element;
+                break;
+            }
+
+            scopes.Add(element);
+        }
+
+        return resourceTemplate is not null &&
+            !scopes.Any(scope => EnumerateNamedElementsInScope(document, scope, typeSystem)
+                .Any(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal)))
+            ? resourceTemplate
+            : null;
+    }
+
+    /// <summary>True when a template is a resource, so the scope it is instantiated in is not its XML parent.</summary>
+    private static bool IsDeclaredInResources(XamlElement template, XamlTypeSystem typeSystem)
+    {
+        for (var node = template.Parent; node is not null; node = node.Parent)
+        {
+            if (node is not XamlElement element)
+            {
+                continue;
+            }
+
+            if (IsResourceDictionaryScope(element, typeSystem) ||
+                IsResourceDictionaryPropertyScope(element, typeSystem))
+            {
+                return true;
+            }
+
+            if (IsNameScopeBoundary(element, typeSystem))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when a resource template can only be used inside this document's element tree.</summary>
+    /// <remarks>The outermost element or dictionary decides, so an element inside an exported template does not count.</remarks>
+    internal static bool IsDocumentLocalResource(XamlElement resourceTemplate, XamlTypeSystem typeSystem)
+    {
+        if (typeSystem.Capabilities.FrameworkElement is not { } frameworkElement)
+        {
+            return false;
+        }
+
+        var isLocal = false;
+        for (var node = resourceTemplate.Parent; node is not null; node = node.Parent)
+        {
+            if (node is not XamlElement element)
+            {
+                continue;
+            }
+
+            if (IsResourceDictionaryScope(element, typeSystem) ||
+                IsResourceDictionaryPropertyScope(element, typeSystem))
+            {
+                isLocal = false;
+            }
+            else if (element.Name is { IsDotted: false } &&
+                ResolveElementType(element, typeSystem) is { } type &&
+                XamlTypeSystem.IsAssignableTo(type, frameworkElement))
+            {
+                isLocal = true;
+            }
+        }
+
+        return isLocal;
+    }
+
     internal static INamedTypeSymbol? ResolveNamedElementTypeInScope(
         TextDocument document,
         XamlNode? context,
@@ -818,6 +960,23 @@ internal static class XamlSemanticFacts
         var element = FindNamedElementInScope(document, context, name, typeSystem);
         return element is null ? null : ResolveElementType(element, typeSystem);
     }
+
+    /// <summary>x:Bind resolves an x:Name in the current namescope, then in enclosing ones (a ControlTemplate inside a DataTemplate).</summary>
+    internal static XamlElement? FindBindNamedElement(
+        TextDocument document,
+        XamlNode? context,
+        string name,
+        XamlTypeSystem typeSystem) =>
+        FindElementNameBindingTarget(document, context, name, typeSystem);
+
+    internal static INamedTypeSymbol? ResolveBindNamedElementType(
+        TextDocument document,
+        XamlNode? context,
+        string name,
+        XamlTypeSystem typeSystem) =>
+        FindBindNamedElement(document, context, name, typeSystem) is { } element
+            ? ResolveElementType(element, typeSystem)
+            : null;
 
     internal static IEnumerable<IMethodSymbol> EnumerateEventHandlerMethods(
         INamedTypeSymbol type,
@@ -855,6 +1014,12 @@ internal static class XamlSemanticFacts
             method.Parameters.Length != delegateInvoke.Parameters.Length)
         {
             return false;
+        }
+
+        // C# infers a generic handler's type arguments from the delegate, which this check cannot do.
+        if (method.IsGenericMethod)
+        {
+            return true;
         }
 
         for (int i = 0; i < method.Parameters.Length; i++)
