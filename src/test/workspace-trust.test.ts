@@ -181,7 +181,7 @@ type DapMessage = { type: string; request_seq?: number; success?: boolean; comma
 interface DebugAdapterStub { handleMessage(message: object): void; onDidSendMessage(listener: (message: DapMessage) => void): void }
 
 /** A trusted host whose WinApp debug adapter launches a fake `winapp run` the test controls. */
-function createLaunchHost() {
+function createLaunchHost(debuggerType = 'coreclr') {
 	const events: string[] = [];
 	const terminateListeners = new Set<(session: object) => void>();
 	const children: { config: Record<string, unknown>; options: Record<string, unknown> }[] = [];
@@ -204,7 +204,7 @@ function createLaunchHost() {
 			'./winapp-cli-utils': {
 				resolveWindowsPowerShellPath: () => 'powershell.exe', getWinappCliPath: () => 'winapp.exe', resolveWorkingDirectory: (root: string) => root
 			},
-			'./debugger-resolver': { resolveDebuggerTypeForRun: () => ({ debuggerType: 'coreclr' }), getDebuggerExtensionRequirement: () => undefined },
+			'./debugger-resolver': { resolveDebuggerTypeForRun: () => ({ debuggerType }), getDebuggerExtensionRequirement: () => undefined },
 			'./winapp-host': { getWinappOutputChannel: () => ({ appendLine() { }, show() { } }), disposeWinappOutputChannel() { } },
 			'./devtools/devtools-panel': { DevToolsPanel: { closeFor() { }, lastEditFor: () => undefined } },
 			'./process-tree': { endRun: (_run: unknown, pid: number, stopApp: boolean) => events.push(`endRun ${pid} stopApp=${stopApp}`) },
@@ -296,6 +296,18 @@ test('closing the window stops the apps it launched', async () => {
 	await launchResponse();
 	await host.load('extension').deactivate();
 	assert.deepEqual(events, ['endRun 4242 stopApp=true']);
+});
+
+test('Run Without Debugging starts a Node app without the inspector; debugging still turns it on', async () => {
+	for (const [noDebug, inspect] of [[true, false], [false, true]] as const) {
+		const { runs, start, app } = createLaunchHost('node');
+		const { launchResponse } = await start({ noDebug, args: '--flag' });
+		const args = Array.from(runs[0].args).join(' ');
+		assert.equal(args.includes('--inspect'), inspect, `noDebug: ${noDebug} -> ${args}`);
+		assert.ok(args.includes('--flag'), 'the app\u2019s own arguments still pass through');
+		app();
+		await launchResponse();
+	}
 });
 
 test('DevTools requested for a non-WinUI app: the CLI decides, and the app relaunches without DevTools', async () => {

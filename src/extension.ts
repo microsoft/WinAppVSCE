@@ -1476,7 +1476,8 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 			}
 
 			let args = config.args || '';
-			if (debuggerType === 'node') {
+			// The inspector is only for the Node debugger to attach to; Run Without Debugging leaves it off.
+			if (debuggerType === 'node' && attachDebugger) {
 				args = '--inspect' + (config.port ? `=${config.port}` : '') + ' ' + args;
 			}
 
@@ -1986,7 +1987,7 @@ export function activate(context: vscode.ExtensionContext) {
 
 			const sdkMode = await vscode.window.showQuickPick(
 				['stable', 'preview', 'experimental'],
-				{ placeHolder: 'Select SDK installation mode (optional)' }
+				{ placeHolder: 'Select SDK installation mode' }
 			);
 			if (!sdkMode) {
 				return;
