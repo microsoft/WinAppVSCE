@@ -40,13 +40,26 @@ test('release staging keeps CLI sidecars and verifies against the original sourc
     } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
-test('the download pin and DevTools schema provenance identify the same immutable main build', () => {
-    const pin = JSON.parse(readFileSync(path.join(root, 'cli-version.json'), 'utf8')).ciBuild;
-    const schema = JSON.parse(readFileSync(path.join(root, 'schemas', 'devtools', 'pinned-cli.json'), 'utf8'));
-    assert.equal(pin.commit, schema.commit);
-    assert.equal(pin.runId, schema.runId);
-    assert.equal(schema.branch, 'main');
-    assert.match(pin.commit, /^[a-f0-9]{40}$/);
-    assert.match(pin.sha256, /^[a-f0-9]{64}$/);
-    assert.ok(Number.isSafeInteger(pin.artifactId));
+test('the CLI pin is a release tag, or an immutable main build with the version it reports', () => {
+    const pin = JSON.parse(readFileSync(path.join(root, 'cli-version.json'), 'utf8'));
+    if (pin.releaseTag) {
+        assert.match(pin.releaseTag, /^v\d+\.\d+\.\d+/);
+        assert.equal(pin.ciBuild, undefined, 'one pin, not two');
+        return;
+    }
+    const build = pin.ciBuild;
+    assert.match(build.version, /^\d+\.\d+\.\d+(-[\w.]+)?$/, 'the weekly bump compares releases against this');
+    assert.match(build.commit, /^[a-f0-9]{40}$/);
+    assert.match(build.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(Number.isSafeInteger(build.artifactId));
+    assert.ok(Number.isSafeInteger(build.runId));
+});
+
+test('a Marketplace release refuses an unreleased CLI pin before downloading it', () => {
+    const pipeline = readFileSync(path.join(root, '.pipelines', 'release-vsc.yml'), 'utf8');
+    const guard = pipeline.indexOf('Refuse to publish an unreleased CLI pin');
+    assert.ok(guard > 0, 'the release pipeline has the guard step');
+    assert.ok(guard < pipeline.indexOf('Download public CLI release'), 'it runs before the download');
+    assert.match(pipeline, /\$\{\{ if and\(eq\(parameters\.SkipPublish, false\), eq\(parameters\.CliReleaseTag, ''\)\) \}\}:/);
+    assert.match(pipeline, /if \(-not \$pin\.releaseTag\) \{\s*throw/);
 });

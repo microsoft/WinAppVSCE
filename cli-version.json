@@ -1,5 +1,6 @@
 {
   "ciBuild": {
+    "version": "0.8.1-prerelease.105",
     "runId": 48442067887,
     "artifactId": 16352922318,
     "commit": "8df1ef168d65874cad6465b6a3909c22d9f22cc3",

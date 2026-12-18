@@ -19,17 +19,17 @@ interface DevToolsSchema {
     $defs?: Record<string, unknown>;
 }
 
-interface PinnedCli {
-    version?: string;
-    branch?: string;
-    commit?: string;
+/** cli-version.json: a CLI release tag, or a CI build of winappCli main. */
+interface CliPin {
+    releaseTag?: string;
+    ciBuild?: { version?: string; commit?: string };
 }
 
 const repoRoot = path.resolve(__dirname, '..');
 const binRoot = path.join(repoRoot, 'bin');
 const pinnedDir = path.join(repoRoot, 'schemas', 'devtools');
 const pinnedSchemaPath = path.join(pinnedDir, 'winapp-devtools-schema.json');
-const pinnedCliPath = path.join(pinnedDir, 'pinned-cli.json');
+const cliPinPath = path.join(repoRoot, 'cli-version.json');
 
 const syncDoc = '.github/skills/devtools-cli-sync/AGENTS.md';
 
@@ -112,7 +112,9 @@ function describeDrift(pinned: DevToolsSchema, candidate: DevToolsSchema): strin
 }
 
 const pinnedSchema = readJson<DevToolsSchema>(pinnedSchemaPath);
-const pinnedCli = fs.existsSync(pinnedCliPath) ? readJson<PinnedCli>(pinnedCliPath) : {};
+const cliPin = readJson<CliPin>(cliPinPath);
+const pinnedLabel = cliPin.releaseTag
+    ?? (cliPin.ciBuild ? `${cliPin.ciBuild.version ?? 'unknown'} (main @ ${cliPin.ciBuild.commit ?? 'unknown'})` : 'unknown');
 
 const pinnedMethods = pinnedSchema.capabilities?.methods ?? [];
 const pinnedEvents = pinnedSchema.capabilities?.events ?? [];
@@ -122,8 +124,7 @@ if (pinnedMethods.length === 0) {
 }
 
 console.log(
-    `[devtools-schema] Pinned to winapp ${pinnedCli.version ?? 'unknown'}` +
-    `${pinnedCli.commit ? ` (${pinnedCli.branch ?? 'unknown branch'} @ ${pinnedCli.commit})` : ''}, ` +
+    `[devtools-schema] Pinned to winapp ${pinnedLabel}, ` +
     `schemaVersion ${pinnedSchema.schemaVersion ?? 'unknown'}: ` +
     `${pinnedMethods.length} methods, ${pinnedEvents.length} events advertised.`,
 );
@@ -184,7 +185,7 @@ if (bundledDrift) {
     console.error('[devtools-schema] The CLI staged in bin/ is not the one this branch is pinned to.');
     console.error('Review the differences above, update src/devtools to match, then re-pin by copying');
     console.error('the new schema over schemas/devtools/winapp-devtools-schema.json and updating');
-    console.error(`schemas/devtools/pinned-cli.json. Full procedure: ${syncDoc}`);
+    console.error(`cli-version.json. Full procedure: ${syncDoc}`);
     process.exit(1);
 }
 

@@ -110,8 +110,11 @@ downloads the source pinned in `cli-version.json`. This preview pins a successfu
 CI artifact by run, commit, artifact ID, and archive SHA256. Downloading requires PowerShell 7.4+
 and an authenticated GitHub account or token with access to that upstream Actions artifact.
 
-CI artifacts expire. Replace this pin with a supported release containing external-inspector
-routing before production publication. An expired or inaccessible artifact fails explicitly;
+CI artifacts expire (this one on 2027-03-10). Replace this pin with a supported release containing
+external-inspector routing before production publication: the release pipeline refuses to publish
+while `cli-version.json` pins a CI build, unless `CliReleaseTag` names a release. The weekly
+`cli-version-bump` workflow proposes that release once a stable CLI newer than the CI build's
+version (`ciBuild.version`) ships. An expired or inaccessible artifact fails explicitly;
 the downloader never substitutes a different build. Use `-Tag latest` only for deliberate testing.
 
 Schema sync reports success only after every required XSD is copied. If `winapp restore`

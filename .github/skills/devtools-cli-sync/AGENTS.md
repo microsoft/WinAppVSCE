@@ -31,25 +31,18 @@ Upstream coordinates:
 
 ## Pass 1 — Get the new CLI build into `bin/`
 
-Start here, before anything else:
+Start here, before anything else: compare the pinned build with upstream.
 
-```powershell
-npm run check-cli-freshness
-```
-
-It reads `schemas/devtools/pinned-cli.json` — the only record in git of which
-CLI build we are validated against — and reports whether the branch has moved
-and whether a newer successful build exists, with the exact `gh run download`
-line to use. If it says we are up to date, there is nothing to sync and you can
-stop. It never fails the build; falling behind is information, not a defect.
-
-It needs `gh` authenticated against `microsoft/winappCli`. This is local-only on
-purpose: CI's `GITHUB_TOKEN` cannot read that repository, so automating it would
-mean storing a cross-repo PAT.
+`cli-version.json` is the only record in git of which CLI build we are
+validated against: `ciBuild` (a winappCli `main` CI artifact, with its `version`
+and `commit`) or `releaseTag`. List newer successful builds below; if none
+touches DevTools, there is nothing to sync and you can stop. Falling behind is
+information, not a defect. This needs `gh` authenticated.
 
 `scripts/download-cli.ps1` downloads the build pinned in `cli-version.json`.
 For CI pins it verifies the main push, artifact identity, and archive SHA256.
-Update that pin and `schemas/devtools/pinned-cli.json` together.
+To move to a newer CI build, update `ciBuild` (version, runId, artifactId,
+commit, sha256) together with the schema (see "Re-pinning" below).
 
 ```powershell
 # Latest successful branch build
@@ -126,7 +119,7 @@ Once you have accepted a new CLI build, update **both** files together:
 
 ```powershell
 Copy-Item .\bin\win-arm64\winapp-devtools-schema.json .\schemas\devtools\ -Force
-# then edit schemas/devtools/pinned-cli.json: version, commit, runId, syncedOn
+# then update cli-version.json to the accepted build
 npm run check-devtools-schema
 ```
 
@@ -344,7 +337,7 @@ unsupported build rather than adapting to it.)
 | Item | Why it needs a look |
 | --- | --- |
 | `overlay.ts`'s `NO_HIGHLIGHT = '0'` claim | Now covered: the DevTools E2E hovers a row, un-hovers, and reads `Overlay.getState` back from the engine to assert the adorner cleared and `toolbarVisible` stayed true. Re-run it after any upstream overlay rework rather than re-checking by hand. |
-| Pinned schema drifting from upstream | `npm run check-cli-freshness` tells you the branch has moved; `npm run check-devtools-schema` tells you how the schema differs. Neither one re-pins for you — that is a deliberate read-the-diff step in pass 2. |
+| Pinned schema drifting from upstream | Pass 1's `gh run list` tells you upstream has moved; `npm run check-devtools-schema` tells you how the schema differs. Neither one re-pins for you: that is a deliberate read-the-diff step in pass 2. |
 | CI cannot run the DevTools E2E yet | Blocked on a dotnet change shipping in the CLI. Re-test CI once the new build contains it. |
 | Engine gaps issue `microsoft/winappCli#1051` | Append anything new you find; keep "blocking" and "nice to have" separated. |
 | Inspector bugs fixed upstream | List DevTools issues closed since the last sync. For each UI bug in the native window, check whether our panel has the same bug, fix it, and add a regression test in `devtools-webview-dom.test.ts` or `devtools-panel-workflows.test.ts` that names the behaviour. Engine-side fixes reach us through the re-pin. |

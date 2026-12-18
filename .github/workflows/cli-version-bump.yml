@@ -37,14 +37,17 @@ jobs:
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        $pinned = (Get-Content cli-version.json -Raw | ConvertFrom-Json).releaseTag
+        $pin = Get-Content cli-version.json -Raw | ConvertFrom-Json
+        # A CI build of winappCli main (an unreleased CLI) counts as its own version, so only a newer release replaces it.
+        $pinned = if ($pin.releaseTag) { $pin.releaseTag } elseif ($pin.ciBuild.version) { "v$($pin.ciBuild.version)" } else { throw 'cli-version.json pins neither a releaseTag nor a ciBuild with a version.' }
+        $pinnedLabel = if ($pin.releaseTag) { $pinned } else { "a CI build of winappCli main ($($pin.ciBuild.version), $($pin.ciBuild.commit.Substring(0, 7)))" }
         $latest = (gh release view --repo microsoft/winappcli --json tagName | ConvertFrom-Json).tagName
         if ($latest -notmatch '^v\d+\.\d+\.\d+$') { throw "Unexpected latest release tag '$latest'." }
         # Compare numeric cores; a stable release beats a prerelease pin with the same core.
         $pinnedCore = [version]($pinned.TrimStart('v') -replace '-.*$', '')
         $latestCore = [version]$latest.TrimStart('v')
         if ($latestCore -lt $pinnedCore -or ($latestCore -eq $pinnedCore -and $pinned -notmatch '-')) {
-          Write-Host "cli-version.json already pins $pinned; latest stable is $latest."
+          Write-Host "cli-version.json already pins $pinnedLabel; latest stable is $latest."
           exit 0
         }
         # A remote branch means this release was already proposed, even if the PR was never opened.
@@ -56,7 +59,7 @@ jobs:
         }
         "tag=$latest" >> $env:GITHUB_OUTPUT
         "branch=$branch" >> $env:GITHUB_OUTPUT
-        "pinned=$pinned" >> $env:GITHUB_OUTPUT
+        "pinned=$pinnedLabel" >> $env:GITHUB_OUTPUT
         exit 0  # ls-remote left a nonzero LASTEXITCODE, which Actions would treat as failure
 
     - name: Setup Node.js
@@ -149,7 +152,7 @@ jobs:
         }
         $compare = "$env:REPO_URL/compare/main...$($env:BRANCH)?expand=1&title=$([uri]::EscapeDataString($title))"
         $body = @(
-          "WinApp CLI ``$env:TAG`` is out. The extension pins ``$env:PINNED``."
+          "WinApp CLI ``$env:TAG`` is out. The extension pins $env:PINNED."
           ""
           "Release notes: https://github.com/microsoft/winappcli/releases/tag/$env:TAG"
           ""
