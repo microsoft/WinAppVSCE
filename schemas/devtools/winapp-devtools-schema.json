@@ -1,0 +1,5741 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schemaVersion": "1.0",
+  "protocol": {
+    "name": "winapp-devtools",
+    "version": "1",
+    "transport": "ndjson-json-rpc-2.0"
+  },
+  "capabilities": {
+    "domains": [
+      "DevTools",
+      "Inspector",
+      "VisualTree",
+      "Property",
+      "Layout",
+      "Resource",
+      "Source",
+      "Overlay",
+      "Surface",
+      "Window",
+      "Selection",
+      "Focus",
+      "HotReload",
+      "Binding",
+      "Reactor",
+      "Comment"
+    ],
+    "methods": [
+      "DevTools.negotiate",
+      "DevTools.ping",
+      "DevTools.releaseOwnedState",
+      "Inspector.registerExternal",
+      "Inspector.unregisterExternal",
+      "VisualTree.enumerate",
+      "VisualTree.getPreviews",
+      "VisualTree.find",
+      "VisualTree.query",
+      "Property.setQuery",
+      "VisualTree.getAppAuthored",
+      "VisualTree.enable",
+      "VisualTree.disable",
+      "Property.get",
+      "Property.enable",
+      "Property.disable",
+      "Layout.get",
+      "Property.references",
+      "Resource.resolve",
+      "Resource.assign",
+      "Resource.list",
+      "Source.get",
+      "Overlay.show",
+      "Overlay.hide",
+      "Overlay.highlight",
+      "Overlay.layout",
+      "Overlay.getState",
+      "Surface.list",
+      "Surface.setActive",
+      "Surface.enable",
+      "Surface.disable",
+      "Overlay.enable",
+      "Overlay.disable",
+      "Window.open",
+      "Window.close",
+      "Window.getState",
+      "Selection.poll",
+      "Selection.select",
+      "Selection.arm",
+      "Selection.disarm",
+      "Selection.completePick",
+      "Selection.getState",
+      "Selection.enable",
+      "Selection.disable",
+      "Focus.enable",
+      "Focus.disable",
+      "HotReload.setProperty",
+      "HotReload.clearProperty",
+      "Binding.diagnose",
+      "Binding.capture",
+      "Binding.restore",
+      "Binding.clearValue",
+      "Binding.walk",
+      "Reactor.describe",
+      "Reactor.element",
+      "Reactor.component",
+      "Reactor.setState",
+      "Reactor.rerender",
+      "Reactor.invokeHandler",
+      "Reactor.enable",
+      "Reactor.disable",
+      "Reactor.logs",
+      "Resource.get",
+      "Resource.set",
+      "Binding.install",
+      "Binding.writeSource",
+      "Comment.list",
+      "Comment.add",
+      "Comment.resolve",
+      "Comment.delete",
+      "Comment.enable",
+      "Comment.disable"
+    ],
+    "events": [
+      "VisualTree.changed",
+      "VisualTree.invalidated",
+      "Selection.picked",
+      "Selection.armChanged",
+      "Focus.changed",
+      "Property.changed",
+      "Overlay.stateChanged",
+      "Reactor.changed",
+      "Inspector.openRequested",
+      "Comment.changed",
+      "Surface.changed"
+    ],
+    "access": {
+      "DevTools.negotiate": "read",
+      "DevTools.ping": "read",
+      "DevTools.releaseOwnedState": "ui",
+      "Inspector.registerExternal": "ui",
+      "Inspector.unregisterExternal": "ui",
+      "VisualTree.enumerate": "read",
+      "VisualTree.getPreviews": "read",
+      "VisualTree.find": "read",
+      "VisualTree.query": "read",
+      "Property.setQuery": "mutation",
+      "VisualTree.getAppAuthored": "read",
+      "VisualTree.enable": "read",
+      "VisualTree.disable": "read",
+      "Property.get": "read",
+      "Property.enable": "read",
+      "Property.disable": "read",
+      "Layout.get": "read",
+      "Property.references": "read",
+      "Resource.resolve": "read",
+      "Resource.assign": "mutation",
+      "Resource.list": "read",
+      "Source.get": "read",
+      "Overlay.show": "ui",
+      "Overlay.hide": "ui",
+      "Overlay.highlight": "ui",
+      "Overlay.layout": "ui",
+      "Overlay.getState": "read",
+      "Surface.list": "read",
+      "Surface.setActive": "ui",
+      "Surface.enable": "read",
+      "Surface.disable": "read",
+      "Overlay.enable": "read",
+      "Overlay.disable": "read",
+      "Window.open": "ui",
+      "Window.close": "ui",
+      "Window.getState": "read",
+      "Selection.poll": "read",
+      "Selection.select": "ui",
+      "Selection.arm": "mutation",
+      "Selection.disarm": "mutation",
+      "Selection.completePick": "mutation",
+      "Selection.getState": "read",
+      "Selection.enable": "read",
+      "Selection.disable": "read",
+      "Focus.enable": "ui",
+      "Focus.disable": "ui",
+      "HotReload.setProperty": "mutation",
+      "HotReload.clearProperty": "mutation",
+      "Binding.diagnose": "read",
+      "Binding.capture": "mutation",
+      "Binding.restore": "mutation",
+      "Binding.clearValue": "mutation",
+      "Binding.walk": "read",
+      "Reactor.describe": "read",
+      "Reactor.element": "read",
+      "Reactor.component": "read",
+      "Reactor.setState": "mutation",
+      "Reactor.rerender": "mutation",
+      "Reactor.invokeHandler": "mutation",
+      "Reactor.enable": "read",
+      "Reactor.disable": "read",
+      "Reactor.logs": "read",
+      "Resource.get": "read",
+      "Resource.set": "mutation",
+      "Binding.install": "mutation",
+      "Binding.writeSource": "mutation",
+      "Comment.list": "read",
+      "Comment.add": "mutation",
+      "Comment.resolve": "mutation",
+      "Comment.delete": "mutation",
+      "Comment.enable": "read",
+      "Comment.disable": "read"
+    }
+  },
+  "methods": [
+    {
+      "name": "DevTools.negotiate",
+      "capability": "DevTools",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NegotiateResult"
+      }
+    },
+    {
+      "name": "DevTools.ping",
+      "capability": "DevTools",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PingResult"
+      }
+    },
+    {
+      "name": "DevTools.releaseOwnedState",
+      "capability": "DevTools",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/ReleaseOwnedStateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/OwnedStateReleaseResult"
+      }
+    },
+    {
+      "name": "Inspector.registerExternal",
+      "capability": "Inspector",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/InspectorRegisterExternalParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NullResult"
+      }
+    },
+    {
+      "name": "Inspector.unregisterExternal",
+      "capability": "Inspector",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/ReleaseOwnedStateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NullResult"
+      }
+    },
+    {
+      "name": "VisualTree.enumerate",
+      "capability": "VisualTree",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/VisualTreeEnumerateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/VisualNodeList"
+      }
+    },
+    {
+      "name": "VisualTree.getPreviews",
+      "capability": "VisualTree",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/VisualTreePreviewParams"
+      },
+      "result": {
+        "$ref": "#/$defs/VisualTreePreviewResult"
+      }
+    },
+    {
+      "name": "VisualTree.find",
+      "capability": "VisualTree",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/VisualTreeFindParams"
+      },
+      "result": {
+        "$ref": "#/$defs/VisualTreeFindResult"
+      }
+    },
+    {
+      "name": "VisualTree.query",
+      "capability": "VisualTree",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/QueryParams"
+      },
+      "result": {
+        "$ref": "#/$defs/QueryResult"
+      }
+    },
+    {
+      "name": "Property.setQuery",
+      "capability": "Property",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/QueryWriteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/QueryResult"
+      }
+    },
+    {
+      "name": "VisualTree.getAppAuthored",
+      "capability": "VisualTree",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AppAuthoredResult"
+      }
+    },
+    {
+      "name": "VisualTree.enable",
+      "capability": "VisualTree",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "VisualTree.disable",
+      "capability": "VisualTree",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Property.get",
+      "capability": "Property",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/HandleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PropertyGetResult"
+      }
+    },
+    {
+      "name": "Property.enable",
+      "capability": "Property",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Property.disable",
+      "capability": "Property",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Layout.get",
+      "capability": "Layout",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/HandleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/LayoutResult"
+      }
+    },
+    {
+      "name": "Property.references",
+      "capability": "Property",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/HandleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReferencesResult"
+      }
+    },
+    {
+      "name": "Resource.resolve",
+      "capability": "Resource",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/ResourceResolveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ResourceResolveResult"
+      }
+    },
+    {
+      "name": "Resource.assign",
+      "capability": "Resource",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/ResourceAssignParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ResourceAssignResult"
+      }
+    },
+    {
+      "name": "Resource.list",
+      "capability": "Resource",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/ResourceListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ResourceListResult"
+      }
+    },
+    {
+      "name": "Source.get",
+      "capability": "Source",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/HandleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SourceResult"
+      }
+    },
+    {
+      "name": "Overlay.show",
+      "capability": "Overlay",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/OwnerParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NullResult"
+      }
+    },
+    {
+      "name": "Overlay.hide",
+      "capability": "Overlay",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/OwnerParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NullResult"
+      }
+    },
+    {
+      "name": "Overlay.highlight",
+      "capability": "Overlay",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/OwnerHandleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NullResult"
+      }
+    },
+    {
+      "name": "Overlay.layout",
+      "capability": "Overlay",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/OverlayLayoutParams"
+      },
+      "result": {
+        "$ref": "#/$defs/OverlayLayoutResult"
+      }
+    },
+    {
+      "name": "Overlay.getState",
+      "capability": "Overlay",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/OverlayStateResult"
+      }
+    },
+    {
+      "name": "Surface.list",
+      "capability": "Surface",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SurfaceListResult"
+      }
+    },
+    {
+      "name": "Surface.setActive",
+      "capability": "Surface",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/SurfaceSetActiveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SurfaceSetActiveResult"
+      }
+    },
+    {
+      "name": "Surface.enable",
+      "capability": "Surface",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Surface.disable",
+      "capability": "Surface",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Overlay.enable",
+      "capability": "Overlay",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Overlay.disable",
+      "capability": "Overlay",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Window.open",
+      "capability": "Window",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/OwnerParams"
+      },
+      "result": {
+        "$ref": "#/$defs/WindowStateResult"
+      }
+    },
+    {
+      "name": "Window.close",
+      "capability": "Window",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/OwnerParams"
+      },
+      "result": {
+        "$ref": "#/$defs/WindowStateResult"
+      }
+    },
+    {
+      "name": "Window.getState",
+      "capability": "Window",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/WindowStateResult"
+      }
+    },
+    {
+      "name": "Selection.poll",
+      "capability": "Selection",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SelectionResult"
+      }
+    },
+    {
+      "name": "Selection.select",
+      "capability": "Selection",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/OwnerHandleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SelectionSelectResult"
+      }
+    },
+    {
+      "name": "Selection.arm",
+      "capability": "Selection",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/OwnerParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NullResult"
+      }
+    },
+    {
+      "name": "Selection.disarm",
+      "capability": "Selection",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/OwnerParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NullResult"
+      }
+    },
+    {
+      "name": "Selection.completePick",
+      "capability": "Selection",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/OwnerParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SelectionArmResult"
+      }
+    },
+    {
+      "name": "Selection.getState",
+      "capability": "Selection",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SelectionArmResult"
+      }
+    },
+    {
+      "name": "Selection.enable",
+      "capability": "Selection",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Selection.disable",
+      "capability": "Selection",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Focus.enable",
+      "capability": "Focus",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Focus.disable",
+      "capability": "Focus",
+      "access": "ui",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "HotReload.setProperty",
+      "capability": "HotReload",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/SetPropertyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NullResult"
+      }
+    },
+    {
+      "name": "HotReload.clearProperty",
+      "capability": "HotReload",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/ClearPropertyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NullResult"
+      }
+    },
+    {
+      "name": "Binding.diagnose",
+      "capability": "Binding",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/BindingParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BindingResult"
+      }
+    },
+    {
+      "name": "Binding.capture",
+      "capability": "Binding",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/BindingParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BindingResult"
+      }
+    },
+    {
+      "name": "Binding.restore",
+      "capability": "Binding",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/BindingRestoreParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BindingResult"
+      }
+    },
+    {
+      "name": "Binding.clearValue",
+      "capability": "Binding",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/BindingParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BindingResult"
+      }
+    },
+    {
+      "name": "Binding.walk",
+      "capability": "Binding",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/BindingWalkParams"
+      },
+      "result": {
+        "$ref": "#/$defs/WalkResult"
+      }
+    },
+    {
+      "name": "Reactor.describe",
+      "capability": "Reactor",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/ReactorDescribeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReactorDescribeResult"
+      }
+    },
+    {
+      "name": "Reactor.element",
+      "capability": "Reactor",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/HandleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReactorElementResult"
+      }
+    },
+    {
+      "name": "Reactor.component",
+      "capability": "Reactor",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/HandleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReactorComponentResult"
+      }
+    },
+    {
+      "name": "Reactor.setState",
+      "capability": "Reactor",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/ReactorSetStateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReactorWriteResult"
+      }
+    },
+    {
+      "name": "Reactor.rerender",
+      "capability": "Reactor",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/HandleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReactorWriteResult"
+      }
+    },
+    {
+      "name": "Reactor.invokeHandler",
+      "capability": "Reactor",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/ReactorInvokeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReactorWriteResult"
+      }
+    },
+    {
+      "name": "Reactor.enable",
+      "capability": "Reactor",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/ReactorEnableParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Reactor.disable",
+      "capability": "Reactor",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Reactor.logs",
+      "capability": "Reactor",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/ReactorLogsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReactorLogsResult"
+      }
+    },
+    {
+      "name": "Resource.get",
+      "capability": "Resource",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/ResourceGetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ResourceResult"
+      }
+    },
+    {
+      "name": "Resource.set",
+      "capability": "Resource",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/ResourceSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ResourceResult"
+      }
+    },
+    {
+      "name": "Binding.install",
+      "capability": "Binding",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/BindingInstallParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BindingEditResult"
+      }
+    },
+    {
+      "name": "Binding.writeSource",
+      "capability": "Binding",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/BindingWriteSourceParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BindingEditResult"
+      }
+    },
+    {
+      "name": "Comment.list",
+      "capability": "Comment",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/CommentListResult"
+      }
+    },
+    {
+      "name": "Comment.add",
+      "capability": "Comment",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/CommentAddParams"
+      },
+      "result": {
+        "$ref": "#/$defs/CommentAddResult"
+      }
+    },
+    {
+      "name": "Comment.resolve",
+      "capability": "Comment",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/CommentResolveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/CommentResolveResult"
+      }
+    },
+    {
+      "name": "Comment.delete",
+      "capability": "Comment",
+      "access": "mutation",
+      "params": {
+        "$ref": "#/$defs/CommentDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/CommentDeleteResult"
+      }
+    },
+    {
+      "name": "Comment.enable",
+      "capability": "Comment",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    },
+    {
+      "name": "Comment.disable",
+      "capability": "Comment",
+      "access": "read",
+      "params": {
+        "$ref": "#/$defs/EmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SubscriptionResult"
+      }
+    }
+  ],
+  "events": [
+    {
+      "name": "VisualTree.changed",
+      "capability": "VisualTree",
+      "params": {
+        "$ref": "#/$defs/VisualTreeChangedEvent"
+      }
+    },
+    {
+      "name": "VisualTree.invalidated",
+      "capability": "VisualTree",
+      "params": {
+        "$ref": "#/$defs/VisualTreeInvalidatedEvent"
+      }
+    },
+    {
+      "name": "Selection.picked",
+      "capability": "Selection",
+      "params": {
+        "$ref": "#/$defs/SelectionEvent"
+      }
+    },
+    {
+      "name": "Selection.armChanged",
+      "capability": "Selection",
+      "params": {
+        "$ref": "#/$defs/SelectionArmChangedEvent"
+      }
+    },
+    {
+      "name": "Focus.changed",
+      "capability": "Focus",
+      "params": {
+        "$ref": "#/$defs/FocusEvent"
+      }
+    },
+    {
+      "name": "Property.changed",
+      "capability": "Property",
+      "params": {
+        "$ref": "#/$defs/PropertyChangedEvent"
+      }
+    },
+    {
+      "name": "Overlay.stateChanged",
+      "capability": "Overlay",
+      "params": {
+        "$ref": "#/$defs/OverlayStateChangedEvent"
+      }
+    },
+    {
+      "name": "Reactor.changed",
+      "capability": "Reactor",
+      "params": {
+        "$ref": "#/$defs/ReactorEvent"
+      }
+    },
+    {
+      "name": "Inspector.openRequested",
+      "capability": "Inspector",
+      "params": {
+        "$ref": "#/$defs/InspectorOpenRequestedEvent"
+      }
+    },
+    {
+      "name": "Comment.changed",
+      "capability": "Comment",
+      "params": {
+        "$ref": "#/$defs/CommentChangedEvent"
+      }
+    },
+    {
+      "name": "Surface.changed",
+      "capability": "Surface",
+      "params": {
+        "$ref": "#/$defs/SurfaceChangedEvent"
+      }
+    }
+  ],
+  "errors": [
+    {
+      "name": "ParseError",
+      "code": -32700,
+      "token": "parse-error"
+    },
+    {
+      "name": "InvalidRequest",
+      "code": -32600,
+      "token": "invalid-request"
+    },
+    {
+      "name": "MethodNotFound",
+      "code": -32601,
+      "token": "unknown"
+    },
+    {
+      "name": "InvalidParams",
+      "code": -32602,
+      "token": "bad-args"
+    },
+    {
+      "name": "InternalError",
+      "code": -32603,
+      "token": "internal"
+    },
+    {
+      "name": "TargetLost",
+      "code": -32000,
+      "token": "target-lost"
+    },
+    {
+      "name": "StaleHandle",
+      "code": -32001,
+      "token": "stale-handle"
+    },
+    {
+      "name": "NotOnDispatcher",
+      "code": -32002,
+      "token": "not-on-dispatcher"
+    },
+    {
+      "name": "CapabilityUnsupported",
+      "code": -32003,
+      "token": "capability-unsupported"
+    },
+    {
+      "name": "Unauthorized",
+      "code": -32004,
+      "token": "unauthorized"
+    },
+    {
+      "name": "RefusedUnsafe",
+      "code": -32005,
+      "token": "refused-unsafe"
+    },
+    {
+      "name": "UnreachableGate",
+      "code": -32006,
+      "token": "unreachable-gate"
+    },
+    {
+      "name": "SourceUnavailable",
+      "code": -32007,
+      "token": "source-unavailable"
+    },
+    {
+      "name": "Cancelled",
+      "code": -32008,
+      "token": "cancelled"
+    },
+    {
+      "name": "NotFound",
+      "code": -32009,
+      "token": "not-found"
+    },
+    {
+      "name": "NoHit",
+      "code": -32010,
+      "token": "no-hit"
+    },
+    {
+      "name": "NoTree",
+      "code": -32011,
+      "token": "no-tree"
+    },
+    {
+      "name": "NotReady",
+      "code": -32012,
+      "token": "not-ready"
+    },
+    {
+      "name": "OutsideSurface",
+      "code": -32013,
+      "token": "outside-surface"
+    }
+  ],
+  "$defs": {
+    "EmptyParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "NullResult": {
+      "type": "null"
+    },
+    "NegotiateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "protocolVersion",
+        "experimental",
+        "processId",
+        "mutation",
+        "posture",
+        "connectionId",
+        "ownerToken",
+        "domains",
+        "methods",
+        "events",
+        "access"
+      ],
+      "properties": {
+        "protocol": {
+          "type": "string"
+        },
+        "protocolVersion": {
+          "type": "string"
+        },
+        "experimental": {
+          "type": "boolean"
+        },
+        "processId": {
+          "type": "integer"
+        },
+        "mutation": {
+          "type": "boolean"
+        },
+        "posture": {
+          "type": "string"
+        },
+        "reactor": {
+          "$ref": "#/$defs/ReactorStatus"
+        },
+        "connectionId": {
+          "type": "string"
+        },
+        "ownerToken": {
+          "type": "string"
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "access": {
+          "type": "object"
+        }
+      }
+    },
+    "OwnerParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "OwnerHandleParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ReleaseOwnedStateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner"
+      ],
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "InspectorRegisterExternalParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner",
+        "displayName"
+      ],
+      "properties": {
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "InspectorOpenRequestedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "view",
+        "origin"
+      ],
+      "properties": {
+        "view": {
+          "type": "string",
+          "enum": [
+            "inspect",
+            "comments"
+          ]
+        },
+        "handle": {
+          "type": "string"
+        },
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "PingResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer"
+        }
+      }
+    },
+    "VisualTreeEnumerateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rootHandle": {
+          "type": "string"
+        },
+        "depth": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "authored": {
+          "type": "boolean"
+        },
+        "annotate": {
+          "type": "boolean"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "VisualNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "type",
+        "childCount",
+        "children"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "uniqueName": {
+          "type": "boolean"
+        },
+        "childCount": {
+          "type": "integer"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VisualNode"
+          }
+        }
+      }
+    },
+    "VisualNodeList": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VisualNode"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "nodes",
+            "authored"
+          ],
+          "properties": {
+            "nodes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/VisualNode"
+              }
+            },
+            "authored": {
+              "type": "boolean"
+            },
+            "sourceInstrumented": {
+              "type": "boolean"
+            },
+            "classificationTruncated": {
+              "type": "boolean"
+            },
+            "classifiedNodes": {
+              "type": "integer"
+            },
+            "censusNodes": {
+              "type": "integer"
+            },
+            "authoredNodes": {
+              "type": "integer"
+            },
+            "classifier": {
+              "type": "string"
+            },
+            "windows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/VisualTreeWindow"
+              }
+            },
+            "reactor": {
+              "$ref": "#/$defs/ReactorAnnotations"
+            }
+          }
+        }
+      ]
+    },
+    "VisualTreePreviewParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handles"
+      ],
+      "properties": {
+        "handles": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "string"
+          }
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "PreviewValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value",
+        "valueState",
+        "valueType",
+        "bindingState",
+        "truncated"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "valueState": {
+          "type": "string"
+        },
+        "valueType": {
+          "type": "string"
+        },
+        "bindingState": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "VisualNodePreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "preview"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "preview": {
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PreviewValue"
+          }
+        },
+        "automationId": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "endLine": {
+          "type": "integer"
+        },
+        "column": {
+          "type": "integer"
+        }
+      }
+    },
+    "VisualTreePreviewResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "previews",
+        "requested",
+        "returned",
+        "truncated"
+      ],
+      "properties": {
+        "previews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VisualNodePreview"
+          }
+        },
+        "requested": {
+          "type": "integer"
+        },
+        "returned": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "VisualTreeFindParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "query"
+      ],
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "appAuthoredOnly": {
+          "type": "boolean"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "QueryParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ofType": {
+          "type": "string"
+        },
+        "with": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string"
+          }
+        },
+        "mode": {
+          "enum": [
+            "many",
+            "one"
+          ]
+        },
+        "rootHandle": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": -1
+        },
+        "authored": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "filter": {
+          "type": "string"
+        },
+        "property": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "QueryWriteParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "property",
+        "value"
+      ],
+      "properties": {
+        "ofType": {
+          "type": "string"
+        },
+        "with": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string"
+          }
+        },
+        "rootHandle": {
+          "type": "string"
+        },
+        "property": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "writeType": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string",
+          "enum": [
+            "theme",
+            "static"
+          ]
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "QueryField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value",
+        "valueState",
+        "valueType",
+        "bindingState"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "valueState": {
+          "type": "string"
+        },
+        "valueType": {
+          "type": "string"
+        },
+        "bindingState": {
+          "type": "string"
+        },
+        "valueSource": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "QueryRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "name",
+        "type",
+        "depth",
+        "context",
+        "uniqueName",
+        "fields"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "context": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "uniqueName": {
+          "type": "boolean"
+        },
+        "parentHandle": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueryField"
+          }
+        }
+      }
+    },
+    "QueryScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rootHandle",
+        "depth",
+        "authored",
+        "ofType"
+      ],
+      "properties": {
+        "rootHandle": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "authored": {
+          "type": "boolean"
+        },
+        "ofType": {
+          "type": "string"
+        }
+      }
+    },
+    "QueryPredicateDiagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "property",
+        "operator",
+        "truth",
+        "reason",
+        "valueType",
+        "valueState"
+      ],
+      "properties": {
+        "property": {
+          "type": "string"
+        },
+        "operator": {
+          "type": "string"
+        },
+        "truth": {
+          "enum": [
+            "true",
+            "false",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "valueType": {
+          "type": "string"
+        },
+        "valueState": {
+          "type": "string"
+        }
+      }
+    },
+    "QueryCandidateDiagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selector",
+        "census",
+        "phase",
+        "reason",
+        "predicates"
+      ],
+      "properties": {
+        "selector": {
+          "type": "string",
+          "description": "Current-session opaque handle selector."
+        },
+        "census": {
+          "$ref": "#/$defs/QueryRow"
+        },
+        "phase": {
+          "enum": [
+            "initial",
+            "final"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "predicates": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/QueryPredicateDiagnostic"
+          }
+        }
+      }
+    },
+    "QueryDiagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "At most 64 KiB of UTF-8 JSON from already acquired observations; truncation does not change query completeness.",
+      "required": [
+        "candidates",
+        "omitted",
+        "truncated"
+      ],
+      "properties": {
+        "candidates": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/QueryCandidateDiagnostic"
+          }
+        },
+        "omitted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "QueryResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "status",
+        "complete",
+        "truncated",
+        "scopeNodes",
+        "censusNodes",
+        "evaluated",
+        "unevaluated",
+        "propertyReads",
+        "propertyRows",
+        "uiThreadMicroseconds",
+        "reasons",
+        "matches",
+        "context",
+        "scope"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "truncatedBy": {
+          "type": "string"
+        },
+        "scopeNodes": {
+          "type": "integer"
+        },
+        "censusNodes": {
+          "type": "integer"
+        },
+        "evaluated": {
+          "type": "integer"
+        },
+        "unevaluated": {
+          "type": "integer"
+        },
+        "propertyReads": {
+          "type": "integer"
+        },
+        "propertyRows": {
+          "type": "integer"
+        },
+        "uiThreadMicroseconds": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "token",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "type": "integer"
+            },
+            "token": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        },
+        "fallback": {
+          "type": "string"
+        },
+        "before": {
+          "$ref": "#/$defs/QueryField"
+        },
+        "after": {
+          "$ref": "#/$defs/QueryField"
+        },
+        "properties": {
+          "$ref": "#/$defs/PropertyGetResult"
+        },
+        "scope": {
+          "$ref": "#/$defs/QueryScope"
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/QueryDiagnostics"
+        },
+        "reasons": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueryRow"
+          }
+        },
+        "context": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueryRow"
+          }
+        }
+      }
+    },
+    "VisualTreeMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "name",
+        "type",
+        "depth"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "uniqueName": {
+          "type": "boolean"
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "reactor": {
+          "$ref": "#/$defs/ReactorMatch"
+        }
+      }
+    },
+    "VisualTreeFindResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "matches",
+        "query",
+        "appAuthoredOnly",
+        "searchedNodes",
+        "censusNodes",
+        "truncated"
+      ],
+      "properties": {
+        "matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VisualTreeMatch"
+          }
+        },
+        "query": {
+          "type": "string"
+        },
+        "appAuthoredOnly": {
+          "type": "boolean"
+        },
+        "searchedNodes": {
+          "type": "integer"
+        },
+        "censusNodes": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "sourceInstrumented": {
+          "type": "boolean"
+        },
+        "classificationTruncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AppAuthoredResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "appAuthored",
+        "sourceInstrumented",
+        "truncated",
+        "classifiedNodes",
+        "censusNodes",
+        "classifier"
+      ],
+      "properties": {
+        "appAuthored": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sourceInstrumented": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "classifiedNodes": {
+          "type": "integer"
+        },
+        "censusNodes": {
+          "type": "integer"
+        },
+        "classifier": {
+          "type": "string"
+        }
+      }
+    },
+    "SubscriptionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "HandleParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "PropertyGetResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "authoredState",
+        "props"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "authoredState": {
+          "type": "string"
+        },
+        "props": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PropertyRow"
+          }
+        }
+      }
+    },
+    "PropertyRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value",
+        "valueType",
+        "editKind"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "valueType": {
+          "type": "string"
+        },
+        "valueSource": {
+          "type": "string"
+        },
+        "editKind": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "writeType": {
+          "type": "string"
+        },
+        "enumValues": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "valueState": {
+          "type": "string"
+        },
+        "binding": {
+          "type": "string"
+        },
+        "authored": {
+          "type": "string"
+        },
+        "authoredKind": {
+          "type": "string"
+        },
+        "authoredKey": {
+          "type": "string"
+        },
+        "liveResourceKind": {
+          "type": "string"
+        },
+        "liveResourceKey": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "chain": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PropertyChainEntry"
+          }
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PropertyRow"
+          }
+        }
+      }
+    },
+    "PropertyChainEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "value",
+        "winner"
+      ],
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "winner": {
+          "type": "boolean"
+        },
+        "targetType": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "authoredFileName": {
+          "type": "string"
+        },
+        "authoredLineNumber": {
+          "type": "integer"
+        }
+      }
+    },
+    "Size": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "w",
+        "h"
+      ],
+      "properties": {
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        }
+      }
+    },
+    "Point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      }
+    },
+    "Rect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        }
+      }
+    },
+    "LayoutParent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "orientation": {
+          "type": "string"
+        },
+        "spacing": {
+          "type": "string"
+        },
+        "padding": {
+          "type": "string"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        },
+        "childIndex": {
+          "type": "integer"
+        },
+        "childCount": {
+          "type": "integer"
+        }
+      }
+    },
+    "GridPosition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "row": {
+          "type": "string"
+        },
+        "column": {
+          "type": "string"
+        },
+        "rowSpan": {
+          "type": "string"
+        },
+        "columnSpan": {
+          "type": "string"
+        }
+      }
+    },
+    "ReferenceEdge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "direction",
+        "element",
+        "cycle"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "LabeledBy, DescribedBy, FlowsTo, FlowsFrom or XYFocusUp/Down/Left/Right; a pending edge can also carry another Reactor reference, such as ToolTipPlacementTarget."
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "out",
+            "in"
+          ],
+          "description": "out: this element names the other one; in: the other element names this one."
+        },
+        "handle": {
+          "type": "string",
+          "description": "The other element, when it is in the inspected tree."
+        },
+        "element": {
+          "type": "string"
+        },
+        "cycle": {
+          "type": "boolean",
+          "description": "Following the same property from the other element comes back here."
+        },
+        "pending": {
+          "type": "boolean",
+          "description": "The target is not shown: it exists outside the live tree (an unselected tab, a closed popup), or Reactor has not created it yet."
+        },
+        "targetType": {
+          "type": "string",
+          "description": "Pending: the target's type, or the type Reactor expects it to be."
+        },
+        "automationId": {
+          "type": "string",
+          "description": "Pending: the AutomationId the reference names."
+        }
+      }
+    },
+    "ReferencesResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "edges"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReferenceEdge"
+          }
+        },
+        "incomingTruncated": {
+          "type": "boolean",
+          "description": "Only part of the tree was searched for elements that point here."
+        }
+      }
+    },
+    "LayoutResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "desired": {
+          "$ref": "#/$defs/Size"
+        },
+        "render": {
+          "$ref": "#/$defs/Size"
+        },
+        "actual": {
+          "$ref": "#/$defs/Size"
+        },
+        "offset": {
+          "$ref": "#/$defs/Point"
+        },
+        "inParent": {
+          "$ref": "#/$defs/Point"
+        },
+        "parent": {
+          "$ref": "#/$defs/LayoutParent"
+        },
+        "grid": {
+          "$ref": "#/$defs/GridPosition"
+        },
+        "screen": {
+          "$ref": "#/$defs/Rect"
+        }
+      }
+    },
+    "ResourceResolveParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "prop"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ResourceResolveResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prop",
+        "value",
+        "valueType"
+      ],
+      "properties": {
+        "prop": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "valueType": {
+          "type": "string"
+        }
+      }
+    },
+    "SourceResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "fileName",
+        "lineNumber",
+        "columnNumber",
+        "authoredState"
+      ],
+      "properties": {
+        "handle": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "fileName": {
+          "type": "string"
+        },
+        "lineNumber": {
+          "type": "integer"
+        },
+        "columnNumber": {
+          "type": "integer"
+        },
+        "authoredState": {
+          "type": "string"
+        },
+        "xaml": {
+          "type": "string"
+        },
+        "authoredFileName": {
+          "type": "string"
+        },
+        "authoredLineNumber": {
+          "type": "integer"
+        },
+        "authoredColumnNumber": {
+          "type": "integer"
+        },
+        "coordinateProvenance": {
+          "type": "string",
+          "enum": [
+            "disk-matched-unique-declaration",
+            "likely-source-line"
+          ]
+        },
+        "sourceEvidence": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "xaml",
+            "csharp"
+          ]
+        },
+        "compiledFileName": {
+          "type": "string"
+        },
+        "onDisk": {
+          "type": "boolean"
+        },
+        "lineCount": {
+          "type": "integer",
+          "description": "csharp, with authoredState stale or pastEnd: the lines in the file on disk."
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "csharp: the files a project-relative call site names in more than one of the app's projects; none is chosen."
+        },
+        "csharp": {
+          "type": "string"
+        },
+        "reactor": {
+          "$ref": "#/$defs/ReactorSourceRef"
+        }
+      }
+    },
+    "OverlayLayoutParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "set": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ]
+        },
+        "owner": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "OverlayLayoutResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "on",
+        "placed",
+        "handle",
+        "box",
+        "marginBands",
+        "padBands",
+        "sizeText"
+      ],
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "placed": {
+          "type": "boolean"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "box": {
+          "$ref": "#/$defs/Rect"
+        },
+        "margin": {
+          "$ref": "#/$defs/Rect"
+        },
+        "padding": {
+          "$ref": "#/$defs/Rect"
+        },
+        "marginBands": {
+          "type": "integer"
+        },
+        "padBands": {
+          "type": "integer"
+        },
+        "sizeText": {
+          "type": "string"
+        }
+      }
+    },
+    "OverlayStateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "toolbarVisible",
+        "highlightHandle",
+        "layoutAdornersOn",
+        "revision",
+        "toolbarOwner",
+        "highlightOwner",
+        "layoutOwner",
+        "activeSurface",
+        "surfaceCount",
+        "toolbarWindow",
+        "toolbarRoot",
+        "selectionWindow",
+        "selectionRoot"
+      ],
+      "properties": {
+        "toolbarVisible": {
+          "type": "boolean"
+        },
+        "highlightHandle": {
+          "type": "string"
+        },
+        "layoutAdornersOn": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "toolbarOwner": {
+          "type": "string"
+        },
+        "highlightOwner": {
+          "type": "string"
+        },
+        "layoutOwner": {
+          "type": "string"
+        },
+        "activeSurface": {
+          "type": "string"
+        },
+        "surfaceCount": {
+          "type": "integer"
+        },
+        "toolbarWindow": {
+          "type": "string"
+        },
+        "toolbarRoot": {
+          "type": "string"
+        },
+        "selectionWindow": {
+          "type": "string"
+        },
+        "selectionRoot": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string",
+          "enum": [
+            "uiLayer",
+            "popup",
+            "none"
+          ]
+        }
+      }
+    },
+    "SurfaceSetActiveParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "SurfaceSetActiveResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "activeSurface",
+        "changed"
+      ],
+      "properties": {
+        "activeSurface": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SurfaceRect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "w": {
+          "type": "integer"
+        },
+        "h": {
+          "type": "integer"
+        }
+      }
+    },
+    "SurfaceEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "rootHandle",
+        "window",
+        "active",
+        "contentWidth",
+        "contentHeight",
+        "screenRect",
+        "isIsland",
+        "hostVisible",
+        "derived"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "rootHandle": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "contentWidth": {
+          "type": "integer"
+        },
+        "contentHeight": {
+          "type": "integer"
+        },
+        "isIsland": {
+          "type": "boolean"
+        },
+        "hostVisible": {
+          "type": "boolean"
+        },
+        "derived": {
+          "type": "boolean"
+        },
+        "screenRect": {
+          "$ref": "#/$defs/SurfaceRect"
+        },
+        "reactor": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SurfaceReactor"
+          }
+        }
+      }
+    },
+    "SurfaceListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "surfaces",
+        "activeSurface"
+      ],
+      "properties": {
+        "activeSurface": {
+          "type": "string"
+        },
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SurfaceEntry"
+          }
+        }
+      }
+    },
+    "OverlayStateChangedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "toolbarVisible",
+        "highlightHandle",
+        "layoutAdornersOn",
+        "revision",
+        "toolbarOwner",
+        "highlightOwner",
+        "layoutOwner"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toolbarVisible": {
+          "type": "boolean"
+        },
+        "highlightHandle": {
+          "type": "string"
+        },
+        "layoutAdornersOn": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "toolbarOwner": {
+          "type": "string"
+        },
+        "highlightOwner": {
+          "type": "string"
+        },
+        "layoutOwner": {
+          "type": "string"
+        }
+      }
+    },
+    "CommentChangedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "total"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "added",
+            "updated",
+            "resolved",
+            "deleted"
+          ],
+          "description": "Missing when more than one comment changed at once; read Comment.list."
+        },
+        "id": {
+          "type": "string",
+          "description": "The comment that changed, when exactly one did."
+        },
+        "total": {
+          "type": "integer",
+          "description": "Open comments now, as Comment.list reports."
+        }
+      }
+    },
+    "SurfaceChangedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "surfaceCount",
+        "activeSurface"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "added",
+            "removed",
+            "active"
+          ],
+          "description": "Missing when surfaces were both added and removed; read Surface.list."
+        },
+        "surfaceCount": {
+          "type": "integer"
+        },
+        "activeSurface": {
+          "type": "string",
+          "description": "The active surface's name, as Surface.list reports it."
+        }
+      }
+    },
+    "WindowStateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "open",
+        "owner",
+        "revision"
+      ],
+      "properties": {
+        "open": {
+          "type": "boolean"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        }
+      }
+    },
+    "SelectionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "handle"
+      ],
+      "properties": {
+        "generation": {
+          "type": "integer"
+        },
+        "handle": {
+          "type": "string"
+        }
+      }
+    },
+    "SelectionSelectResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selected",
+        "generation",
+        "handle"
+      ],
+      "properties": {
+        "selected": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "handle": {
+          "type": "string"
+        }
+      }
+    },
+    "SelectionArmResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "armed",
+        "armOwner",
+        "revision"
+      ],
+      "properties": {
+        "armed": {
+          "type": "boolean"
+        },
+        "armOwner": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        }
+      }
+    },
+    "SelectionArmChangedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "armed",
+        "armOwner",
+        "revision"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "armed": {
+          "type": "boolean"
+        },
+        "armOwner": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        }
+      }
+    },
+    "OwnedStateReleaseResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "released",
+        "retained"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer"
+        },
+        "released": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "retained": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "SetPropertyParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prop",
+        "type",
+        "value"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "handle"
+          ]
+        },
+        {
+          "required": [
+            "name"
+          ]
+        }
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string",
+          "enum": [
+            "theme",
+            "static"
+          ]
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ClearPropertyParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prop"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "handle"
+          ]
+        },
+        {
+          "required": [
+            "name"
+          ]
+        }
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "BindingParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "prop"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "BindingRestoreParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "prop"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "confirmOwnerRebind": {
+          "type": "boolean",
+          "description": "Confirm that restoring this compiled binding calls its entire owner's Bindings.Update() and can replace other live edits."
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "BindingResult": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "segment": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "sourceValue": {
+          "type": "string"
+        },
+        "resolvedValue": {
+          "type": "string"
+        },
+        "resolvedType": {
+          "type": "string"
+        },
+        "targetProperty": {
+          "type": "string"
+        },
+        "targetType": {
+          "type": "string"
+        },
+        "targetValue": {
+          "type": "string"
+        },
+        "targetUnavailable": {
+          "type": "string"
+        },
+        "converterEvaluation": {
+          "type": "string"
+        },
+        "nativeFallback": {
+          "type": "string"
+        },
+        "restoreKind": {
+          "type": "string"
+        },
+        "restoreScope": {
+          "type": "string"
+        },
+        "restoreOwner": {
+          "type": "string"
+        },
+        "warning": {
+          "type": "string"
+        },
+        "writesThrough": {
+          "type": "string"
+        },
+        "writesThroughTo": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        },
+        "bound": {
+          "type": "string"
+        }
+      }
+    },
+    "EditUndo": {
+      "type": "array",
+      "description": "Calls to run in order to put back what the edit replaced; empty with undoReason when nothing can be.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "params"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "HotReload.setProperty",
+              "HotReload.clearProperty",
+              "Resource.assign",
+              "Binding.install",
+              "Binding.restore"
+            ]
+          },
+          "params": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "ResourceAssignParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prop",
+        "key"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "handle"
+          ]
+        },
+        {
+          "required": [
+            "name"
+          ]
+        }
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "theme": {
+          "type": "boolean",
+          "description": "Assign as {ThemeResource} instead of {StaticResource}."
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ResourceAssignResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prop",
+        "key",
+        "kind",
+        "before",
+        "after",
+        "undo"
+      ],
+      "properties": {
+        "prop": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "staticResource",
+            "themeResource"
+          ]
+        },
+        "before": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        },
+        "valueType": {
+          "type": "string"
+        },
+        "warning": {
+          "type": "string",
+          "description": "Set when the replaced value was a TwoWay {x:Bind}: the edit may have changed the app's data, which undo does not put back."
+        },
+        "undo": {
+          "$ref": "#/$defs/EditUndo"
+        },
+        "undoReason": {
+          "type": "string"
+        }
+      }
+    },
+    "BindingInstallParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prop",
+        "path"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "handle"
+          ]
+        },
+        {
+          "required": [
+            "name"
+          ]
+        }
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "OneWay",
+            "OneTime",
+            "TwoWay"
+          ]
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "BindingWriteSourceParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prop",
+        "value"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "handle"
+          ]
+        },
+        {
+          "required": [
+            "name"
+          ]
+        }
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "BindingEditResult": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "bound",
+            "wroteSource"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        },
+        "bound": {
+          "type": "string"
+        },
+        "sourceTarget": {
+          "type": "string"
+        },
+        "sourceBefore": {
+          "type": "string",
+          "description": "The source value before the write, exactly; missing when it has no text form or is too long."
+        },
+        "warning": {
+          "type": "string"
+        },
+        "undo": {
+          "$ref": "#/$defs/EditUndo"
+        },
+        "undoReason": {
+          "type": "string"
+        }
+      }
+    },
+    "BindingWalkParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "prop"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Check this proposed {Binding} path against the DataContext instead of the installed binding."
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ResourceListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prop"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "handle"
+          ]
+        },
+        {
+          "required": [
+            "name"
+          ]
+        }
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ResourceListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prop",
+        "valueType",
+        "keys",
+        "partial"
+      ],
+      "properties": {
+        "prop": {
+          "type": "string"
+        },
+        "valueType": {
+          "type": "string"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Keys whose values fit the property: in scope from the element up to the application, then keys its XAML uses, then WinUI theme brushes."
+        },
+        "partial": {
+          "type": "boolean",
+          "description": "Some dictionaries could not be read or the scan hit its limit."
+        }
+      }
+    },
+    "WalkSegment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "reached": {
+          "type": "boolean"
+        },
+        "found": {
+          "type": "boolean"
+        },
+        "hr": {
+          "type": "string"
+        },
+        "isNull": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      }
+    },
+    "WalkResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "segments"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "description": "none only for a known authored literal; unknown, path-unavailable and source-unavailable are not unbound or healthy verdicts."
+        },
+        "against": {
+          "type": "string"
+        },
+        "againstKind": {
+          "type": "string",
+          "description": "binding means DataContext; explicit source kinds are never retried against it."
+        },
+        "expressionSource": {
+          "type": "string",
+          "enum": [
+            "runtime",
+            "authored",
+            "proposed",
+            "unknown"
+          ]
+        },
+        "authoredState": {
+          "type": "string",
+          "description": "Authored source availability is independent of runtime binding visibility and managed-host capability."
+        },
+        "reason": {
+          "type": "string"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WalkSegment"
+          }
+        },
+        "resolves": {
+          "type": "boolean",
+          "description": "Only with a proposed path: whether it resolves against the DataContext."
+        },
+        "verdict": {
+          "type": "string",
+          "description": "Only with a proposed path: the sentence the in-app inspector shows under its path box."
+        }
+      }
+    },
+    "CommentRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "text",
+        "status",
+        "element",
+        "file",
+        "uri",
+        "anchor",
+        "line",
+        "placed",
+        "handle"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "element": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        },
+        "anchor": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "placed": {
+          "type": "boolean"
+        },
+        "handle": {
+          "type": "string"
+        }
+      }
+    },
+    "CommentListResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "placed",
+        "comments"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer"
+        },
+        "placed": {
+          "type": "integer"
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommentRow"
+          }
+        }
+      }
+    },
+    "CommentAddParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "handle"
+          ]
+        },
+        {
+          "required": [
+            "name"
+          ]
+        }
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "confirmLikelySource": {
+          "type": "boolean",
+          "description": "Explicitly confirm the displayed likely declaration for this capture."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "visual",
+            "binding",
+            "behavior",
+            "a11y",
+            "other"
+          ]
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "CommentAddResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status",
+        "placed"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "placed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "CommentResolveParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "CommentResolveResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      }
+    },
+    "CommentDeleteParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "CommentDeleteResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "deleted",
+        "total",
+        "placed"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "placed": {
+          "type": "integer"
+        }
+      }
+    },
+    "VisualTreeNodeAdded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "parent",
+        "type",
+        "index"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer"
+        }
+      }
+    },
+    "VisualTreeChangedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VisualTreeNodeAdded"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "VisualTreeInvalidatedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "reason",
+        "droppedEvents"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "droppedEvents": {
+          "type": "integer"
+        }
+      }
+    },
+    "SelectionEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "generation",
+        "handle"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "handle": {
+          "type": "string"
+        }
+      }
+    },
+    "FocusEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "generation",
+        "handle"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "description": "The focused element's type, as VisualTree.enumerate reports it."
+        },
+        "name": {
+          "type": "string",
+          "description": "Its x:Name; empty when it has none."
+        }
+      }
+    },
+    "PropertyChangedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "handle",
+        "name",
+        "prop",
+        "value"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "handle": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "prop": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "ReactorComponent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "class",
+            "function",
+            "memo"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      }
+    },
+    "ReactorNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "element"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "element": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "file": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line": {
+          "type": "integer"
+        },
+        "column": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string",
+          "description": "The C# variable or member the element was assigned to, shown like an x:Name."
+        },
+        "nameSource": {
+          "type": "string",
+          "enum": [
+            "csharp-variable",
+            "csharp-source-text"
+          ],
+          "description": "csharp-variable when Reactor recorded the name; csharp-source-text when it was read from the call site's line, which may have changed since the build."
+        },
+        "defaultAutomationName": {
+          "type": "boolean",
+          "description": "The control's AutomationProperties.Name is the default Reactor copied from its caption or placeholder."
+        },
+        "component": {
+          "$ref": "#/$defs/ReactorComponent"
+        },
+        "host": {
+          "$ref": "#/$defs/ReactorHost"
+        }
+      }
+    },
+    "ReactorHost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "window",
+            "island",
+            "host"
+          ]
+        },
+        "window": {
+          "type": "string"
+        },
+        "windowId": {
+          "type": "string"
+        },
+        "windowKey": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/ReactorComponent"
+        },
+        "mount": {
+          "$ref": "#/$defs/ReactorMountSite"
+        },
+        "errorScreen": {
+          "type": "string",
+          "description": "The headline of the error screen Reactor shows instead of the root after a render or commit failed."
+        }
+      }
+    },
+    "ReactorMountSite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line"
+      ],
+      "properties": {
+        "file": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line": {
+          "type": "integer"
+        },
+        "column": {
+          "type": "integer"
+        }
+      }
+    },
+    "ReactorSourceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "element",
+        "handle",
+        "exact"
+      ],
+      "properties": {
+        "element": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "exact": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string"
+        },
+        "mounts": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "The C# variable or member the element was assigned to."
+        },
+        "nameSource": {
+          "type": "string",
+          "enum": [
+            "csharp-variable",
+            "csharp-source-text"
+          ]
+        },
+        "ordinal": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "ReactorMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "element"
+      ],
+      "properties": {
+        "element": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nameSource": {
+          "type": "string",
+          "enum": [
+            "csharp-variable",
+            "csharp-source-text"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        }
+      }
+    },
+    "SurfaceReactor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "rootHandle"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "window",
+            "island",
+            "host"
+          ]
+        },
+        "rootHandle": {
+          "type": "string"
+        },
+        "windowId": {
+          "type": "string"
+        },
+        "windowKey": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/ReactorComponent"
+        },
+        "mountFile": {
+          "type": "string"
+        },
+        "mountLine": {
+          "type": "integer"
+        },
+        "mountColumn": {
+          "type": "integer"
+        }
+      }
+    },
+    "ReactorDescribeParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ReactorNamedValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "property": {
+          "type": "string"
+        },
+        "modifier": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "redacted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ReactorComponentProps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "values"
+      ],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorNamedValue"
+          }
+        }
+      }
+    },
+    "ReactorElementResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "absent",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "tagged": {
+          "type": "boolean"
+        },
+        "element": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "fileOnDisk": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "column": {
+          "type": "integer"
+        },
+        "component": {
+          "$ref": "#/$defs/ReactorComponent"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "props": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorNamedValue"
+          }
+        },
+        "modifierSource": {
+          "type": "string",
+          "enum": [
+            "reactor",
+            "convention"
+          ]
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorNamedValue"
+          }
+        },
+        "themeBindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorThemeBinding"
+          }
+        },
+        "handlers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorHandler"
+          }
+        },
+        "componentProps": {
+          "$ref": "#/$defs/ReactorComponentProps"
+        }
+      }
+    },
+    "ReactorThemeBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "property",
+        "resourceKey"
+      ],
+      "properties": {
+        "property": {
+          "type": "string"
+        },
+        "resourceKey": {
+          "type": "string"
+        }
+      }
+    },
+    "ReactorHandler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "method",
+        "signature",
+        "invokable"
+      ],
+      "properties": {
+        "event": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "modifier": {
+          "type": "boolean"
+        },
+        "invokable": {
+          "type": "boolean"
+        },
+        "needsValue": {
+          "type": "boolean"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        }
+      }
+    },
+    "ReactorCodeLocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "fileOnDisk": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "column": {
+          "type": "integer"
+        },
+        "method": {
+          "type": "string"
+        },
+        "checksumAlgorithm": {
+          "type": "string"
+        },
+        "checksum": {
+          "type": "string"
+        },
+        "stale": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ReactorHook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "kind"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "state",
+            "reducer",
+            "ref",
+            "memo",
+            "effect",
+            "context",
+            "persisted",
+            "navigationLifecycle",
+            "unknown"
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "context": {
+          "type": "string"
+        },
+        "canSet": {
+          "type": "boolean"
+        },
+        "editable": {
+          "type": "boolean"
+        },
+        "migrated": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string",
+          "description": "The C# variable the hook was assigned to, when Reactor recorded it."
+        },
+        "line": {
+          "type": "integer",
+          "description": "The line of the hook's Use* call, when Reactor recorded it."
+        },
+        "nameSource": {
+          "type": "string",
+          "enum": [
+            "csharp-source-text"
+          ],
+          "description": "csharp-source-text when Reactor recorded no name and DevTools read it from the component's C#, which may have changed since the build."
+        }
+      }
+    },
+    "ReactorContextRead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hook",
+        "name",
+        "value"
+      ],
+      "properties": {
+        "hook": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "isDefault": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ReactorComponentInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "isRoot",
+        "mounted"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "class",
+            "function",
+            "memo"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "isRoot": {
+          "type": "boolean"
+        },
+        "mounted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ReactorComponentResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "none",
+            "absent",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "errorScreen": {
+          "type": "boolean",
+          "description": "none: the window shows Reactor's error screen instead of its root; reason says why."
+        },
+        "version": {
+          "type": "string"
+        },
+        "api": {
+          "type": "string",
+          "enum": [
+            "reactor"
+          ]
+        },
+        "exact": {
+          "type": "boolean"
+        },
+        "idle": {
+          "type": "boolean"
+        },
+        "component": {
+          "$ref": "#/$defs/ReactorComponentInfo"
+        },
+        "declared": {
+          "$ref": "#/$defs/ReactorCodeLocation"
+        },
+        "definition": {
+          "$ref": "#/$defs/ReactorCodeLocation"
+        },
+        "props": {
+          "$ref": "#/$defs/ReactorComponentProps"
+        },
+        "hooks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorHook"
+          }
+        },
+        "unindexedHooks": {
+          "type": "array",
+          "description": "Hooks Reactor named whose index is not known statically (after a hook in a branch, a loop or a composite hook): shown, but not matched to a live hook.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "contexts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorContextRead"
+          }
+        }
+      }
+    },
+    "ReactorSetStateParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "hook",
+        "value"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "hook": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "value": {
+          "type": "string",
+          "description": "Parsed to the hook's value type: numbers, text, true/false, enum names, or null for a nullable."
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ReactorInvokeParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "event"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "description": "The handler's one text, number, bool or enum argument, when it takes one."
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ReactorWriteResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "refused",
+            "threw",
+            "absent",
+            "unavailable"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "indeterminate": {
+          "type": "boolean"
+        },
+        "component": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "requested": {
+          "type": "string"
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "waitedForIdle": {
+          "type": "boolean"
+        },
+        "rendered": {
+          "type": "boolean"
+        },
+        "api": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "exception": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "ResourceGetParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "key"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string",
+          "description": "Where the lookup starts: the element's resources, its ancestors', then the application's."
+        },
+        "key": {
+          "type": "string"
+        },
+        "fromElement": {
+          "type": "boolean",
+          "description": "The handle names a chosen element (report a hit on it as scope element) rather than a window root."
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ResourceSetParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "key",
+        "value",
+        "scope"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "description": "A color (#AARRGGBB) for brushes, or text the key's current type can parse."
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "element",
+            "app"
+          ]
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ResourceResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "refused",
+            "unavailable"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "indeterminate": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "theme": {
+          "type": "string"
+        },
+        "found": {
+          "type": "boolean"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "dictionary": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "valueType": {
+          "type": "string"
+        },
+        "requested": {
+          "type": "string"
+        },
+        "written": {
+          "type": "string"
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "added": {
+          "type": "boolean"
+        },
+        "refreshedRoots": {
+          "type": "integer"
+        }
+      }
+    },
+    "ReactorStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "present",
+        "agent"
+      ],
+      "properties": {
+        "annotations": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "published"
+          ],
+          "description": "Where element annotations come from: the managed agent, or the diagnostics Reactor publishes on each control (no agent needed)."
+        },
+        "present": {
+          "type": "boolean"
+        },
+        "agent": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "absent",
+            "unavailable"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "api": {
+          "type": "string",
+          "enum": [
+            "reactor"
+          ],
+          "description": "How DevTools reads Reactor: its public diagnostics API."
+        },
+        "sourceMap": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "ReactorAnnotations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "present",
+        "agent"
+      ],
+      "properties": {
+        "annotations": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "published"
+          ],
+          "description": "Where element annotations come from: the managed agent, or the diagnostics Reactor publishes on each control (no agent needed)."
+        },
+        "present": {
+          "type": "boolean"
+        },
+        "agent": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "absent",
+            "unavailable"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "api": {
+          "type": "string",
+          "enum": [
+            "reactor"
+          ],
+          "description": "How DevTools reads Reactor: its public diagnostics API."
+        },
+        "sourceMap": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorNode"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unmapped": {
+          "type": "integer"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "incompleteReason": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "VisualTreeWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "window",
+        "title",
+        "surface",
+        "roots"
+      ],
+      "properties": {
+        "window": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "surface": {
+          "type": "string"
+        },
+        "roots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ReactorDescribeResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "nodes",
+        "files",
+        "truncated"
+      ],
+      "properties": {
+        "annotations": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "published"
+          ],
+          "description": "Where element annotations come from: the managed agent, or the diagnostics Reactor publishes on each control (no agent needed)."
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "absent",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "sourceMap": {
+          "type": "boolean"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorNode"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unmapped": {
+          "type": "integer"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "incompleteReason": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ReactorRendered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "component"
+      ],
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        }
+      }
+    },
+    "ReactorEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "state",
+            "unmount",
+            "renderError",
+            "commitError",
+            "swallowedError",
+            "hresult",
+            "warning",
+            "hotReload",
+            "windowOpened",
+            "windowClosed",
+            "rendered",
+            "keyedList",
+            "other"
+          ]
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info",
+            "verbose"
+          ]
+        },
+        "event": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string"
+        },
+        "log": {
+          "type": "boolean"
+        },
+        "replay": {
+          "type": "boolean"
+        },
+        "component": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string",
+          "description": "commitError: the commit phase that threw."
+        },
+        "exception": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "hresult": {
+          "type": "string"
+        },
+        "hook": {
+          "type": "string"
+        },
+        "valueType": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "windowType": {
+          "type": "string"
+        },
+        "hwnd": {
+          "type": "number"
+        },
+        "source": {
+          "type": "string"
+        },
+        "types": {
+          "type": "number"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "control": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "count": {
+          "type": "number"
+        },
+        "keys": {
+          "type": "number"
+        },
+        "first": {
+          "type": "boolean",
+          "description": "keyedList: this list just went wrong (not a repeat of a reported bailout); counted by the toolbar badge."
+        },
+        "file": {
+          "type": "string",
+          "description": "keyedList: the C# file of the list call site, when Reactor reports it."
+        },
+        "line": {
+          "type": "number"
+        },
+        "column": {
+          "type": "number"
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorRendered"
+          }
+        }
+      }
+    },
+    "ReactorEnableParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "renders": {
+          "type": "boolean",
+          "description": "Also report each component render (needs a Reactor with ComponentRendered)."
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ReactorLogsParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "since": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only entries with a seq at least this."
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "description": "The least severe level to include (default info)."
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live process-owned HWND; unsupported scoped operations fail."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$",
+          "description": "Constrain execution to this live opaque visual-tree subtree handle, intersected with window when supplied."
+        }
+      }
+    },
+    "ReactorLogsResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "entries",
+        "next",
+        "dropped",
+        "errors"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "absent",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReactorEvent"
+          }
+        },
+        "next": {
+          "type": "integer"
+        },
+        "dropped": {
+          "type": "integer"
+        },
+        "errors": {
+          "type": "integer"
+        },
+        "warnings": {
+          "type": "integer",
+          "description": "Keyed-list bailouts since launch, each counted once."
+        }
+      }
+    }
+  }
+}

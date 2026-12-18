@@ -38,10 +38,18 @@ import {
 } from './run-utils';
 import { getWorkspaceRoots, NO_WORKSPACE_MESSAGE } from './workspace';
 import { launchRunProcess } from './run-launch';
-import { DebugLaunchCancelled, WinAppRunFailure } from './run-exit';
+import { endRun } from './process-tree';
+import { DebugLaunchCancelled, WinAppRunFailure, claimRunSession, endsRun, unexpectedExitMessage } from './run-exit';
 import { resolveProjectDirectory as resolveProjectDirectoryCore } from './project-resolver';
 import { ManifestEditorProvider } from './manifest-editor/manifest-editor-provider';
 import { activateXaml, deactivateXaml } from './xaml/xamlLanguageService';
+import { DevToolsPanel } from './devtools/devtools-panel';
+import {
+	devToolsConfigError, devToolsSourceRoot, devToolsSpawnArgs, shouldAttachDebugger, shouldUseDevTools,
+	unsupportedAppTypeReason, withDevToolsOff,
+} from './devtools/launch-options';
+import { registerDevToolsCommands } from './devtools/commands';
+import { trackDebuggerPauses } from './devtools/debug-pause';
 import { registerManifestIntelliSense } from './manifest-intellisense/manifest-intellisense';
 import { SchemaModel } from './manifest-schema/schema-model';
 import { loadSchemaModel } from './manifest-schema/xsd-parser';
@@ -105,7 +113,8 @@ import {
 	getDebuggerExtensionRequirement,
 	getDebuggerTypeFromChoice,
 	resolveDebuggerTypeForRun,
-	validateRunInput
+	validateRunInput,
+	type DebuggerTypeResolution
 } from './debugger-resolver';
 import { NoOpDebugAdapter } from './noop-debug-adapter';
 import { registerWinappNewCommand } from './new-command';
@@ -1286,22 +1295,23 @@ class WinAppDebugConfigurationProvider implements vscode.DebugConfigurationProvi
 			config.request = 'launch';
 		}
 
-		// Ensure the extension backing the underlying debugger is installed before
-		// the session starts, so a first-run user isn't dropped into a half-started
-		// session (issue #32). When no debuggerType is configured, let the user
-		// choose the extension matching their project instead of assuming coreclr.
-		const debuggerResolution = resolveDebuggerTypeForRun(config.debuggerType, config.aot);
-		if (debuggerResolution.error) {
-			vscode.window.showErrorMessage(debuggerResolution.error);
-			return undefined;
-		}
+		// Ensure the debugger extension is installed before the session starts so a first-run user isn't
+		// dropped into a half-started session (issue #32); with no debuggerType, the user picks it.
+		// Skipped for a no-debug run: nothing attaches, so demanding a debugger would block the launch.
+		if (shouldAttachDebugger(config)) {
+			const debuggerResolution = resolveDebuggerTypeForRun(config.debuggerType, config.aot);
+			if (debuggerResolution.error) {
+				vscode.window.showErrorMessage(debuggerResolution.error);
+				return undefined;
+			}
 
-		const debuggerType = await resolveDebuggerType(debuggerResolution.debuggerType);
-		if (!debuggerType) {
-			return undefined;
+			const debuggerType = await resolveDebuggerType(debuggerResolution.debuggerType);
+			if (!debuggerType) {
+				return undefined;
+			}
+			// Persist the resolved type so the attach step uses the matching debugger.
+			config.debuggerType = debuggerType;
 		}
-		// Persist the resolved type so the attach step uses the matching debugger.
-		config.debuggerType = debuggerType;
 
 		return config;
 	}
@@ -1334,9 +1344,13 @@ class WinAppDebugConfigurationProvider implements vscode.DebugConfigurationProvi
 			return undefined;
 		}
 
-		// The CLI reports bad option values itself; these three are rejected
-		// here because they break the debug session, so it never sees them.
+		// The CLI reports bad option values itself; these are rejected here because they
+		// break the debug session or (devTools) would never reach the CLI.
 		const optionErrors = validateDebugRunOptions(runOptionsFromDebugConfig(config, input ?? ''));
+		const devToolsError = devToolsConfigError(config);
+		if (devToolsError) {
+			optionErrors.push(devToolsError);
+		}
 		if (optionErrors.length > 0) {
 			vscode.window.showErrorMessage(optionErrors.join(' '));
 			return undefined;
@@ -1371,6 +1385,14 @@ class WinAppDebugConfigurationProvider implements vscode.DebugConfigurationProvi
 
 		return config;
 	}
+}
+
+/** An explicit DevTools request for an app that isn't WinUI 3; the app still runs. */
+function warnDevToolsUnsupported(description: string): void {
+	getWinappOutputChannel().appendLine(`DevTools is not supported for this app: ${description}. Launching without DevTools.`);
+	void vscode.window.showWarningMessage(
+		`WinUI DevTools only works with WinUI 3 apps, and ${description}. The app was started without DevTools; `
+		+ 'remove "devTools" from this launch configuration to hide this warning.');
 }
 
 /**
@@ -1434,10 +1456,14 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 
 			const cliPath = getWinappCliPath(this.extensionPath);
 
-			// Resolution normally sets this before the adapter starts, but keep
-			// the Native AOT constraint here too in case another caller bypasses
-			// the configuration provider.
-			const debuggerResolution = resolveDebuggerTypeForRun(config.debuggerType, config.aot);
+			// Ctrl+F5 or "noDebug": true still launches with DevTools but skips the debugger extension, the
+			// only piece that needs C# Dev Kit. Checked once so the extension gate and child session agree.
+			const attachDebugger = shouldAttachDebugger(config);
+
+			// Resolution normally sets this before the adapter starts, but keep the Native AOT constraint here
+			// too in case another caller bypasses the configuration provider. Without a debugger it can't apply.
+			const debuggerResolution: DebuggerTypeResolution = attachDebugger
+				? resolveDebuggerTypeForRun(config.debuggerType, config.aot) : { debuggerType: undefined };
 			if (debuggerResolution.error) {
 				throw new Error(debuggerResolution.error);
 			}
@@ -1446,12 +1472,13 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 			// Safety net: resolveDebugConfiguration already verifies the required
 			// extension before the session starts, but re-check here so we never
 			// launch the process only to fail on attach if resolution was bypassed.
-			if (!await ensureDebuggerExtensionInstalled(debuggerType)) {
+			if (attachDebugger && !await ensureDebuggerExtensionInstalled(debuggerType)) {
 				return new vscode.DebugAdapterInlineImplementation(new NoOpDebugAdapter());
 			}
 
 			let args = config.args || '';
-			if (debuggerType === 'node') {
+			// The inspector is only for the Node debugger to attach to; Run Without Debugging leaves it off.
+			if (debuggerType === 'node' && attachDebugger) {
 				args = '--inspect' + (config.port ? `=${config.port}` : '') + ' ' + args;
 			}
 
@@ -1461,112 +1488,187 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 			// what the interactive picker resolved.
 			runOptions.project = resolveRunProject(runOptions.project, pickedProject);
 
-			const baseSpawnArgs = buildRunArgs(runOptions);
+			// The build and launch wait for the launch request, so a Stop or Restart during them reaches this adapter.
+			const stop = new AbortController();
+			const launch = async (): Promise<void> => {
+				const baseSpawnArgs = [...buildRunArgs(runOptions), ...devToolsSpawnArgs(config)];
 
-			const outputChannel = getWinappOutputChannel();
-			const { processId, runProcess } = await launchRunProcess({
-				cliPath,
-				args: baseSpawnArgs,
-				cwd,
-				outputChannel
-			});
-
-			// Build the attach debug configuration
-			const debugConfiguration: vscode.DebugConfiguration = {
-				type: debuggerType,
-				name: config.name || 'Attach to WinApp Package',
-				request: 'attach'
-			};
-
-			if (debuggerType === 'node') {
-				debugConfiguration.port = config.port || 9229;
-			} else {
-				debugConfiguration.processId = processId;
-			}
-
-			const parentSession = session;
-
-			// Tear down exactly once, whichever side finishes first: the child debug
-			// session ending or the winapp run process exiting. Killing the run
-			// process here prevents it from being orphaned in the background.
-			let teardownRequested = false;
-			const teardown = () => {
-				if (teardownRequested) {
-					return;
+				const outputChannel = getWinappOutputChannel();
+				const signal = stop.signal;
+				if (signal.aborted) {
+					throw new DebugLaunchCancelled();
 				}
-				teardownRequested = true;
-				disposable.dispose();
-				runProcess.kill();
-				vscode.debug.stopDebugging(parentSession);
-			};
+				let launched: Awaited<ReturnType<typeof launchRunProcess>>;
+				try {
+					launched = await launchRunProcess({ cliPath, args: baseSpawnArgs, cwd, outputChannel, signal });
+				} catch (launchError) {
+					// The CLI refused DevTools because the app isn't WinUI 3; it still starts, without DevTools.
+					const reason = launchError instanceof WinAppRunFailure
+						? unsupportedAppTypeReason(baseSpawnArgs, launchError.message) : undefined;
+					if (!reason) { throw launchError; }
+					launched = await launchRunProcess({ cliPath, args: withDevToolsOff(baseSpawnArgs), cwd, outputChannel, signal });
+					warnDevToolsUnsupported(reason);
+				}
+				const { processId, runProcess, warning, devToolsAttached, devToolsUnavailable, devToolsHeadless } = launched;
+				if (signal.aborted) {
+					endRun(runProcess, processId, true);
+					throw new DebugLaunchCancelled();
+				}
+				// The app is running; this is a partial failure such as DevTools not attaching.
+				if (warning) {
+					void vscode.window.showWarningMessage(`WinApp launched the app, but reported: ${warning}`);
+				}
 
-			// When the child debug session ends, tear down the run process and parent session
-			const disposable = vscode.debug.onDidTerminateDebugSession((ended) => {
-				if (ended.parentSession === parentSession) {
+				// Not the launch.json name: VS Code finds a restarted session's configuration by its name.
+				const debugConfiguration: vscode.DebugConfiguration = {
+					type: debuggerType,
+					name: `${config.name || 'WinApp'} (app ${processId})`,
+					request: 'attach'
+				};
+
+				if (debuggerType === 'node') {
+					debugConfiguration.port = config.port || 9229;
+				} else {
+					debugConfiguration.processId = processId;
+				}
+
+				const parentSession = session;
+				const run = claimRunSession(parentSession);
+
+				// Tear down exactly once, whichever side finishes first: a Stop, the child debug session
+				// ending or the winapp run process exiting. A user Stop also closes the app, like cancelling
+				// `winapp run`; a run that exits on its own does not. A parent that is ending isn't stopped again.
+				let teardownRequested = false;
+				const teardown = (stopApp = false, stopSession = true) => {
+					if (teardownRequested) {
+						return;
+					}
+					teardownRequested = true;
+					disposable.dispose();
+					launchedApps.delete(closeWithWindow);
+					DevToolsPanel.closeFor(processId);
+					endRun(runProcess, processId, stopApp);
+					// After a restart the session belongs to the newer run; stopping it would end that run too.
+					if (stopSession && run.owns()) {
+						vscode.debug.stopDebugging(parentSession);
+					}
+				};
+				const closeWithWindow = () => teardown(true, false);
+
+				// The parent ending is also a Stop; a restart reuses its id, so stopping it would end the new run.
+				const disposable = vscode.debug.onDidTerminateDebugSession((ended) => {
+					if (endsRun(ended, parentSession, processId)) {
+						teardown(true, ended.id !== parentSession.id);
+					}
+				});
+
+				// When the winapp run process exits (app closed), stop the debug session. It exits with the app's
+				// own code, so a failure code nobody asked for (no Stop) is a crash worth saying out loud.
+				runProcess.on('close', (code: number | null) => {
+					const crashed = !teardownRequested ? unexpectedExitMessage(code, DevToolsPanel.lastEditFor(processId)) : undefined;
 					teardown();
-				}
-			});
+					if (crashed) {
+						outputChannel.appendLine(crashed);
+						void vscode.window.showErrorMessage(crashed, 'Show Output').then(choice => {
+							if (choice === 'Show Output') { outputChannel.show(true); }
+						});
+					}
+				});
 
-			// When the winapp run process exits (app closed), stop the debug session
-			runProcess.on('close', () => {
-				teardown();
-			});
+				// Stop and Restart go to this parent (the child is lifecycle-managed), before the debugger can
+				// kill the app, so the app's exit is never mistaken for a crash.
+				signal.addEventListener('abort', () => teardown(true, false));
+				launchedApps.add(closeWithWindow);
 
-			// Start the real debug session as a child of the winapp session.
-			// startDebugging resolves false when the child debugger can't attach —
-			// most commonly because the installed debugger extension doesn't match
-			// the project type (e.g. a C# extension was reused for a C/C++ app).
-			// If it throws, tear down so the winapp run process is not left orphaned.
-			try {
-				const started = await vscode.debug.startDebugging(folder, debugConfiguration, { parentSession: session });
-				if (!started) {
-					teardown();
-					const debuggerName = getDebuggerExtensionRequirement(debuggerType)?.name ?? `"${debuggerType}"`;
-					await promptAndInstallDebuggerChoice(
-						`The ${debuggerName} debugger couldn't attach to your app. ` +
-						`This usually means the installed debugger extension doesn't match your project type. ` +
-						`Install the debugger that matches your project, then start debugging again:`,
-						'you selected it after the previous debugger failed to attach'
-					);
-					return new vscode.DebugAdapterInlineImplementation(new NoOpDebugAdapter());
-				}
-			} catch (startError) {
-				teardown();
-				throw startError;
-			}
-
-			// Return an inline no-op adapter — the real debugging happens in the child session above
-			return new vscode.DebugAdapterInlineImplementation(new NoOpDebugAdapter());
-		} catch (error) {
-			// Dismissing a prompt is a decision, not a failure. VS Code ends
-			// the session quietly; an error toast would just blame the user.
-			if (error instanceof DebugLaunchCancelled) {
-				throw error;
-			}
-
-			const message = error instanceof Error ? error.message : String(error);
-
-			// A run failure has already written the full CLI output to the
-			// channel; point the user at it instead of pasting a build log into
-			// a toast that truncates it.
-			if (error instanceof WinAppRunFailure) {
-				const showOutput = 'Show Output';
-				void vscode.window.showErrorMessage(`Failed to launch and attach: ${message}`, showOutput)
-					.then(action => {
-						if (action === showOutput) {
-							getWinappOutputChannel().show(true);
+				// The real debug session runs as a child. startDebugging resolves false when the debugger can't
+				// attach, usually a debugger extension that doesn't match the project type; if it throws, tear
+				// down so the winapp run process is not orphaned.
+				try {
+					if (attachDebugger) {
+						const started = await vscode.debug.startDebugging(folder, debugConfiguration, {
+							parentSession, lifecycleManagedByParent: true, compact: true
+						});
+						if (!started) {
+							teardown(false, false);
+							if (signal.aborted) {
+								throw new DebugLaunchCancelled();
+							}
+							const debuggerName = getDebuggerExtensionRequirement(debuggerType)?.name ?? `"${debuggerType}"`;
+							void promptAndInstallDebuggerChoice(
+								`The ${debuggerName} debugger couldn't attach to your app. ` +
+								`This usually means the installed debugger extension doesn't match your project type. ` +
+								`Install the debugger that matches your project, then start debugging again:`,
+								'you selected it after the previous debugger failed to attach'
+							);
+							throw new DebugLaunchCancelled();
 						}
-					}, () => { });
-			} else {
-				vscode.window.showErrorMessage(`Failed to launch and attach: ${message}`);
-			}
-			throw error;
+					}
+				} catch (startError) {
+					teardown(false, false);
+					throw startError;
+				}
+
+				// With the app running, debugger attached or not, surface the DevTools panel for the same process.
+				// Failures are reported inside the panel so a DevTools problem never takes down a working session.
+				if (!devToolsAttached && devToolsUnavailable && shouldUseDevTools(config) && !warning) {
+					void vscode.window.showWarningMessage(`The app is running, but WinUI DevTools didn't start: ${devToolsUnavailable}`);
+				}
+				if (devToolsAttached && shouldUseDevTools(config)) {
+					DevToolsPanel.trackLaunch(processId);
+					const sourceRoot = devToolsSourceRoot(cwd, runOptions.input, runOptions.project);
+					// Headless draws nothing in the app, as in the CLI; the toolbar or Show DevTools Panel opens it.
+					if (devToolsHeadless) {
+						void DevToolsPanel.connectInBackground(processId, vscode.Uri.file(this.extensionPath), sourceRoot);
+					} else {
+						void DevToolsPanel.show(processId, vscode.Uri.file(this.extensionPath), vscode.ViewColumn.Beside, sourceRoot);
+					}
+				}
+			};
+			return new vscode.DebugAdapterInlineImplementation(new NoOpDebugAdapter({
+				launch: () => launch().catch(reportLaunchFailure),
+				stop: () => stop.abort(),
+			}));
+		} catch (error) {
+			reportLaunchFailure(error);
 		}
 	}
 }
 
+/** Stops the apps this window launched; they would otherwise outlive the window. */
+const launchedApps = new Set<() => void>();
+
+/** Reports a failed launch, then ends the session without VS Code's own dialog. */
+function reportLaunchFailure(error: unknown): never {
+	// Dismissing a prompt is a decision, not a failure. VS Code ends
+	// the session quietly; an error toast would just blame the user.
+	if (error instanceof DebugLaunchCancelled) {
+		throw error;
+	}
+
+	const message = error instanceof Error ? error.message : String(error);
+
+	// A run failure has already written the full CLI output to the
+	// channel; point the user at it instead of pasting a build log into
+	// a toast that truncates it.
+	if (error instanceof WinAppRunFailure) {
+		const showOutput = 'Show Output';
+		void vscode.window.showErrorMessage(`Failed to launch and attach: ${message}`, showOutput)
+			.then(action => {
+				if (action === showOutput) {
+					getWinappOutputChannel().show(true);
+				}
+			}, () => { });
+	} else {
+		vscode.window.showErrorMessage(`Failed to launch and attach: ${message}`);
+	}
+	// The toast already explains it; a plain rethrow adds VS Code's own modal with "Open 'launch.json'".
+	throw new DebugLaunchCancelled();
+}
+
 export function activate(context: vscode.ExtensionContext) {
 	const extensionPath = context.extensionPath;
+	registerDevToolsCommands(context);
+	context.subscriptions.push(trackDebuggerPauses());
 	const provider = new WinAppDebugConfigurationProvider(extensionPath);
 
 	// Dispose the shared WinApp output channel when the extension unloads.
@@ -1734,9 +1836,12 @@ export function activate(context: vscode.ExtensionContext) {
 				['stable', 'preview', 'experimental', 'none'],
 				{ placeHolder: 'Select SDK installation mode' }
 			);
+			if (!sdkMode) {
+				return;
+			}
 
 			let command = `init ${escapePowerShellArg(selectedPath)} --use-defaults`;
-			if (sdkMode && sdkMode !== 'stable') {
+			if (sdkMode !== 'stable') {
 				command += ` --setup-sdks ${sdkMode}`;
 			}
 
@@ -1883,11 +1988,14 @@ export function activate(context: vscode.ExtensionContext) {
 
 			const sdkMode = await vscode.window.showQuickPick(
 				['stable', 'preview', 'experimental'],
-				{ placeHolder: 'Select SDK installation mode (optional)' }
+				{ placeHolder: 'Select SDK installation mode' }
 			);
+			if (!sdkMode) {
+				return;
+			}
 
 			let command = 'update';
-			if (sdkMode && sdkMode !== 'stable') {
+			if (sdkMode !== 'stable') {
 				command += ` --setup-sdks ${sdkMode}`;
 			}
 
@@ -2022,11 +2130,11 @@ export function activate(context: vscode.ExtensionContext) {
 				'Executables': ['exe'],
 				'All files': ['*']
 			});
-
-			let command = 'create-debug-identity';
-			if (entrypoint) {
-				command += ` ${escapePowerShellArg(entrypoint)}`;
+			if (!entrypoint) {
+				return;
 			}
+
+			const command = `create-debug-identity ${escapePowerShellArg(entrypoint)}`;
 
 			await runWinappCommand(extensionPath, command, workspacePath);
 		})
@@ -2049,11 +2157,11 @@ export function activate(context: vscode.ExtensionContext) {
 				['packaged', 'sparse'],
 				{ placeHolder: 'Select manifest template type' }
 			);
-
-			let command = 'manifest generate';
-			if (template) {
-				command += ` --template ${template}`;
+			if (!template) {
+				return;
 			}
+
+			const command = `manifest generate --template ${template}`;
 
 			await runWinappCommand(extensionPath, command, projectDir);
 		})
@@ -2220,6 +2328,9 @@ export function activate(context: vscode.ExtensionContext) {
 				['Local (.winapp in workspace)', 'Global (shared cache)'],
 				{ placeHolder: 'Which path to retrieve?' }
 			);
+			if (!global) {
+				return;
+			}
 
 			let command = 'get-winapp-path';
 			if (global === 'Global (shared cache)') {
@@ -2281,6 +2392,9 @@ export function activate(context: vscode.ExtensionContext) {
 				prompt: 'Enter certificate password (leave empty for default)',
 				password: true
 			});
+			if (password === undefined) {
+				return;
+			}
 
 			// Use spawn with an args array (shell: false) to avoid exposing
 			// the password in terminal history and to prevent argument injection.
@@ -2330,6 +2444,9 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export async function deactivate(): Promise<void> {
+	for (const stopApp of [...launchedApps]) {
+		stopApp();
+	}
 	debuggerLogChannel?.dispose();
 	debuggerLogChannel = undefined;
 	await deactivateXaml();

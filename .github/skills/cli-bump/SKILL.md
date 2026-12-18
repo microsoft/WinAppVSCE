@@ -23,18 +23,22 @@ tests fail, or to bump the CLI by hand.
 2. Read the release notes from the pinned tag (`cli-version.json`) up to the new tag. List
    changes to commands the extension calls: renamed or removed flags, new required
    arguments, changed `--json` output, and new commands or flags.
-3. Set `releaseTag` in `cli-version.json`, then:
+3. Set `releaseTag` in `cli-version.json` (replacing a `ciBuild` pin, if there is one), then:
 
    ```powershell
    npm run download-cli
    npm run sync-schemas
    npm run compile
+   npm run check-devtools-schema
    npm run test:unit
    ```
 
    The `*-cli-contract.test.ts` tests compare the extension's flags with the CLI's
    `--cli-schema`. Fix the extension (argument builders such as `pack-args.ts` and
-   `run-options.ts`, and result parsers) rather than the contract.
+   `run-options.ts`, and result parsers) rather than the contract. If
+   `check-devtools-schema` reports that the CLI's DevTools protocol changed, follow the
+   `devtools-cli-sync` skill to adapt the DevTools panel and re-pin
+   `schemas/devtools/winapp-devtools-schema.json`.
 4. For changes to `run`, `pack`, `sign`, or `new`, also run the matching E2E spec in
    `src/test/e2e/` or drive it with the `vsce-testing` skill.
 5. Report: what changed in the CLI, what you adapted, test results, and new CLI features the

@@ -33,6 +33,11 @@
     "workspaceContains:**/*.xaml.cs",
     "onLanguage:xml",
     "onDebugResolve:winapp",
+    "onCommand:winapp.attachDevTools",
+    "onCommand:winapp.showDevTools",
+    "onCommand:winapp.openDevToolsComments",
+    "onCommand:winapp.devToolsTogglePick",
+    "onWebviewPanel:winapp.devToolsPanel",
     "onCommand:winapp.new",
     "onCommand:winapp.init",
     "onCommand:winapp.initSparse",
@@ -89,9 +94,6 @@
         "filenames": [
           "AppxManifest.xml",
           "appxmanifest.xml"
-        ],
-        "aliases": [
-          "AppxManifest"
         ]
       }
     ],
@@ -103,6 +105,26 @@
       }
     ],
     "commands": [
+      {
+        "command": "winapp.attachDevTools",
+        "title": "Attach DevTools to Running App",
+        "category": "WinApp"
+      },
+      {
+        "command": "winapp.showDevTools",
+        "title": "Show DevTools Panel",
+        "category": "WinApp"
+      },
+      {
+        "command": "winapp.openDevToolsComments",
+        "title": "Open DevTools Comments",
+        "category": "WinApp"
+      },
+      {
+        "command": "winapp.devToolsTogglePick",
+        "title": "Toggle Pick Element in DevTools",
+        "category": "WinApp"
+      },
       {
         "command": "winapp.new",
         "title": "Create WinUI App",
@@ -321,6 +343,22 @@
           "command": "winapp.openManifestEditor"
         },
         {
+          "command": "winapp.devToolsTogglePick",
+          "when": "isWorkspaceTrusted && activeWebviewPanelId == 'winapp.devToolsPanel'"
+        },
+        {
+          "command": "winapp.attachDevTools",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "winapp.showDevTools",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "winapp.openDevToolsComments",
+          "when": "isWorkspaceTrusted"
+        },
+        {
           "command": "winapp.new",
           "when": "isWorkspaceTrusted"
         },
@@ -406,6 +444,13 @@
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "winapp.devToolsTogglePick",
+        "key": "ctrl+shift+c",
+        "when": "activeWebviewPanelId == 'winapp.devToolsPanel' && !terminalFocus"
+      }
+    ],
     "breakpoints": [
       {
         "language": "csharp"
@@ -538,6 +583,25 @@
               "outputAppxDirectory": {
                 "type": "string",
                 "description": "Both modes. Output directory for the loose layout package. Defaults to a directory named AppX inside the input directory."
+              },
+              "devTools": {
+                "type": "string",
+                "enum": [
+                  "on",
+                  "headless",
+                  "off"
+                ],
+                "enumDescriptions": [
+                  "Start WinUI DevTools with the in-app toolbar.",
+                  "Start WinUI DevTools without drawing anything in the app or opening the panel. Ctrl+Shift+F12 in the app shows the toolbar; WinApp: Show DevTools Panel opens the panel.",
+                  "Launch without WinUI DevTools."
+                ],
+                "description": "WinUI DevTools mode for this launch, the same as 'winapp run --devtools'. When omitted, the CLI's default applies: on for WinUI 3 projects, unless changed with 'winapp config set run.devtools'. An app that isn't WinUI 3 launches without DevTools, with a warning if this is on or headless."
+              },
+              "noDebug": {
+                "type": "boolean",
+                "default": false,
+                "description": "Launch the app without attaching a debugger. DevTools still works, and no debugger extension (such as C# Dev Kit) is required. Equivalent to using 'Run Without Debugging' (Ctrl+F5)."
               }
             }
           }
@@ -587,8 +651,10 @@
     "cli-surface": "node scripts/cli-surface.mjs",
     "download-cli:latest": "pwsh -NoProfile -Command \"& ./scripts/download-cli.ps1 -Tag latest\"",
     "sync-schemas": "pwsh -NoProfile -Command \"& ./scripts/sync-schemas.ps1\"",
+    "check-devtools-schema": "npx tsx scripts/check-devtools-schema.ts",
     "verify-schemas": "node -e \"const fs=require('fs'),p=require('path'),d=p.join(__dirname,'schemas');if(!fs.existsSync(d)||fs.readdirSync(d).filter(f=>f.endsWith('.xsd')).length===0){console.error('ERROR: schemas/ contains no XSD files. Run npm run sync-schemas first.');process.exit(1);}console.log('schemas/ verified:',fs.readdirSync(d).filter(f=>f.endsWith('.xsd')).length,'XSD files');\"",
-    "test:unit": "node scripts/check-test-registration.mjs && tsc -p ./ && node -e \"require('fs').cpSync('src/test/fixtures','out/test/fixtures',{recursive:true})\" && mocha out/test/project-detection.test.js && node --test scripts/test/server-delivery.test.mjs scripts/test/get-build-number.test.mjs scripts/test/sync-schemas.test.mjs scripts/test/changelog.test.mjs scripts/test/cli-surface.test.mjs scripts/test/test-registration.test.mjs && npx tsx --test src/test/artifact-types.test.ts src/test/arch-detection.test.ts src/test/asset-copy-token-store.test.ts src/test/cert-utils.test.ts src/test/debugger-resolver.test.ts src/test/extension-field-validator.test.ts src/test/extension-templates.test.ts src/test/flush-changes.test.ts src/test/manifest-edge-cases.test.ts src/test/manifest-parser.test.ts src/test/manifest-path.test.ts src/test/manifest-validator.test.ts src/test/manifest-diagnostics-lifecycle.test.ts src/test/project-app-kind.test.ts src/test/image-utils.test.ts src/test/project-resolver.test.ts src/test/redos-prevention.test.ts src/test/xml-utils.test.ts src/test/shell-escape.test.ts src/test/cli-json-output.test.ts src/test/noop-debug-adapter.test.ts src/test/pack-result.test.ts src/test/pack-args.test.ts src/test/pack-cli-contract.test.ts src/test/new-command-utils.test.ts src/test/sparse-flow.test.ts src/test/sign-utils.test.ts src/test/sign-flow.test.ts src/test/tool-command-utils.test.ts src/test/xsd-parser.test.ts src/test/xml-context.test.ts src/test/intellisense-integration.test.ts src/test/intellisense-validation.test.ts src/test/schema-shared.test.ts src/test/semantic-validation.test.ts src/test/working-directory.test.ts src/test/run-target.test.ts src/test/project-runnability.test.ts src/test/run-options.test.ts src/test/launch-config.test.ts src/test/run-exit.test.ts src/test/scan-roots.test.ts src/test/package-contributions.test.ts src/test/workspace-trust.test.ts src/test/run-cli-contract.test.ts src/test/csharp-dev-kit-notification.test.ts src/test/project-restore-notification.test.ts src/test/project-build-notification.test.ts src/test/notification-dismissal.test.ts src/test/xaml-generated-event-handler-save.test.ts src/test/xaml-prompted-text-edit.test.ts src/test/xaml-auto-restore-failure.test.ts src/test/xaml-attribute-suggestion-trigger.test.ts src/test/xaml-configuration.test.ts src/test/xaml-degraded-notification.test.ts src/test/xaml-dotnet-runtime.test.ts src/test/xaml-dotnet-host-usage.test.ts src/test/xaml-project-context-status.test.ts src/test/xaml-project-input-watcher.test.ts src/test/xaml-server-arch.test.ts src/test/xaml-server-lifecycle.test.ts src/test/xaml-server-stop-handling.test.ts src/test/xaml-workspace-activation.test.ts src/test/docs-links.test.ts"
+    "test:unit": "node scripts/check-test-registration.mjs && tsc -p ./ && node -e \"require('fs').cpSync('src/test/fixtures','out/test/fixtures',{recursive:true})\" && mocha out/test/project-detection.test.js && node --test scripts/test/server-delivery.test.mjs scripts/test/get-build-number.test.mjs scripts/test/sync-schemas.test.mjs scripts/test/changelog.test.mjs scripts/test/cli-surface.test.mjs scripts/test/test-registration.test.mjs scripts/test/cli-delivery.test.mjs && npx tsx --test src/test/artifact-types.test.ts src/test/arch-detection.test.ts src/test/asset-copy-token-store.test.ts src/test/cert-utils.test.ts src/test/debugger-resolver.test.ts src/test/extension-field-validator.test.ts src/test/extension-templates.test.ts src/test/flush-changes.test.ts src/test/manifest-edge-cases.test.ts src/test/manifest-parser.test.ts src/test/manifest-path.test.ts src/test/manifest-validator.test.ts src/test/manifest-diagnostics-lifecycle.test.ts src/test/project-app-kind.test.ts src/test/image-utils.test.ts src/test/project-resolver.test.ts src/test/redos-prevention.test.ts src/test/xml-utils.test.ts src/test/shell-escape.test.ts src/test/cli-json-output.test.ts src/test/noop-debug-adapter.test.ts src/test/pack-result.test.ts src/test/pack-args.test.ts src/test/pack-cli-contract.test.ts src/test/new-command-utils.test.ts src/test/sparse-flow.test.ts src/test/sign-utils.test.ts src/test/sign-flow.test.ts src/test/tool-command-utils.test.ts src/test/xsd-parser.test.ts src/test/xml-context.test.ts src/test/intellisense-integration.test.ts src/test/intellisense-validation.test.ts src/test/schema-shared.test.ts src/test/semantic-validation.test.ts src/test/working-directory.test.ts src/test/run-target.test.ts src/test/project-runnability.test.ts src/test/run-options.test.ts src/test/launch-config.test.ts src/test/run-exit.test.ts src/test/process-tree.test.ts src/test/scan-roots.test.ts src/test/package-contributions.test.ts src/test/workspace-trust.test.ts src/test/run-cli-contract.test.ts src/test/csharp-dev-kit-notification.test.ts src/test/project-restore-notification.test.ts src/test/project-build-notification.test.ts src/test/notification-dismissal.test.ts src/test/xaml-generated-event-handler-save.test.ts src/test/xaml-prompted-text-edit.test.ts src/test/xaml-auto-restore-failure.test.ts src/test/xaml-attribute-suggestion-trigger.test.ts src/test/xaml-configuration.test.ts src/test/xaml-degraded-notification.test.ts src/test/xaml-dotnet-runtime.test.ts src/test/xaml-dotnet-host-usage.test.ts src/test/xaml-project-context-status.test.ts src/test/xaml-project-input-watcher.test.ts src/test/xaml-server-arch.test.ts src/test/xaml-server-lifecycle.test.ts src/test/xaml-server-stop-handling.test.ts src/test/xaml-workspace-activation.test.ts src/test/docs-links.test.ts src/test/devtools-ndjson.test.ts src/test/devtools-protocol.test.ts src/test/devtools-source-resolver.test.ts src/test/devtools-webview.test.ts src/test/devtools-webview-dom.test.ts src/test/devtools-client.test.ts src/test/devtools-binding-handlers.test.ts src/test/devtools-launch-options.test.ts src/test/devtools-overlay.test.ts src/test/devtools-reactor.test.ts && npx tsx --test --test-force-exit src/test/devtools-workflows.test.ts src/test/devtools-panel-workflows.test.ts",
+    "test:devtools-workflows": "tsx --test --test-force-exit src/test/devtools-workflows.test.ts src/test/devtools-panel-workflows.test.ts"
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.9.12",
@@ -597,6 +663,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.64.1",
+    "@types/jsdom": "^30.0.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "26.x",
     "@types/vscode": "^1.109.0",
@@ -605,6 +672,7 @@
     "@vscode/vsce": "4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
+    "jsdom": "^29.1.1",
     "mocha": "^12.0.3",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",

@@ -383,6 +383,33 @@ export function parseProcessIdFromJson(output: string): number | undefined {
 	return typeof pid === 'number' && pid > 0 ? pid : undefined;
 }
 
+/** The non-fatal `Error` the CLI reports beside a PID, such as a DevTools injection failure. */
+export function parseRunErrorFromJson(output: string): string | undefined {
+	const json = extractJsonObject(output);
+	const error = json?.Error ?? json?.error;
+	return typeof error === 'string' && error.trim() ? error.trim() : undefined;
+}
+
+/** Successful attachment carries a node count; disabled/fallback launches do not. */
+export function parseDevToolsAttachedFromJson(output: string): boolean {
+	const result = extractJsonObject(output)?.devTools;
+	return !!result && typeof result === 'object' && 'nodeCount' in result
+		&& typeof result.nodeCount === 'number';
+}
+
+/** True when DevTools attached headless: nothing drawn in the app, so no panel opens on launch. */
+export function parseDevToolsHeadlessFromJson(output: string): boolean {
+	const result = extractJsonObject(output)?.devTools;
+	return !!result && typeof result === 'object' && (result as { mode?: unknown }).mode === 'headless';
+}
+
+/** Why the CLI started the app without DevTools, such as an injection limit; absent when it attached. */
+export function parseDevToolsUnavailableFromJson(output: string): string | undefined {
+	const result = extractJsonObject(output)?.devTools;
+	const reason = result && typeof result === 'object' ? (result as { unavailable?: unknown }).unavailable : undefined;
+	return typeof reason === 'string' && reason.trim() ? reason.trim() : undefined;
+}
+
 /** Keeps a notification message to one line's worth of text. */
 export const PROGRESS_MESSAGE_MAX_LENGTH = 120;
 
@@ -430,4 +457,3 @@ export function createProgressLineReader(): (chunk: string) => string | undefine
 		return message;
 	};
 }
-

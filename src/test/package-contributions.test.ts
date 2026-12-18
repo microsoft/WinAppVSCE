@@ -161,6 +161,19 @@ describe('package.json contributions', () => {
 		);
 	});
 
+	// An alias on the built-in xml language renames it for every XML file, not just manifests.
+	it('maps manifests to XML without renaming the XML language', () => {
+		const xml = manifest.contributes.languages.find((entry: { id: string }) => entry.id === 'xml');
+		assert.deepEqual(xml.extensions, ['.appxmanifest']);
+		assert.equal(xml.aliases, undefined);
+	});
+
+	// The panel stays the active editor after focus moves to the terminal, where Ctrl+Shift+C copies.
+	it('leaves Ctrl+Shift+C to the terminal when it has focus', () => {
+		const pick = manifest.contributes.keybindings.find((entry: { command: string }) => entry.command === 'winapp.devToolsTogglePick');
+		assert.match(pick.when, /!terminalFocus/);
+	});
+
 	it('activates for the debug flows that have no launch.json yet', () => {
 		const activationEvents: string[] = manifest.activationEvents;
 		// guessDebugger() fires onDebugInitialConfigurations before asking any
@@ -245,8 +258,11 @@ describe('package.json contributions', () => {
 		const properties = manifest.contributes.debuggers[0].configurationAttributes.launch.properties;
 
 		// Not run options: the positional input, its deprecated alias, and the
-		// two keys the adapter itself consumes.
-		const adapterOwned = new Set(['input', 'inputFolder', 'debuggerType', 'workingDirectory', 'port']);
+		// keys the adapter itself consumes (including the DevTools launch keys).
+		const adapterOwned = new Set([
+			'input', 'inputFolder', 'debuggerType', 'workingDirectory', 'port',
+			'devTools', 'noDebug'
+		]);
 		const declared = new Set(Object.keys(properties).filter(name => !adapterOwned.has(name)));
 
 		for (const option of RUN_OPTIONS) {

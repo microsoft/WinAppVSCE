@@ -6,7 +6,7 @@ Thanks for your interest in contributing to the WinApp VS Code Extension.
 
 - Node.js 24
 - Visual Studio Code
-- PowerShell 7 or Windows PowerShell for the build scripts
+- PowerShell 7.4 or later for the build scripts (`build-vsce.ps1` and `download-cli.ps1`; downloading a pinned CLI CI build needs it), and the [GitHub CLI](https://cli.github.com/) signed in (`gh auth login`) to download the CLI
 - The [.NET 10 SDK](https://dotnet.microsoft.com/download) — required to build, test, and locally publish the WinUI XAML language server (`server/`). The unit tests (`npm run test:unit`) do not need the SDK, but the server tests, the XAML integration/smoke suites, and local packaging do.
 - **Visual Studio C++ build tools (MSVC / `link.exe`)** — required to publish the Native AOT server locally. `dotnet publish` invokes the ILC native linker, which fails with `MSB3073` (`link.exe exited with code 123`) when the C++ toolchain is missing or `vswhere.exe` is not resolvable. Install the "Desktop development with C++" workload in Visual Studio or the standalone Build Tools. If the toolchain is installed and the failure text still reports `'vswhere.exe' is not recognized`, add `C:\Program Files (x86)\Microsoft Visual Studio\Installer` to `PATH` and publish from a developer command prompt matching the target architecture (`vcvarsarm64.bat` for `win-arm64`).
 - [WinApp CLI](https://github.com/microsoft/WinAppCli) (for syncing manifest schemas)
@@ -45,7 +45,7 @@ npm run test:unit
 npm run test:e2e
 ```
 
-`npm run test:unit` and `npm run test:e2e` do not require the .NET SDK.
+`npm run test:unit` does not require the .NET SDK. In `npm run test:e2e`, the WinUI DevTools specs (tagged `@winui-app`) build and run WinUI fixture apps, which need the .NET 10 SDK: they skip when `dotnet` is not installed, but fail with an older SDK. Add `--grep-invert @winui-app` to `npx playwright test --config=playwright.config.ts` to leave them out.
 
 The WinUI XAML language service has its own suites, which **require the .NET 10 SDK** (see [Prerequisites](#prerequisites)):
 
