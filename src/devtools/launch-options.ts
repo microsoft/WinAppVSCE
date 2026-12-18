@@ -37,11 +37,6 @@ export function devToolsConfigError(config: DevToolsLaunchConfig | undefined): s
     return `"devTools" must be one of ${modes}, but this launch configuration sets it to ${JSON.stringify(config.devTools)}.`;
 }
 
-/** Whether the user explicitly asked for DevTools (on or headless). */
-export function requestsDevTools(config: DevToolsLaunchConfig | undefined): boolean {
-    const mode = devToolsMode(config);
-    return mode === 'on' || mode === 'headless';
-}
 
 /** Whether DevTools may engage; both the spawn arguments and the panel are gated on it. */
 export function shouldUseDevTools(config: DevToolsLaunchConfig | undefined): boolean {

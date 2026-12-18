@@ -45,10 +45,9 @@ import { ManifestEditorProvider } from './manifest-editor/manifest-editor-provid
 import { activateXaml, deactivateXaml } from './xaml/xamlLanguageService';
 import { DevToolsPanel } from './devtools/devtools-panel';
 import {
-	devToolsConfigError, devToolsSourceRoot, devToolsSpawnArgs, requestsDevTools, shouldAttachDebugger, shouldUseDevTools,
+	devToolsConfigError, devToolsSourceRoot, devToolsSpawnArgs, shouldAttachDebugger, shouldUseDevTools,
 	unsupportedAppTypeReason, withDevToolsOff,
 } from './devtools/launch-options';
-import { checkAppFramework } from './devtools/app-framework';
 import { registerDevToolsCommands } from './devtools/commands';
 import { trackDebuggerPauses } from './devtools/debug-pause';
 import { registerManifestIntelliSense } from './manifest-intellisense/manifest-intellisense';
@@ -1490,17 +1489,7 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 			// The build and launch wait for the launch request, so a Stop or Restart during them reaches this adapter.
 			const stop = new AbortController();
 			const launch = async (): Promise<void> => {
-				// An explicit DevTools request for an app that isn't WinUI 3 still starts the app.
-				let devToolsArgs = devToolsSpawnArgs(config);
-				if (requestsDevTools(config)) {
-					// A relative input means what the CLI will see from cwd, not from VS Code's own folder.
-					const framework = await checkAppFramework(path.resolve(cwd, runOptions.input), runOptions.project);
-					if (framework.kind === 'other') {
-						devToolsArgs = ['--devtools', 'off'];
-						warnDevToolsUnsupported(framework.description);
-					}
-				}
-				const baseSpawnArgs = [...buildRunArgs(runOptions), ...devToolsArgs];
+				const baseSpawnArgs = [...buildRunArgs(runOptions), ...devToolsSpawnArgs(config)];
 
 				const outputChannel = getWinappOutputChannel();
 				const signal = stop.signal;
@@ -1511,7 +1500,7 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 				try {
 					launched = await launchRunProcess({ cliPath, args: baseSpawnArgs, cwd, outputChannel, signal });
 				} catch (launchError) {
-					// The CLI refused DevTools for an app the check above left to it; start the app without it.
+					// The CLI refused DevTools because the app isn't WinUI 3; it still starts, without DevTools.
 					const reason = launchError instanceof WinAppRunFailure
 						? unsupportedAppTypeReason(baseSpawnArgs, launchError.message) : undefined;
 					if (!reason) { throw launchError; }

@@ -185,7 +185,7 @@ function createLaunchHost() {
 	const events: string[] = [];
 	const terminateListeners = new Set<(session: object) => void>();
 	const children: { config: Record<string, unknown>; options: Record<string, unknown> }[] = [];
-	const runs: { signal: AbortSignal; resolve(value: object): void; reject(error: unknown): void }[] = [];
+	const runs: { args: string[]; signal: AbortSignal; resolve(value: object): void; reject(error: unknown): void }[] = [];
 	const host = createHost(true, {
 		window: { showErrorMessage: (message: string) => { events.push(`error: ${message}`); return Promise.resolve(undefined); } },
 		debug: {
@@ -210,8 +210,8 @@ function createLaunchHost() {
 			'./process-tree': { endRun: (_run: unknown, pid: number, stopApp: boolean) => events.push(`endRun ${pid} stopApp=${stopApp}`) },
 			'./xaml/xamlLanguageService': { activateXaml() { }, deactivateXaml: async () => { } },
 			'./run-launch': {
-				launchRunProcess: ({ signal }: { signal: AbortSignal }) => new Promise((resolve, reject) => {
-					runs.push({ signal, resolve, reject });
+				launchRunProcess: ({ args, signal }: { args: string[]; signal: AbortSignal }) => new Promise((resolve, reject) => {
+					runs.push({ args, signal, resolve, reject });
 					signal.addEventListener('abort', () => reject(new (host.load('run-exit').DebugLaunchCancelled as unknown as typeof Error)()));
 				})
 			}
@@ -296,6 +296,20 @@ test('closing the window stops the apps it launched', async () => {
 	await launchResponse();
 	await host.load('extension').deactivate();
 	assert.deepEqual(events, ['endRun 4242 stopApp=true']);
+});
+
+test('DevTools requested for a non-WinUI app: the CLI decides, and the app relaunches without DevTools', async () => {
+	const { host, runs, start, app } = createLaunchHost();
+	const { launchResponse } = await start({ noDebug: true, devTools: 'on' });
+	assert.equal(runs.length, 1, 'no check of its own before the CLI runs');
+	assert.deepEqual(Array.from(runs[0].args.slice(-2)), ['--devtools', 'on']);
+	const failure = host.load('run-exit').WinAppRunFailure as unknown as new (message: string) => Error;
+	runs[0].reject(new failure("DevTools requires WinUI 3; 'App.csproj' is a WPF-only project. Run with --devtools off to start the app without DevTools."));
+	while (runs.length < 2) { await new Promise(resolve => setTimeout(resolve, 5)); }
+	assert.deepEqual(Array.from(runs[1].args.slice(-2)), ['--devtools', 'off']);
+	app();
+	assert.equal((await launchResponse()).success, true);
+	assert.match(host.warnings.join('\n'), /only works with WinUI 3 apps, and 'App\.csproj' is a WPF-only project/);
 });
 
 test('granting trust enables existing command handlers and launch setup without reactivation', async () => {
