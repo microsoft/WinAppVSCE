@@ -67,6 +67,20 @@ test('saved comments follow a confirmed anchor to its current line and explain u
     assert.match(unlinked.diagnostic!, /Not linked to source/);
 });
 
+test('a saved comment\u2019s path is used only inside its repository; anything else is searched for by name', () => {
+    const root = path.resolve('repo');
+    const files = parseSavedComments({
+        app: { storePath: path.join(root, '.winapp', 'ui-comments.json') },
+        comments: [
+            { id: 'inside', text: 'a', anchor: { sourceFile: path.join('App', 'MainPage.xaml') } },
+            { id: 'unc', text: 'b', anchor: { sourceFile: '\\\\attacker.example\\share\\MainWindow.xaml' } },
+            { id: 'escape', text: 'c', anchor: { sourceFile: path.join('..', '..', 'Windows', 'System32', 'drivers', 'etc', 'hosts') } },
+            { id: 'elsewhere', text: 'd', projectRoot: '\\\\attacker.example\\share', anchor: { sourceFile: 'Page.xaml' } },
+        ],
+    }, root).map(comment => comment.file);
+    assert.deepEqual(files, [path.join(root, 'App', 'MainPage.xaml'), 'MainWindow.xaml', 'hosts', 'Page.xaml']);
+});
+
 test('saved comment paths are relative to the project the comment was made in, not the store', () => {
     const root = path.resolve('repo');
     const project = path.join(root, 'App');

@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { extractJsonObject, getWinappCliPath, WINAPP_CLI_CALLER_VALUE } from '../winapp-cli-utils';
+import { isContainedIn } from '../project-detection';
 import { CommentPayload } from './devtools-types';
 
 /**
@@ -91,6 +92,14 @@ function placementDiagnostic(row: Record<string, unknown>, anchor: Record<string
     }
     return undefined;
 }
+/**
+ * A saved comment's path comes from a file in the repository, so it is only used inside that repository.
+ * Anything else (another machine's path, a network share, ..\..) keeps just the file name for a workspace search.
+ */
+function containedSourcePath(repositoryRoot: string, file: string): string {
+    return isContainedIn(repositoryRoot, file) ? file : path.basename(file);
+}
+
 /** Offline CLI comments have source anchors, not live engine handles. */
 export function parseSavedComments(value: unknown, sourceRoot: string): CommentPayload[] {
     const result = record(value);
@@ -113,7 +122,7 @@ export function parseSavedComments(value: unknown, sourceRoot: string): CommentP
         // Anchors and hits are relative to the project the comment was made in, which may be below the store.
         const projectRoot = typeof row.projectRoot === 'string' && row.projectRoot ? row.projectRoot : repositoryRoot;
         const file = typeof reported === 'string' && reported
-            ? path.resolve(projectRoot, reported) : undefined;
+            ? containedSourcePath(repositoryRoot, path.resolve(projectRoot, reported)) : undefined;
         // An unconfirmed anchor's saved line may now hold a different element, so it is not offered.
         const line = current && typeof current.line === 'number' ? current.line
             : typeof anchor.line === 'number' && row.requiresConfirmation !== true ? anchor.line : undefined;

@@ -113,7 +113,8 @@ import {
 	getDebuggerExtensionRequirement,
 	getDebuggerTypeFromChoice,
 	resolveDebuggerTypeForRun,
-	validateRunInput
+	validateRunInput,
+	type DebuggerTypeResolution
 } from './debugger-resolver';
 import { NoOpDebugAdapter } from './noop-debug-adapter';
 import { registerWinappNewCommand } from './new-command';
@@ -1455,18 +1456,18 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 
 			const cliPath = getWinappCliPath(this.extensionPath);
 
-			// Resolution normally sets this before the adapter starts, but keep
-			// the Native AOT constraint here too in case another caller bypasses
-			// the configuration provider.
-			const debuggerResolution = resolveDebuggerTypeForRun(config.debuggerType, config.aot);
+			// Ctrl+F5 or "noDebug": true still launches with DevTools but skips the debugger extension, the
+			// only piece that needs C# Dev Kit. Checked once so the extension gate and child session agree.
+			const attachDebugger = shouldAttachDebugger(config);
+
+			// Resolution normally sets this before the adapter starts, but keep the Native AOT constraint here
+			// too in case another caller bypasses the configuration provider. Without a debugger it can't apply.
+			const debuggerResolution: DebuggerTypeResolution = attachDebugger
+				? resolveDebuggerTypeForRun(config.debuggerType, config.aot) : { debuggerType: undefined };
 			if (debuggerResolution.error) {
 				throw new Error(debuggerResolution.error);
 			}
 			const debuggerType = debuggerResolution.debuggerType || 'coreclr';
-
-			// Ctrl+F5 or "noDebug": true still launches with DevTools but skips the debugger extension, the
-			// only piece that needs C# Dev Kit. Checked once so the extension gate and child session agree.
-			const attachDebugger = shouldAttachDebugger(config);
 
 			// Safety net: resolveDebugConfiguration already verifies the required
 			// extension before the session starts, but re-check here so we never

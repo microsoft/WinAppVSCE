@@ -1622,15 +1622,19 @@ export class DevToolsPanel {
                 this.post(await resolveResource(client, message.handle, message.name));
                 return;
 
+            // The webview's file names come from the engine and the comments file, so only a real path is used.
             case 'goToSource':
+                if (typeof message.file !== 'string' || !message.file) { return; }
                 await openSourceLocation(message.file, message.line, message.column, this.sourceRoot, this.panel.viewColumn);
                 return;
 
             case 'revealSource':
+                if (typeof message.file !== 'string' || !message.file) { return; }
                 await revealSourceLocation(message.file, this.sourceRoot);
                 return;
 
             case 'copySourcePath':
+                if (typeof message.file !== 'string' || !message.file) { return; }
                 await copySourcePath(message.file, this.sourceRoot);
                 return;
 

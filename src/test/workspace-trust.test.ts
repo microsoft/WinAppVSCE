@@ -204,7 +204,11 @@ function createLaunchHost(debuggerType = 'coreclr') {
 			'./winapp-cli-utils': {
 				resolveWindowsPowerShellPath: () => 'powershell.exe', getWinappCliPath: () => 'winapp.exe', resolveWorkingDirectory: (root: string) => root
 			},
-			'./debugger-resolver': { resolveDebuggerTypeForRun: () => ({ debuggerType }), getDebuggerExtensionRequirement: () => undefined },
+			'./debugger-resolver': {
+				// Stands in for the Native AOT rule: only cppvsdbg can attach to an AOT app.
+				resolveDebuggerTypeForRun: (_type: unknown, aot: unknown) => aot === true ? { debuggerType, error: 'Native AOT debugging requires cppvsdbg.' } : { debuggerType },
+				getDebuggerExtensionRequirement: () => undefined
+			},
 			'./winapp-host': { getWinappOutputChannel: () => ({ appendLine() { }, show() { } }), disposeWinappOutputChannel() { } },
 			'./devtools/devtools-panel': { DevToolsPanel: { closeFor() { }, lastEditFor: () => undefined } },
 			'./process-tree': { endRun: (_run: unknown, pid: number, stopApp: boolean) => events.push(`endRun ${pid} stopApp=${stopApp}`) },
@@ -308,6 +312,14 @@ test('Run Without Debugging starts a Node app without the inspector; debugging s
 		app();
 		await launchResponse();
 	}
+});
+
+test('Run Without Debugging starts a Native AOT app even with a debugger type that couldn\u2019t attach to it', async () => {
+	const { runs, start, app } = createLaunchHost();
+	const { launchResponse } = await start({ noDebug: true, aot: true, debuggerType: 'coreclr' });
+	assert.equal(runs.length, 1, 'the app is launched instead of failing on the AOT debugger rule');
+	app();
+	assert.equal((await launchResponse()).success, true);
 });
 
 test('DevTools requested for a non-WinUI app: the CLI decides, and the app relaunches without DevTools', async () => {
