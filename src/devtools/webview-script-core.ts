@@ -179,6 +179,7 @@ export const CORE_FRAGMENT = `
         treeHeader: document.getElementById('tree-header'),
         treeViewport: document.getElementById('tree-viewport'),
         treeControls: document.getElementById('tree-controls'),
+        treePanel: document.getElementById('tree-panel'),
         treeSizer: document.getElementById('tree-sizer'),
         treePane: document.getElementById('tree-pane'),
         commentsViewport: document.getElementById('comments-viewport'),

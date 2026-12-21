@@ -125,6 +125,7 @@ export const CONTROLS_FRAGMENT = `
         el.tabComments.setAttribute('aria-selected', onTree ? 'false' : 'true');
         el.tabTree.tabIndex = onTree ? 0 : -1;
         el.tabComments.tabIndex = onTree ? -1 : 0;
+        el.treePanel.classList.toggle('hidden', !onTree);
         el.treeViewport.classList.toggle('hidden', !onTree);
         el.commentsViewport.classList.toggle('hidden', onTree);
         // Pick, focus tracking, the filter and Just my XAML are all scoped to

@@ -314,6 +314,14 @@ body { display: flex; flex-direction: column; }
 
 /* ───────── Virtualized tree ───────── */
 
+/* The Visual tree tab's panel: its controls, notices and tree, laid out as the pane was before it. */
+.tree-panel {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
 .tree-viewport {
     flex: 1 1 auto;
     overflow-y: auto;

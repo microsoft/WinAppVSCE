@@ -2229,6 +2229,21 @@ test('leaving the comments tab tells the host to stop polling', async () => {
     assert.ok(h.posted.some((m) => m.type === 'commentsHidden'), 'closing the tab should stop the poll');
 });
 
+test('each view tab names a tab panel holding all of that view, and the status banner belongs to neither', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    const panel = h.doc.getElementById(h.doc.getElementById('tab-tree')!.getAttribute('aria-controls')!)!;
+    assert.equal(panel.getAttribute('role'), 'tabpanel');
+    assert.equal(panel.getAttribute('aria-labelledby'), 'tab-tree');
+    for (const id of ['tree-controls', 'filter', 'btn-pick', 'tree-notice', 'filter-status', 'tree-viewport']) {
+        assert.ok(panel.contains(h.doc.getElementById(id)), `${id} is part of the Visual tree panel`);
+    }
+    assert.ok(!panel.contains(h.doc.getElementById('status')), 'connection errors show on either tab');
+    h.doc.getElementById('tab-comments')?.dispatchEvent(new h.dom.window.Event('click', { bubbles: true }));
+    assert.ok(panel.classList.contains('hidden'));
+    assert.equal(h.doc.getElementById(h.doc.getElementById('tab-comments')!.getAttribute('aria-controls')!)!.getAttribute('role'), 'tabpanel');
+});
+
 test('tree-scoped toolbar controls collapse with the tree', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);

@@ -22,12 +22,15 @@ ${getDevToolsStyles(nonce)}
     <div class="split" role="main" aria-label="WinUI DevTools">
         <div class="pane" id="tree-pane">
             <div class="view-tabs" role="tablist">
-                <button id="tab-tree" class="view-tab" role="tab" aria-selected="true" aria-controls="tree-viewport"
+                <button id="tab-tree" class="view-tab" role="tab" aria-selected="true" aria-controls="tree-panel"
                         title="Show this app's visual tree">Visual tree</button>
                 <button id="tab-comments" class="view-tab" role="tab" aria-selected="false" aria-controls="comments-viewport" tabindex="-1"
                         title="Show this app's UI comments">Comments<span id="comments-badge" class="tab-badge hidden">0</span></button>
             </div>
 
+            <div id="status" class="status hidden" role="status" aria-live="polite"><span id="status-text" class="status-text"></span><button id="status-dismiss" class="status-dismiss" type="button" title="Dismiss" aria-label="Dismiss message"></button></div>
+
+            <div id="tree-panel" class="tree-panel" role="tabpanel" aria-labelledby="tab-tree">
             <div class="controls" id="tree-controls">
                 <button id="btn-pick" class="icon-btn" aria-pressed="false" title="Pick element (Ctrl+Shift+C)" aria-label="Pick element" aria-keyshortcuts="Control+Shift+C">
                     <span class="glyph" aria-hidden="true">&#xE7C9;</span><span class="on-rule"></span>
@@ -47,11 +50,11 @@ ${getDevToolsStyles(nonce)}
             <div id="tree-notice" class="focus-notice hidden" role="note"></div>
             <div id="filter-status" class="focus-notice hidden" role="status" aria-live="polite"></div>
             <div id="headless-notice" class="focus-notice hidden" role="note">DevTools is headless, so Pick and in-app highlights are off. <button id="btn-show-toolbar" type="button" class="link">Show the toolbar</button> to turn them on, or set <code>"devTools": "on"</code> in launch.json.</div>
-            <div id="status" class="status hidden" role="status" aria-live="polite"><span id="status-text" class="status-text"></span><button id="status-dismiss" class="status-dismiss" type="button" title="Dismiss" aria-label="Dismiss message"></button></div>
 
             <div id="tree-viewport" class="tree-viewport"             role="tree" aria-label="UI elements" tabindex="0">
                             <div id="tree-header" class="tree-header" role="none" aria-hidden="true"></div>
                 <div id="tree-sizer" class="tree-sizer"></div>
+            </div>
             </div>
 
             <div id="comments-viewport" class="comments-viewport hidden" role="tabpanel" aria-labelledby="tab-comments">
