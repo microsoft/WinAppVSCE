@@ -194,23 +194,28 @@ export function isProcessRunning(processId: number): boolean {
 
 /**
  * Drives the fixture app, including its DevTools toolbar, through UI Automation as a user clicking would.
- * Tries every app window, since `-a` picks the foreground one, and retries while the toolbar is rebuilt.
+ * Tries every app window, brought to the front as a user would see it, retrying while the toolbar is rebuilt.
  */
 export async function invokeInApp(automationId: string, action?: string, timeoutMs = 30_000): Promise<void> {
     const ui = (...args: string[]) => spawnSync(cliPath(), ['ui', ...args], { encoding: 'utf-8', timeout: 60_000 });
     const deadline = Date.now() + timeoutMs;
     let last = '';
+    let windows: { hwnd: number; width?: number; height?: number }[] = [];
+    let attempt = 0;
     do {
-        let windows: { hwnd: number }[] = [];
-        try { windows = JSON.parse(ui('list-windows', '-a', 'SmokeFixture', '--json').stdout || '[]'); } catch { /* app not up yet */ }
+        try { windows = JSON.parse(ui('list-windows', '-a', 'SmokeFixture', '--json').stdout || '[]'); } catch { windows = []; }
         for (const { hwnd } of windows) {
+            if (attempt > 0) { ui('focus', '-w', String(hwnd)); }
             const result = ui('invoke', automationId, '-w', String(hwnd), ...(action ? ['--action', action] : []));
             if (result.status === 0) { return; }
             last = (result.stdout ?? '') + (result.stderr ?? '');
         }
+        attempt++;
         await new Promise(resolve => setTimeout(resolve, 1_000));
     } while (Date.now() < deadline);
-    throw new Error(`ui invoke ${automationId} failed in every SmokeFixture window: ${last}\nOverlay state: ${JSON.stringify(readOverlayState())}`);
+    const trees = windows.map(({ hwnd }) => ui('inspect', '-w', String(hwnd)).stdout.split('\n').slice(0, 60).join('\n'));
+    throw new Error(`ui invoke ${automationId} failed in every SmokeFixture window: ${last}\nOverlay state: ${JSON.stringify(readOverlayState())}`
+        + `\nWindows: ${JSON.stringify(windows)}\n${trees.join('\n---\n')}`);
 }
 
 /** Removes the fixture's development registration, which a run with unregister-on-exit off leaves behind. */
