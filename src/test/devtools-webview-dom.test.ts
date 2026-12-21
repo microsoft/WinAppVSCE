@@ -2941,6 +2941,24 @@ test('the resource key box suggests the engine key list once, in its order, and 
     assert.strictEqual(h.posted.filter(m => m.type === 'listResourceKeys').length, 1, 'a re-render does not ask again');
 });
 
+test('the resource key box lists at most 100 of a framework-sized key list, narrowed by what is typed', async () => {
+    const h = loadPanel();
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: AUTHORED_PROPS } as unknown as ExtensionToWebviewMessage);
+    h.expandAllProps();
+    const keys = Array.from({ length: 2000 }, (_, i) => `SystemKey${i}Brush`);
+    h.send({ type: 'resourceKeys', handle: AUTHORED_PROPS.handle, name: 'Background', keys, partial: false } as ExtensionToWebviewMessage);
+    const options = () => [...h.doc.querySelectorAll('#props-viewport datalist option')].map(o => (o as HTMLOptionElement).value);
+    assert.strictEqual(options().length, 100);
+    assert.strictEqual(options()[0], 'SystemKey0Brush', 'in the engine order');
+
+    const box = h.doc.querySelector('#props-viewport input[aria-label="Background resource key"]') as HTMLInputElement;
+    box.value = 'key1999';
+    box.dispatchEvent(new h.dom.window.Event('input'));
+    assert.deepStrictEqual(options(), ['SystemKey1999Brush'], 'a key past the first page is found by typing');
+});
+
 test('a typed binding path is checked once typing stops, and an unresolved one warns without blocking Apply', async () => {
     const h = loadPanel();
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);

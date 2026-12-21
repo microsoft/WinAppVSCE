@@ -797,6 +797,23 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         return actions;
     }
 
+    /** Enough to choose from; listing all ~2,000 framework keys blocked every render for seconds. */
+    const MAX_KEY_SUGGESTIONS = 100;
+
+    function fillKeyList(list, keys, typed) {
+        list.textContent = '';
+        const needle = typed.toLowerCase();
+        let shown = 0;
+        for (const key of keys) {
+            if (shown >= MAX_KEY_SUGGESTIONS) { break; }
+            if (needle && !key.toLowerCase().includes(needle)) { continue; }
+            const option = document.createElement('option');
+            option.value = key;
+            list.appendChild(option);
+            shown++;
+        }
+    }
+
     function resourceEditor(prop, payload) {
         const host = document.createElement('div');
         const key = editKey(payload.handle, prop.name);
@@ -823,11 +840,14 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         const suggestions = listed && listed.keys && listed.keys.length ? listed.keys : resourceKeySuggestions(prop);
         const list = document.createElement('datalist');
         list.id = listId;
-        for (const suggestion of suggestions) {
-            const option = document.createElement('option');
-            option.value = suggestion;
-            list.appendChild(option);
-        }
+        // Untouched, the box shows the key in effect, so the list starts unfiltered; typing narrows it.
+        const startValue = input.value;
+        const refillKeys = function () {
+            fillKeyList(list, suggestions, input.value === startValue ? '' : input.value.trim());
+        };
+        refillKeys();
+        input.addEventListener('input', refillKeys);
+        input.addEventListener('focus', refillKeys);
         host.appendChild(input);
         host.appendChild(list);
         if (listed && listed.partial) {
