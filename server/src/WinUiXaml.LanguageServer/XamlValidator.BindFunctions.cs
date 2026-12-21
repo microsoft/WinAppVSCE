@@ -601,6 +601,24 @@ internal static partial class XamlValidator
                     includeRootNonPublic: atRoot && includeRootNonPublic,
                     accessWithin)
                 .FirstOrDefault(m => string.Equals(m.Name, baseName, System.StringComparison.Ordinal));
+            if (member is null &&
+                atRoot &&
+                typeSystem.GetBindableStaticMembers(current, accessWithin)
+                    .Any(m => string.Equals(m.Name, baseName, System.StringComparison.Ordinal)))
+            {
+                // A static member of the bind root resolves here too, like a root path ({x:Bind StaticTitle}).
+                if (CompletionProvider.ResolveStaticBindSegmentType(
+                        typeSystem, current, seg, accessWithin) is not { } staticNext)
+                {
+                    return;
+                }
+
+                current = staticNext;
+                atRoot = false;
+                segStart += seg.Length + 1;
+                continue;
+            }
+
             if (member is null)
             {
                 int badStart = argAbsStart + segStart;
