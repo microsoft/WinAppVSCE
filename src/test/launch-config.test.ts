@@ -3,6 +3,8 @@ import * as assert from 'node:assert';
 import {
 	createDefaultLaunchConfiguration,
 	hasWinAppConfiguration,
+	LAUNCH_OFFER_SNOOZE_MS,
+	launchOfferSnoozeUntil,
 	shouldOfferLaunchConfiguration,
 	WINAPP_DEBUG_TYPE,
 	WINAPP_LAUNCH_CONFIG_NAME
@@ -132,5 +134,40 @@ describe('shouldOfferLaunchConfiguration', () => {
 		const emptyProbe = manifestProbe(true);
 		await shouldOfferLaunchConfiguration({ ...base(), ...emptyProbe, folderConfigurations: [] });
 		assert.equal(emptyProbe.calls, 0, 'no open folder must not scan');
+	});
+
+	// Regression for #320: "Not Now" must survive a reload in the same workspace.
+	it('stays silent while a "Not Now" snooze is in effect, without scanning', async () => {
+		const now = 1_000_000;
+		const probe = manifestProbe(true);
+		assert.equal(
+			await shouldOfferLaunchConfiguration({
+				...base(),
+				...probe,
+				snoozedUntil: launchOfferSnoozeUntil(now),
+				now: now + 1
+			}),
+			false
+		);
+		assert.equal(probe.calls, 0, 'a snoozed offer must not scan');
+	});
+
+	it('offers again once the "Not Now" snooze has expired', async () => {
+		const now = 1_000_000;
+		assert.equal(
+			await shouldOfferLaunchConfiguration({
+				...base(),
+				snoozedUntil: launchOfferSnoozeUntil(now),
+				now: now + LAUNCH_OFFER_SNOOZE_MS
+			}),
+			true
+		);
+	});
+
+	it('ignores a malformed snooze value', async () => {
+		assert.equal(
+			await shouldOfferLaunchConfiguration({ ...base(), snoozedUntil: Number.NaN, now: 0 }),
+			true
+		);
 	});
 });

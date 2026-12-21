@@ -56,7 +56,7 @@ Tests run against real AppxManifest files stored in `src/test/fixtures/`:
 
 ---
 
-## Test inventory (262 tests)
+## Test inventory (263 tests)
 
 ### `webview-state.spec.ts` — 19 tests
 
@@ -136,6 +136,14 @@ they never wrote.
 | # | Test | Validates |
 |---|------|-----------|
 | 1 | invalid inputFolder offers to open its debug configuration | Validation cancels debugging, shows the resource-neutral action, and opens the correct folder `launch.json` with its unique configuration content |
+
+### `launch-offer.spec.ts` - 1 test
+
+Regression for #320: the add-launch-configuration offer remembers "Not Now" per workspace.
+
+| # | Test | Validates |
+|---|------|-----------|
+| 1 | "Not Now" keeps the launch configuration offer hidden after a reload | After "Not Now", relaunching on the same profile and workspace shows no offer in toasts or the Notification Center |
 
 ### `run-target-picker.spec.ts` — 22 tests
 

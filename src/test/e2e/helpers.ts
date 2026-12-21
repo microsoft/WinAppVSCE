@@ -142,7 +142,7 @@ export async function launchVSCode(workspacePath: string): Promise<VSCodeTestCon
  * A throwaway profile shows VS Code's first-run onboarding dialog (Copilot sign-in /
  * "Make It Yours"), which is modal and blocks the command palette. Dismiss it.
  */
-async function dismissStartupDialogs(page: Page): Promise<void> {
+export async function dismissStartupDialogs(page: Page): Promise<void> {
     for (let i = 0; i < 5; i++) {
         const close = page.getByRole('button', { name: /^Close$/i }).first();
         const skipSignIn = page.getByRole('button', { name: /Continue without Signing In/i }).first();
