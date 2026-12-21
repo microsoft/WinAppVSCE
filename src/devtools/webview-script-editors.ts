@@ -161,6 +161,39 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
         return root;
     }
 
+    /** A cleared Object property (Content) reports no edit kind; keep editing it the way it was edited. */
+    function expansionProp(liveProp, payload) {
+        const record = state.edited[editKey(payload.handle, liveProp.name)];
+        return record && record.editKind && READONLY_EDIT_KINDS.has(liveProp.editKind || '')
+            && !READONLY_EDIT_KINDS.has(record.editKind)
+            ? Object.assign({}, liveProp, { editKind: record.editKind, writeType: liveProp.writeType || record.writeType })
+            : liveProp;
+    }
+
+    /** A brush edits as a whole colour; a value the engine can't show (a gradient, null) still takes one of writeType. */
+    function propEditable(prop, payload) {
+        const writableWhenMissing = !!prop.writeType && valueIsMissing(prop);
+        return payload.canEdit
+            && state.caps.canEdit
+            && !prop.redacted
+            && !prop.parent
+            && !isReadOnlyProp(prop)
+            && (!READONLY_EDIT_KINDS.has(prop.editKind || '') || writableWhenMissing)
+            && (!(prop.children && prop.children.length) || prop.editKind === 'color' || writableWhenMissing);
+    }
+
+    function readOnlyNoted(prop, payload) {
+        return payload.canEdit && state.caps.canEdit && !prop.redacted && !prop.parent && isReadOnlyProp(prop);
+    }
+
+    /** Whether the expansion card would show anything; a row with an empty card gets no chevron. */
+    function hasExpansion(liveProp, payload) {
+        const prop = expansionProp(liveProp, payload);
+        return propEditable(prop, payload) || readOnlyNoted(prop, payload)
+            || !!authoredOrigin(prop) || !!(prop.chain && prop.chain.length > 1)
+            || !!prop.binding || bindingReplacedHere(payload.handle, prop);
+    }
+
     /**
      * The expansion card. Block order mirrors the native window exactly:
      * KIND, the selected kind's editor, any staged change, EDITED, then
@@ -169,26 +202,9 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
     function buildExpansion(liveProp, payload) {
         const card = document.createElement('div');
         card.className = 'pexpand';
-        // A cleared Object property (Content) reports no edit kind; keep editing it the way it was edited.
-        const record = state.edited[editKey(payload.handle, liveProp.name)];
-        const prop = record && record.editKind && READONLY_EDIT_KINDS.has(liveProp.editKind || '')
-            && !READONLY_EDIT_KINDS.has(record.editKind)
-            ? Object.assign({}, liveProp, { editKind: record.editKind, writeType: liveProp.writeType || record.writeType })
-            : liveProp;
+        const prop = expansionProp(liveProp, payload);
 
-        // A brush row edits as a whole colour; its sub-properties cannot be written over the RPC.
-        // As in the native window, a value the engine can't show (a gradient, null) still takes a new one of writeType.
-        const readOnly = isReadOnlyProp(prop);
-        const writableWhenMissing = !!prop.writeType && valueIsMissing(prop);
-        const editable = payload.canEdit
-            && state.caps.canEdit
-            && !prop.redacted
-            && !prop.parent
-            && !readOnly
-            && (!READONLY_EDIT_KINDS.has(prop.editKind || '') || writableWhenMissing)
-            && (!(prop.children && prop.children.length) || prop.editKind === 'color' || writableWhenMissing);
-
-        if (editable) {
+        if (propEditable(prop, payload)) {
             const kind = activeKind(prop);
 
             card.appendChild(caption('KIND'));
@@ -263,7 +279,7 @@ export const EDITORS_FRAGMENT = `    /* ── Dropdown ────────
             }
 
             card.appendChild(buildValueActions(prop, payload));
-        } else if (payload.canEdit && state.caps.canEdit && !prop.redacted && !prop.parent && readOnly) {
+        } else if (readOnlyNoted(prop, payload)) {
             card.appendChild(note('Read-only: ' + prop.name + ' can\\u2019t be set on this element.'));
         }
 

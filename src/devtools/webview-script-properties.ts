@@ -933,8 +933,9 @@ export const PROPERTIES_FRAGMENT = `
         line.className = 'prow-line';
         line.style.paddingLeft = (4 + depth * INDENT_PX) + 'px';
 
-        // A read-only sub-property (a brush's Color) has nothing to expand into.
-        const leaf = !!prop.parent && !(prop.children && prop.children.length) && !(prop.chain && prop.chain.length > 1);
+        // A read-only sub-property (a brush's Color), or a value with nothing to edit or explain, has nothing to expand into.
+        const hasRows = !!(prop.children && prop.children.length) || !!(prop.chain && prop.chain.length > 1);
+        const leaf = prop.parent ? !hasRows : !hasRows && !hasExpansion(prop, payload);
         const open = !leaf && state.openProps.has(rowKey(prop));
         // A live write from any client (this panel, the CLI) counts as a change, not only ours.
         const edited = !prop.parent && (isEdited(payload.handle, prop.name)
