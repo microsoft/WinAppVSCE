@@ -16,11 +16,16 @@
     When packaging, produce a stable version (no prerelease suffix).
 .PARAMETER CliTag
     CLI release tag to download. Defaults to cli-version.json.
+.PARAMETER Clean
+    When the build ends, even on failure, remove out/, dist/, and the language server's bin/ and obj/
+    (about 1 GB after -Package). The VSIX in artifacts/ and the CLI in bin/ are kept.
 
 .EXAMPLE
     .\scripts\build-vsce.ps1
 .EXAMPLE
     .\scripts\build-vsce.ps1 -Package
+.EXAMPLE
+    .\scripts\build-vsce.ps1 -Package -Clean
 .EXAMPLE
     .\scripts\build-vsce.ps1 -SkipDownload -SkipTests
 #>
@@ -30,7 +35,8 @@ param(
     [switch]$SkipTests = $false,
     [switch]$Package = $false,
     [switch]$Stable = $false,
-    [string]$CliTag
+    [string]$CliTag,
+    [switch]$Clean = $false
 )
 
 $ErrorActionPreference = "Stop"
@@ -122,10 +128,22 @@ try {
         }
     }
 
+    if ($Package -and -not $Clean) {
+        Write-Host ""
+        Write-Host "[INFO] Language server build output in server/src/*/bin and obj can use about 1 GB. Pass -Clean to remove it after packaging." -ForegroundColor Gray
+    }
+
     Write-Host ""
     Write-Host "[SUCCESS] Build completed successfully!" -ForegroundColor Green
     Write-Host ""
 
 } finally {
+    # Runs on failure too, so a build that ran out of disk does not leave its intermediates behind.
+    if ($Clean) {
+        Write-Host ""
+        Write-Host "[CLEAN] Removing build intermediates..." -ForegroundColor Blue
+        node (Join-Path $PSScriptRoot "clean-build-output.mjs")
+        if ($LASTEXITCODE -ne 0) { Write-Warning "Cleaning build output failed" }
+    }
     Pop-Location
 }

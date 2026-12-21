@@ -10,9 +10,7 @@ The **WinApp** extension brings the [Windows App Development CLI (WinApp CLI)](h
 
 ## Get Started
 
-> The WinApp VS Code Extension is now available in the VS Code Marketplace.
-
-Try the WinApp extension today: [**VS Code Markplace**](https://marketplace.visualstudio.com/items?itemName=Microsoft-WinAppCLI.winapp)
+Install the extension from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=Microsoft-WinAppCLI.winapp).
 
 ## Documentation
 
