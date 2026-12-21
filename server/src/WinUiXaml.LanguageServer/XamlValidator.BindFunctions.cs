@@ -39,7 +39,19 @@ internal static partial class XamlValidator
         if (receiverSeparator >= 0)
         {
             var receiverSegments = functionPath.Substring(0, receiverSeparator).SplitBindPath();
-            if (staticReceiverType is null)
+            if (staticReceiverType is not null)
+            {
+                ValidateStaticMemberChain(
+                    staticReceiverType,
+                    functionPath.Substring(0, receiverSeparator),
+                    parsed.Start,
+                    valueSpan,
+                    accessWithin,
+                    typeSystem,
+                    doc,
+                    diagnostics);
+            }
+            else
             {
                 ValidateMemberChain(
                     functionReceiverRoot ?? bindRoot,
