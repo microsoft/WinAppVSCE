@@ -93,6 +93,8 @@ export const CORE_FRAGMENT = `
         propShowAll: false,
         /** Tree height in the stacked layout, once the user drags the sash. */
         treeHeight: undefined,
+        /** Tree width side by side, once the user drags the sash. */
+        treeWidth: undefined,
         /** Free-text filter over property name, value and authored markup. */
         propFilter: '',
         /** Handle the breadcrumb expansion belongs to, and whether it is open. */
@@ -200,6 +202,7 @@ export const CORE_FRAGMENT = `
         state.propView = persisted.propView === 'set' ? 'set' : 'computed';
         state.propShowAll = persisted.propShowAll === true;
         state.treeHeight = typeof persisted.treeHeight === 'number' ? persisted.treeHeight : undefined;
+        state.treeWidth = typeof persisted.treeWidth === 'number' ? persisted.treeWidth : undefined;
         state.identity = persisted.identity;
         el.filter.value = state.filter;
     }
@@ -213,6 +216,7 @@ export const CORE_FRAGMENT = `
             propView: state.propView,
             propShowAll: state.propShowAll,
             treeHeight: state.treeHeight,
+            treeWidth: state.treeWidth,
             identity: state.identity,
         });
     }

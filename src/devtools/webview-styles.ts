@@ -28,9 +28,8 @@ html, body {
     color: var(--vscode-foreground);
     background-color: var(--vscode-editor-background);
 
-    /* Tree column geometry. Fixed by design: the divider is deliberately not
-       draggable, because every width a user could drag to that was narrower
-       than the floor produced an unreadable tree. */
+    /* Tree column geometry. The divider drags wider or back, but never below the floor,
+       because narrower widths produced an unreadable tree. */
     --tree-width: 380px;
     --tree-width-min: 300px;
 
@@ -265,7 +264,15 @@ body { display: flex; flex-direction: column; }
     background: var(--vscode-editorWidget-background);
 }
 
-.pane-sash { display: none; }
+.pane-sash {
+    flex: 0 0 4px;
+    cursor: col-resize;
+    touch-action: none;
+}
+.pane-sash:hover, .pane-sash:focus-visible, .pane-sash.dragging {
+    outline: none;
+    background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder));
+}
 
 /* Below this width the two panes cannot both be usable side by side, so they
    stack instead, with a sash between them to trade height. */
@@ -362,6 +369,8 @@ body { display: flex; flex-direction: column; }
 }
 .twisty.open, .pchevron.open { transform: rotate(90deg); }
 .twisty.leaf { visibility: hidden; }
+/* Never shrinks, so rows at the same depth line up; deep trees narrow every level instead. */
+.tree-row .prop-indent { flex: 0 0 auto; }
 
 /* Rows never scroll sideways, so every caption part has to be able to shrink;
    without min-width:0 a flex item refuses to go below its text width.

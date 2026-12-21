@@ -63,7 +63,7 @@ With `devTools` set to `on` (or omitted), a small toolbar sits in a corner of th
 
 | Feature | Description |
 |---|---|
-| **Tree** | View your app's live element tree. Hover over a row to highlight the element in the app; select an element to select it in the app too. Expand a truncated branch to load its children. |
+| **Tree** | View your app's live element tree. Hover over a row to highlight the element in the app; select an element to select it in the app too. Expand a truncated branch to load its children. Drag the divider between the tree and properties to widen the tree. |
 | **Filter** | Type to match element types, names and on-screen text; start with `#` to search names only. |
 | **Pick element** (Ctrl+Shift+C) | Click an element in the running app to select it in the tree. |
 | **Track keyboard focus** | Follow focus as you tab through the app, for tab-order and accessibility bugs. |

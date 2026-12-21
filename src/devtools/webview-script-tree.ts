@@ -140,8 +140,22 @@ export const TREE_FRAGMENT = `    // ──────────────�
         return n;
     }
 
+    /** Room the deepest row keeps for its caret, type and name. */
+    const TREE_LABEL_ROOM = 180;
+    const MIN_INDENT_PX = 4;
+    let indentStep = INDENT_PX;
+
+    /** A deep tree indents every level less, so its deepest row stays readable and siblings still line up. */
+    function treeIndentStep(width) {
+        let deepest = 0;
+        for (const row of state.rows) { if (row.depth > deepest) { deepest = row.depth; } }
+        if (!deepest || !width) { return INDENT_PX; }
+        return Math.max(MIN_INDENT_PX, Math.min(INDENT_PX, Math.floor((width - TREE_LABEL_ROOM) / deepest)));
+    }
+
     function renderTree() {
         const total = state.rows.length;
+        indentStep = treeIndentStep(el.treeViewport.clientWidth);
         el.treeSizer.style.height = (total * ROW_HEIGHT) + 'px';
         // The whole tree's size, as the native window shows it; a count of loaded rows would change on every expand.
         el.treeHeader.textContent = state.treeTotal
@@ -321,7 +335,7 @@ export const TREE_FRAGMENT = `    // ──────────────�
 
         const indent = document.createElement('span');
         indent.className = 'prop-indent';
-        indent.style.width = (row.depth * INDENT_PX) + 'px';
+        indent.style.width = (row.depth * indentStep) + 'px';
         div.appendChild(indent);
 
         const twisty = document.createElement('span');

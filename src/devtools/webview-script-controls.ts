@@ -17,11 +17,15 @@ export const CONTROLS_FRAGMENT = `
         vscode.postMessage({ type: 'togglePick', armed: state.picking });
     });
 
-    // ── Stacked-layout sash: trades height between the tree and properties ──
+    // ── Sash between the tree and properties: trades width side by side, height when stacked ──
     const paneSash = document.getElementById('pane-sash');
     const paneSplit = document.querySelector('.split');
     const SASH_MIN = 80;
     const PROPS_MIN = 160;
+    const TREE_WIDTH_MIN = 300;
+    const TREE_WIDTH_DEFAULT = 380;
+    const PROPS_WIDTH_MIN = 360;
+    const stackedQuery = window.matchMedia ? window.matchMedia('(max-width: 620px)') : { matches: false, addEventListener: function () {} };
 
     function setTreeHeight(px, save) {
         const room = paneSplit.clientHeight - PROPS_MIN - paneSash.offsetHeight;
@@ -35,12 +39,34 @@ export const CONTROLS_FRAGMENT = `
     }
     if (state.treeHeight) { setTreeHeight(state.treeHeight, false); }
 
+    /** Never below the floor that keeps type names readable; the properties keep room unless that is the default. */
+    function setTreeWidth(px, save) {
+        const room = Math.max(TREE_WIDTH_DEFAULT, paneSplit.clientWidth - PROPS_WIDTH_MIN - paneSash.offsetWidth);
+        const width = Math.min(room, Math.max(TREE_WIDTH_MIN, Math.round(px)));
+        state.treeWidth = width;
+        paneSplit.style.setProperty('--tree-width', width + 'px');
+        if (!stackedQuery.matches) { paneSash.setAttribute('aria-valuenow', String(width)); }
+        scheduleRender();
+        if (save) { persist(); }
+    }
+    // Before layout the panel has no width to clamp against; the CSS floor and flex shrink still apply.
+    if (state.treeWidth) { paneSplit.style.setProperty('--tree-width', state.treeWidth + 'px'); }
+
+    function syncSashOrientation() {
+        paneSash.setAttribute('aria-orientation', stackedQuery.matches ? 'horizontal' : 'vertical');
+    }
+    syncSashOrientation();
+    stackedQuery.addEventListener('change', syncSashOrientation);
+
     paneSash.addEventListener('pointerdown', function (event) {
         event.preventDefault();
-        const top = document.getElementById('tree-pane').getBoundingClientRect().top;
+        const stacked = stackedQuery.matches;
+        const box = document.getElementById('tree-pane').getBoundingClientRect();
         paneSash.classList.add('dragging');
         if (paneSash.setPointerCapture) { paneSash.setPointerCapture(event.pointerId); }
-        const move = function (e) { setTreeHeight(e.clientY - top, false); };
+        const move = function (e) {
+            if (stacked) { setTreeHeight(e.clientY - box.top, false); } else { setTreeWidth(e.clientX - box.left, false); }
+        };
         const up = function () {
             paneSash.classList.remove('dragging');
             paneSash.removeEventListener('pointermove', move);
@@ -55,9 +81,11 @@ export const CONTROLS_FRAGMENT = `
 
     paneSash.addEventListener('keydown', function (event) {
         const step = event.shiftKey ? 60 : 20;
-        const current = document.getElementById('tree-pane').getBoundingClientRect().height;
-        if (event.key === 'ArrowUp') { setTreeHeight(current - step, true); }
-        else if (event.key === 'ArrowDown') { setTreeHeight(current + step, true); }
+        const box = document.getElementById('tree-pane').getBoundingClientRect();
+        if (stackedQuery.matches && event.key === 'ArrowUp') { setTreeHeight(box.height - step, true); }
+        else if (stackedQuery.matches && event.key === 'ArrowDown') { setTreeHeight(box.height + step, true); }
+        else if (!stackedQuery.matches && event.key === 'ArrowLeft') { setTreeWidth(box.width - step, true); }
+        else if (!stackedQuery.matches && event.key === 'ArrowRight') { setTreeWidth(box.width + step, true); }
         else { return; }
         event.preventDefault();
     });

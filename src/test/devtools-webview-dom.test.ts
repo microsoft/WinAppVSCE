@@ -103,15 +103,76 @@ test('an element that left the app is deselected, and a request error clears onc
 });
 
 test('the stacked layout has a keyboard-usable sash, and the filter hint is short', async t => {
-    const h = loadPanel();
+    const h = loadPanel(undefined, { stacked: true });
     t.after(() => h.dom.window.close());
     assert.equal((h.doc.getElementById('filter') as HTMLInputElement).placeholder, 'Type or #name');
     const sash = h.doc.getElementById('pane-sash')!;
     assert.equal(sash.getAttribute('role'), 'separator');
+    assert.equal(sash.getAttribute('aria-orientation'), 'horizontal');
     sash.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     const split = h.doc.querySelector('.split') as HTMLElement;
     assert.ok(split.classList.contains('sized'));
     assert.match(split.style.getPropertyValue('--tree-height'), /^\d+px$/);
+});
+
+test('side by side, the sash widens the tree but never below its readable floor, and the width is kept', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    const sash = h.doc.getElementById('pane-sash')!;
+    assert.equal(sash.getAttribute('aria-orientation'), 'vertical');
+    const split = h.doc.querySelector('.split') as HTMLElement;
+    sash.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    assert.equal(split.style.getPropertyValue('--tree-width'), '300px');
+    let splitWidth = 1000;
+    Object.defineProperty(split, 'clientWidth', { get: () => splitWidth });
+    h.doc.getElementById('tree-pane')!.getBoundingClientRect = () => ({ width: 380, left: 0 }) as DOMRect;
+    sash.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    assert.equal(split.style.getPropertyValue('--tree-width'), '400px');
+    // A narrow panel holds the tree at its default rather than shrinking it on a drag to the right.
+    splitWidth = 600;
+    sash.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    assert.equal(split.style.getPropertyValue('--tree-width'), '380px');
+
+    const reopened = loadPanel({ treeWidth: 400 });
+    t.after(() => reopened.dom.window.close());
+    assert.equal((reopened.doc.querySelector('.split') as HTMLElement).style.getPropertyValue('--tree-width'), '400px');
+});
+
+test('rows at the same depth line up, and a deep tree indents every level less to keep its labels', async t => {
+    const node = (handle: string, children: unknown[] = []) => ({ handle, type: 'Grid', name: handle, childCount: children.length, children });
+    let deep = node('leaf');
+    const handles: string[] = [];
+    for (let i = 30; i > 0; i--) { deep = node('n' + i, [deep]); handles.push('n' + i); }
+    const h = loadPanel({ expanded: handles });
+    t.after(() => h.dom.window.close());
+    const viewport = h.doc.getElementById('tree-viewport')!;
+    Object.defineProperty(viewport, 'clientWidth', { value: 360 });
+    Object.defineProperty(viewport, 'clientHeight', { value: 2000 });
+    await h.sendAndFlush({ type: 'tree', tree: { nodes: [deep], authored: false } } as unknown as ExtensionToWebviewMessage);
+    const indent = (handle: string) => parseInt((h.doc.querySelector(`.tree-row[data-handle="${handle}"] .prop-indent`) as HTMLElement).style.width, 10);
+    assert.ok(indent('leaf') <= 360 - 180, `the deepest row keeps room for its label (indent ${indent('leaf')}px)`);
+    assert.equal(indent('leaf') / 30, indent('n30') / 29, 'every level indents by the same step');
+});
+
+test('a property with nothing to edit or explain gets no chevron, and clicking it opens no empty card', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'capabilities', canEdit: true, canPick: true, canHighlight: true } as ExtensionToWebviewMessage);
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, props: [
+        { name: 'DataContext', value: 'ExampleViewModel', valueType: 'System.Object', editKind: 'none', valueSource: 'Inherited' },
+        { name: 'RenderTransform', value: '', valueState: 'null', valueType: 'Microsoft.UI.Xaml.Media.Transform', editKind: 'none', valueSource: 'Default' },
+        { name: 'Width', value: '120', valueType: 'System.Double', editKind: 'number', writeType: 'Double', valueSource: 'Local' },
+    ] } } as unknown as ExtensionToWebviewMessage);
+    h.revealAllProps();
+    const row = (name: string) => h.doc.querySelector(`#props-viewport .prow[data-prop="${name}"]`)!;
+    for (const name of ['DataContext', 'RenderTransform']) {
+        assert.equal((row(name).querySelector('.pchevron') as HTMLElement).style.visibility, 'hidden', name);
+        assert.equal(row(name).querySelector('.pvalue')!.hasAttribute('aria-expanded'), false, name);
+        (row(name).querySelector('.prow-line') as HTMLElement).click();
+        assert.equal(row(name).querySelector('.pexpand'), null, name);
+    }
+    assert.equal(row('Width').querySelector('.pvalue')!.getAttribute('aria-expanded'), 'false', 'an editable value still expands');
 });
 
 test('an unset size shows Auto and an empty editor, not NaN, and leaving it writes nothing', async t => {
@@ -873,7 +934,7 @@ interface Harness {
  * Builds the page with the VS Code API shim already present. The inline script calls `acquireVsCodeApi()`
  * at load, and jsdom's `beforeParse` hook is the only place early enough to install it.
  */
-function loadPanel(initialState?: unknown): Harness {
+function loadPanel(initialState?: unknown, options: { stacked?: boolean } = {}): Harness {
     const webview = { cspSource: 'vscode-webview://test' } as never;
     const html = getDevToolsWebviewContent(webview, NONCE);
     const posted: Record<string, unknown>[] = [];
@@ -888,6 +949,7 @@ function loadPanel(initialState?: unknown): Harness {
                 setState: (s: unknown) => { stored = s; },
                 getState: () => stored,
             });
+            (window as unknown as Record<string, unknown>).matchMedia = () => ({ matches: !!options.stacked, addEventListener: () => {} });
         },
     });
 
