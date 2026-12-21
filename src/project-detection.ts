@@ -370,21 +370,18 @@ function hasInlineTestMarkers(doc: ReturnType<typeof tryParseXml>): boolean {
  * is declared at all, so the value (if any) must come from elsewhere.
  */
 function classifyDeclaredOutputType(doc: NonNullable<ReturnType<typeof tryParseXml>>): ProjectRunnability | undefined {
-	// A conditioned OutputType is exactly the "can't tell without MSBuild"
-	// case this heuristic must not guess at, so it is left to the CLI. The
-	// condition may sit on the property or on an enclosing PropertyGroup —
-	// `<PropertyGroup Condition="..."><OutputType>Library</OutputType>` is as
-	// conditional as `<OutputType Condition="...">`, and trusting it would
-	// hide a real app from the run picker.
-	const declaredOutputTypes = findElementsByLocalName(doc, 'OutputType');
-	const outputTypes = declaredOutputTypes.filter(element => !hasAttributeOnSelfOrAncestor(element, 'Condition'));
+	const outputTypes = findElementsByLocalName(doc, 'OutputType');
 	if (outputTypes.length === 0) {
-		// Every declared OutputType is conditional: genuinely undecidable here.
-		return declaredOutputTypes.length > 0 ? 'unknown' : undefined;
+		return undefined;
 	}
 
-	// Last declaration wins, matching MSBuild property semantics and the CLI.
-	const outputType = elementText(outputTypes[outputTypes.length - 1]).toLowerCase();
+	// Last declaration wins in MSBuild. If it is conditional (on itself or its
+	// PropertyGroup) it may override an earlier default, so leave it to the CLI.
+	const last = outputTypes[outputTypes.length - 1];
+	if (hasAttributeOnSelfOrAncestor(last, 'Condition')) {
+		return 'unknown';
+	}
+	const outputType = elementText(last).toLowerCase();
 	if (outputType === 'exe' || outputType === 'winexe') {
 		return 'app';
 	}

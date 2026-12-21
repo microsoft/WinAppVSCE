@@ -86,6 +86,12 @@ describe('classifyProjectRunnability', () => {
 		assert.strictEqual(classifyProjectRunnability(content), 'unknown');
 	});
 
+	it('reports unknown when a conditional OutputType follows an unconditional default', () => {
+		const content = csproj('<OutputType>Library</OutputType>'
+			+ '<OutputType Condition="\'$(MSBuildProjectName)\'==\'App\'">WinExe</OutputType>');
+		assert.strictEqual(classifyProjectRunnability(content), 'unknown');
+	});
+
 	it('takes the last unconditional OutputType, as MSBuild does', () => {
 		const content = '<Project Sdk="Microsoft.NET.Sdk">'
 			+ '<PropertyGroup><OutputType>Library</OutputType></PropertyGroup>'
@@ -245,6 +251,17 @@ describe('readProjectRunnability', () => {
 			'App/App.csproj': bare
 		}, async dir => {
 			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'app');
+		});
+	});
+
+	// A per-project WinExe override on top of a shared Library default.
+	it('keeps a project whose inherited WinExe override is conditional', async () => {
+		await withTree({
+			'Directory.Build.props': props('<OutputType>Library</OutputType>'
+				+ '<OutputType Condition="\'$(MSBuildProjectName)\'==\'App\'">WinExe</OutputType>'),
+			'App/App.csproj': bare
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'unknown');
 		});
 	});
 
