@@ -579,6 +579,32 @@ test('a picked element outside the loaded tree is fetched and the panel revealed
         && m.params.rootHandle === 'outside' && m.params.authored === false));
 });
 
+test('a picked element deeper than the loaded tree goes in its place under its ancestor, not on a new root row', async t => {
+    const pid = 831000 + process.pid;
+    const node = (handle: string, children: unknown[] = [], childCount = children.length) =>
+        ({ handle, type: 'Grid', name: handle, childCount, children });
+    const full = node('root', [node('page', [node('panel', [node('deep')])])]);
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'VisualTree.enumerate': params => {
+            if (params.rootHandle === 'page') { return { nodes: [full.children[0]] }; }
+            if (params.depth === -1) { return { nodes: [full] }; }
+            // The first read stops at the page, as a deep app's does at its depth limit.
+            return { nodes: [node('root', [node('page', [], 1)])] };
+        },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready', authored: false });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    engine.emit('Selection.picked', { handle: 'deep' });
+    await until(() => panel.messages.some(m => m.type === 'selectHandle' && m.handle === 'deep'));
+    const tree = panel.messages.filter(m => m.type === 'tree').at(-1);
+    const roots = tree?.type === 'tree' ? tree.tree.nodes : [];
+    assert.deepEqual(roots.map(n => n.handle), ['root'], 'no extra root row');
+    assert.equal(roots[0].children?.[0].children?.[0].children?.[0].handle, 'deep');
+});
+
 test('external inspector registration routes inspect and comments requests to the panel', async t => {
     const pid = 835000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {

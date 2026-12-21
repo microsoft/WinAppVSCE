@@ -868,13 +868,19 @@ export class DevToolsPanel {
             const client = this.client;
             if (!client) { return; }
             const revision = this.treeRevision;
-            const result = await client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
+            // A deep or new element goes in its place under the nearest loaded row, not on a new root row.
+            const placed = await this.loadPathTo(client, handle, revision).catch(error => {
+                this.log(`Finding the picked element's place in the tree failed: ${error instanceof Error ? error.message : error}`);
+                return false;
+            });
+            if (revision !== this.treeRevision || this.selectedHandle !== handle) { return; }
+            const result = placed ? undefined : await client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
                 rootHandle: handle, authored: false, depth: DEFAULT_TREE_DEPTH, annotate: this.reactorPresent === true,
             });
             if (revision !== this.treeRevision || this.selectedHandle !== handle) { return; }
             // A picked template part may be outside the authored tree. Keep it
             // as an explicit additional root instead of silently hiding it.
-            if (!findTreeNode(this.lastTree, handle)) {
+            if (result && !findTreeNode(this.lastTree, handle)) {
                 let root: VisualNode;
                 try { root = subtreeRoot(result, handle); } catch {
                     // Popup content, or an element Just my XAML hides: its properties still work, it just has no row.
@@ -891,6 +897,26 @@ export class DevToolsPanel {
         if (this.selectedHandle !== handle) { return; }
         if (revealPanel) { this.post({ type: 'selectHandle', handle, keepView }); }
         await this.loadProperties(handle);
+    }
+
+    /** Reads the nearest loaded ancestor's subtree deep enough to reach the element; false when the tree can't hold it. */
+    private async loadPathTo(client: DevToolsClient, handle: string, revision: number): Promise<boolean> {
+        const { nodes } = await this.fullRawTree(client);
+        if (revision !== this.treeRevision) { return false; }
+        const path = pathTo(nodes, handle);
+        const anchor = path?.slice(0, -1).reverse().find(node => findTreeNode(this.lastTree, node.handle));
+        if (!path || !anchor) { return false; }
+        const result = await client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
+            rootHandle: anchor.handle, authored: this.authoredOnly && !this.rawFallback,
+            depth: Math.max(DEFAULT_TREE_DEPTH, path.length - path.indexOf(anchor)), annotate: this.reactorPresent === true,
+        });
+        if (revision !== this.treeRevision) { return false; }
+        const replacement = subtreeRoot(result, anchor.handle);
+        annotateReactorTree([replacement], reactorAnnotationsOf(result));
+        // Just my XAML leaves out a template part; it then gets its own row, as before.
+        if (!findTreeNode([replacement], handle)) { return false; }
+        this.lastTree = replaceSubtree(this.lastTree, replacement);
+        return true;
     }
 
     private postTree(): void {
