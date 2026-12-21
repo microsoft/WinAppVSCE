@@ -34,6 +34,7 @@ public class XamlValidatorTests
                 public Microsoft.UI.Xaml.Data.BindingMode Mode { get; set; }
                 public string Text { get; set; } = "";
                 public static string StaticTitle { get; } = "";
+                public static string StaticFormat(string value) => value;
                 public ushort Code { get; set; }
                 private string SecretText { get; } = "";
                 private char Letter { get; } = 'A';
@@ -2989,6 +2990,12 @@ public class XamlValidatorTests
     [InlineData("""Text="{x:Bind ((local:Child)NestedChildren[0]).Name}" """, false)]
     [InlineData("""Text="{x:Bind ( (local:Child) NestedChildren[0] ).Name}" """, false)]
     [InlineData("""Text="{x:Bind StaticTitle}" """, false)]
+    [InlineData("""Text="{x:Bind StaticTitle.Length}" """, false)]
+    [InlineData("""Text="{x:Bind StaticFormat(Text)}" """, false)]
+    [InlineData("""Text="{x:Bind StaticTitle.Contains(Text)}" """, false)]
+    [InlineData("""Text="{x:Bind StaticTitle.Nope}" """, true)]
+    [InlineData("""Text="{x:Bind StaticFormat(Nope)}" """, true)]
+    [InlineData("""Text="{x:Bind StaticFormat(Child.Nope)}" """, true)]
     [InlineData("""Text="{x:Bind (local:Formatter)Child.Nope}" """, true)]
     [InlineData("""Text="{x:Bind (local:Formatter)Nope}" """, true)]
     public void CastOperandsAndStaticRootMembers_ResolveAgainstTheRoot(string attribute, bool invalid)
@@ -3002,6 +3009,16 @@ public class XamlValidatorTests
         {
             Assert.DoesNotContain(diagnostics, d => d.Code == XamlValidator.UnknownBindMemberCode);
         }
+    }
+
+    [Fact]
+    public void StaticRootMemberTail_ReportsTheMissingMember()
+    {
+        var diagnostic = Assert.Single(
+            Validate(Page("""Text="{x:Bind StaticTitle.Nope}" """)),
+            d => d.Code == XamlValidator.UnknownBindMemberCode);
+        Assert.Contains("'Nope'", diagnostic.Message);
+        Assert.Contains("'String'", diagnostic.Message);
     }
 
     [Fact]
