@@ -605,6 +605,26 @@ test('a picked element deeper than the loaded tree goes in its place under its a
     assert.equal(roots[0].children?.[0].children?.[0].children?.[0].handle, 'deep');
 });
 
+test('a panel closed while it is still connecting starts no polls that would run forever', async t => {
+    const pid = 832000 + process.pid;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let gated = false;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'Surface.enable': async () => { gated = true; await gate; return {}; },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    const panel = await DevToolsPanel.show(pid, extensionUri);
+    panels.at(-1)!.receive({ type: 'ready' });
+    await until(() => gated);
+    panel.dispose();
+    release();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const timers = panel as unknown as { propertyPoll?: unknown; captionPoll?: unknown };
+    assert.equal(timers.propertyPoll, undefined);
+    assert.equal(timers.captionPoll, undefined);
+});
+
 test('external inspector registration routes inspect and comments requests to the panel', async t => {
     const pid = 835000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {
@@ -964,12 +984,28 @@ test('a comments tab at the repo root becomes the live panel for an app in a sub
 
 test('source navigation opens a stable adjacent group, not another group on each click', async () => {
     shownDocuments.length = 0;
-    await sourceModule.openSourceLocation('C:\\src\\MainPage.xaml', 10, 5, undefined, 1);
-    await sourceModule.openSourceLocation('C:\\src\\MainPage.xaml', 10, 5, undefined, 1);
-    await sourceModule.openSourceLocation('C:\\src\\MainPage.xaml', 10, 5, undefined, 3);
+    await sourceModule.openSourceLocation('C:\\src\\MainPage.xaml', 10, 5, 'C:\\src', 1);
+    await sourceModule.openSourceLocation('C:\\src\\MainPage.xaml', 10, 5, 'C:\\src', 1);
+    await sourceModule.openSourceLocation('C:\\src\\MainPage.xaml', 10, 5, 'C:\\src', 3);
     assert.deepEqual(shownDocuments.map(options => options.viewColumn), [2, 2, 2]);
     assert.deepEqual(shownDocuments[0].selection,
         new stub.Range(9, 4, 9, 4));
+});
+
+test('a reported path on a network share or outside the project is searched for by name, never opened as is', async t => {
+    const statted: string[] = [];
+    t.mock.method(stub.workspace.fs, 'stat', async (target: { fsPath: string }) => { statted.push(target.fsPath); return {}; });
+    const searched: string[] = [];
+    t.mock.method(stub.workspace, 'findFiles', async (glob: { pattern?: string } | string) => {
+        searched.push(typeof glob === 'string' ? glob : glob.pattern ?? '');
+        return [];
+    });
+    for (const reference of ['\\\\server\\share\\MainPage.xaml', 'C:\\elsewhere\\MainPage.xaml', 'C:\\src\\..\\elsewhere\\MainPage.xaml']) {
+        assert.equal(await sourceModule.findSourceFile(reference, 'C:\\src'), undefined, reference);
+    }
+    assert.deepEqual(statted, []);
+    assert.ok(searched.every(glob => glob.endsWith('MainPage.xaml')) && searched.length > 0);
+    assert.equal((await sourceModule.findSourceFile('C:\\src\\Views\\MainPage.xaml', 'C:\\src'))?.fsPath, 'C:\\src\\Views\\MainPage.xaml');
 });
 
 test('attach discovers apps and passes the matching workspace project as source root', async t => {

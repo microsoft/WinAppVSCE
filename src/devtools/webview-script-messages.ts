@@ -46,9 +46,8 @@ export const MESSAGES_FRAGMENT = `
                         ? 'Connected to process ' + status.processId +
                           ' · protocol ' + status.protocolVersion + ' (experimental)'
                         : 'Connected to process ' + status.processId;
-                    setStatus(note, 'info');
                     // Transient confirmation; the toolbar carries state from here.
-                    setTimeout(function () { setStatus(''); }, 4000);
+                    flashStatus(note, 4000);
                 } else if (status.state === 'disconnected') {
                     setStatus(status.message || 'Disconnected.', 'warn');
                     state.appOffline = true;
@@ -333,13 +332,7 @@ export const MESSAGES_FRAGMENT = `
                 break;
 
             case 'treeInvalidated':
-                setStatus(
-                    message.reason
-                        ? 'Visual tree reloaded (' + message.reason + ').'
-                        : 'Visual tree reloaded.',
-                    'info',
-                );
-                setTimeout(function () { setStatus(''); }, 3000);
+                flashStatus(message.reason ? 'Visual tree reloaded (' + message.reason + ').' : 'Visual tree reloaded.', 3000);
                 break;
 
             case 'comments': {

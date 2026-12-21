@@ -848,11 +848,11 @@ export const PROPERTIES_FRAGMENT = `
         list.appendChild(dd);
     }
 
-    /** WinUI's own template markup, which is not a file the user has or can open. */
+    /** WinUI's own template markup, which is not a file the user has or can open; matches isFrameworkXaml. */
     function isFrameworkSource(file) {
         const name = String(file || '');
         return /(^|[\\\\/])Microsoft\\.UI\\.Xaml[\\\\/]/i.test(name)
-            || /^(themeresources|generic)\\.xaml$/i.test(name);
+            || /(^|[\\\\/])(themeresources|generic)\\.xaml$/i.test(name);
     }
 
     function buildSourceLink(source) {

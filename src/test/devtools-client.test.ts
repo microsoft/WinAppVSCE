@@ -334,6 +334,16 @@ test('malformed framing from the engine tears the connection down', async (t) =>
     await assert.rejects(pending);
 });
 
+test('a broken connection is reported closed once, with the reason that broke it', async (t) => {
+    const { engine, client } = await connected(t);
+    const reasons: string[] = [];
+    client.on('closed', (err?: Error) => { reasons.push(err?.message ?? ''); });
+    engine.writeRaw('this is not json\n');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(reasons.length, 1, JSON.stringify(reasons));
+    assert.doesNotMatch(reasons[0], /pipe closed/);
+});
+
 test('disposing rejects pending requests and closes the connection', async (t) => {
     const { client } = await connected(t, {
         handlers: { 'VisualTree.enumerate': () => undefined },

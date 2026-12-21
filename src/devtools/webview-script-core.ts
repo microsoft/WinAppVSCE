@@ -232,7 +232,10 @@ export const CORE_FRAGMENT = `
     let statusRecoverable = false;
     /** A note about the current selection; it goes when the selection does. */
     let statusSelectionNote = false;
+    let statusTimer = null;
     function setStatus(text, kind, recoverable, selectionNote) {
+        // A newer message replaces a passing one, so that one's timer must not clear it.
+        if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
         statusRecoverable = !!recoverable;
         statusSelectionNote = !!selectionNote;
         if (!text) {
@@ -242,6 +245,12 @@ export const CORE_FRAGMENT = `
         }
         el.status.className = 'status ' + (kind || 'info');
         el.statusText.textContent = text;
+    }
+
+    /** A passing confirmation, gone after a moment unless something else is shown first. */
+    function flashStatus(text, ms) {
+        setStatus(text, 'info');
+        statusTimer = setTimeout(function () { statusTimer = null; setStatus(''); }, ms);
     }
 
     function clearRecoveredStatus() {

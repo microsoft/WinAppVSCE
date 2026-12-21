@@ -64,6 +64,7 @@ export class DevToolsClient extends EventEmitter {
     private nextId = 1;
     private negotiated: NegotiateResult | undefined;
     private disposed = false;
+    private closed = false;
 
     private constructor(readonly processId: number) {
         super();
@@ -89,9 +90,12 @@ export class DevToolsClient extends EventEmitter {
             } catch (err) {
                 lastError = err instanceof Error ? err : new Error(String(err));
                 if (Date.now() >= deadline) {
+                    // The pipe and errno mean nothing to the user; they go to the output channel instead.
                     throw new DevToolsError(
-                        `Could not connect to the DevTools engine on ${pipePath} after ${CONNECT_TIMEOUT_MS}ms. ` +
-                        `Last error: ${lastError.message}`
+                        `Could not connect to DevTools in process ${processId}. The app may have closed, or it is running `
+                        + 'without DevTools. Start it again with "devTools" set in launch.json, or run WinApp: Attach DevTools to Running App.',
+                        undefined,
+                        { pipe: pipePath, timeoutMs: CONNECT_TIMEOUT_MS, lastError: lastError.message },
                     );
                 }
                 await delay(CONNECT_RETRY_DELAY_MS);
@@ -299,7 +303,9 @@ export class DevToolsClient extends EventEmitter {
 
     /** Rejects every in-flight request and signals that the connection is gone. */
     private failAll(err: Error): void {
-        if (this.disposed) { return; }
+        // A socket error is followed by its close; the first one says why, so only it is reported.
+        if (this.disposed || this.closed) { return; }
+        this.closed = true;
 
         const ids = [...this.pending.keys()];
         for (const id of ids) {

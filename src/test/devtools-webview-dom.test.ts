@@ -154,6 +154,16 @@ test('rows at the same depth line up, and a deep tree indents every level less t
     assert.equal(indent('leaf') / 30, indent('n30') / 29, 'every level indents by the same step');
 });
 
+test('a passing notice does not clear an error that replaced it', async t => {
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE });
+    h.send({ type: 'treeInvalidated', reason: 'navigation' } as ExtensionToWebviewMessage);
+    h.send({ type: 'status', status: { state: 'error', message: 'Could not read the tree.' } } as ExtensionToWebviewMessage);
+    await new Promise(resolve => setTimeout(resolve, 3300));
+    assert.equal(h.doc.getElementById('status')!.textContent?.includes('Could not read the tree.'), true);
+});
+
 test('a property with nothing to edit or explain gets no chevron, and clicking it opens no empty card', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());
@@ -573,6 +583,12 @@ test('a template part names its WinUI template without links, and a clipped elem
     const source = h.doc.querySelector('#props-header .prop-source')!;
     assert.match(source.textContent ?? '', /Part of a WinUI control template \(themeresources\.xaml\)/);
     assert.equal(source.querySelectorAll('button').length, 0);
+    for (const file of ['ms-appx:///themeresources.xaml', 'C:\\pkg\\generic.xaml']) {
+        h.send({ type: 'properties', properties: { ...LIVE_PROPS, source: { file, line: 0 } } } as ExtensionToWebviewMessage);
+        const framework = h.doc.querySelector('#props-header .prop-source')!;
+        assert.match(framework.textContent ?? '', /Part of a WinUI control template/, file);
+        assert.equal(framework.querySelectorAll('button').length, 0, `${file} offers no dead source link`);
+    }
 
     (h.doc.querySelector('#props-header .lay-head') as HTMLElement).click();
     h.send({ type: 'layout', layout: { handle: LIVE_PROPS.handle, desired: { w: 117, h: 21 }, actual: { w: 379, h: 22 },

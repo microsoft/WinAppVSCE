@@ -33,8 +33,9 @@ import {
     ReactorElementResult,
     ReactorWriteResult,
 } from './protocol';
-import { copySourcePath, openSourceLocation, revealSourceLocation } from './source-navigation';
-import { authoredUnavailableNote, enclosingDataTemplate, isAbsoluteLocalPath, sourceCandidates } from './source-resolver';
+import { copySourcePath, openSourceLocation, revealSourceLocation, trustedLocalFile } from './source-navigation';
+import { authoredUnavailableNote, enclosingDataTemplate, sourceCandidates } from './source-resolver';
+import { BUILD_OUTPUT_EXCLUDE_GLOB } from '../project-detection';
 import { annotateReactorTree, mergeReactorFacts, reactorAnnotationsOf, reactorComponentView, reactorEditProblem } from './reactor';
 import { brokenBindings, diagnoseBinding, resolveResource, restoreBinding } from './binding-handlers';
 import { highlightTarget, NO_HIGHLIGHT } from './overlay';
@@ -655,6 +656,7 @@ export class DevToolsPanel {
             this.client = adopted ?? await DevToolsClient.connect(this.processId);
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
+            if (err instanceof DevToolsError && err.data) { this.log(`${message} ${JSON.stringify(err.data)}`); }
             this.post({ type: 'status', status: { state: 'error', message } });
             return;
         } finally {
@@ -669,25 +671,29 @@ export class DevToolsPanel {
 
         this.connected = true;
         this.focusTracking = false;
-        this.postConnected(this.client);
+        // Kept locally: a close during the awaits below clears this.client.
+        const client = this.client;
+        this.postConnected(client);
         this.nameTab(this.processId);
 
-        this.registerEventHandlers(this.client);
-        if (!this.client.supports('Inspector.registerExternal')) {
+        this.registerEventHandlers(client);
+        if (!client.supports('Inspector.registerExternal')) {
             this.reportError(new DevToolsError(
                 'This winapp DevTools build cannot route the native inspector to Visual Studio Code.'
             ), false);
         } else {
             try {
-                await this.client.registerExternalInspector(INSPECTOR_NAME);
+                await client.registerExternalInspector(INSPECTOR_NAME);
             } catch (error) {
                 this.reportError(error, false);
             }
         }
-        const overlay = await this.client.trySend<OverlayStateEvent>('Overlay.getState', {});
+        const overlay = await client.trySend<OverlayStateEvent>('Overlay.getState', {});
         this.headless = overlay?.host === 'none';
-        if (this.headless) { this.postCapabilities(this.client); }
-        await this.client.enableEventStreams();
+        if (this.headless) { this.postCapabilities(client); }
+        await client.enableEventStreams();
+        // Closed while connecting: dispose already ran, so a poll started now would never stop.
+        if (this.disposed) { return; }
         this.startPropertyPoll();
         this.startCaptionPoll();
 
@@ -1450,13 +1456,14 @@ export class DevToolsPanel {
         const read = async (uri: vscode.Uri) => {
             try { return Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8'); } catch { return undefined; }
         };
-        if (isAbsoluteLocalPath(reference)) {
-            const direct = await read(vscode.Uri.file(reference));
-            if (direct !== undefined) { return direct; }
+        const direct = trustedLocalFile(reference, this.sourceRoot);
+        if (direct) {
+            const text = await read(direct);
+            if (text !== undefined) { return text; }
         }
         for (const candidate of sourceCandidates(reference)) {
             const pattern = new vscode.RelativePattern(vscode.Uri.file(this.sourceRoot), `**/${candidate.replace(/\\/g, '/')}`);
-            const matches = await vscode.workspace.findFiles(pattern, '**/{bin,obj,node_modules}/**', 2);
+            const matches = await vscode.workspace.findFiles(pattern, BUILD_OUTPUT_EXCLUDE_GLOB, 2);
             if (matches.length === 1) { return read(matches[0]); }
             if (matches.length > 1) { return undefined; }
         }

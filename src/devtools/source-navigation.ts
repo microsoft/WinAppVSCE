@@ -4,7 +4,18 @@
  */
 
 import * as vscode from 'vscode';
-import { isAbsoluteLocalPath, sourceCandidates, stripSourceScheme, toZeroBasedPosition } from './source-resolver';
+import { BUILD_OUTPUT_EXCLUDE_GLOB, isContainedIn } from '../project-detection';
+import { sourceCandidates, stripSourceScheme, toZeroBasedPosition } from './source-resolver';
+
+/**
+ * A reported path comes from the app or the repository's comments file, so it is opened as is only on a local
+ * drive inside the app's project or a workspace folder. Others (a network share, another machine) are searched for.
+ */
+export function trustedLocalFile(reference: string, sourceRoot?: string): vscode.Uri | undefined {
+    if (!/^[a-zA-Z]:[\\/]/.test(reference)) { return undefined; }
+    const roots = [sourceRoot, ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath)];
+    return roots.some(root => !!root && isContainedIn(root, reference)) ? vscode.Uri.file(reference) : undefined;
+}
 
 /**
  * Reveals a reported declaration site, warning the user when it cannot be
@@ -66,8 +77,8 @@ export async function copySourcePath(reference: string, sourceRoot?: string): Pr
  * lived at package time, not where it lives now.
  */
 export async function findSourceFile(reference: string, sourceRoot?: string): Promise<vscode.Uri | undefined> {
-    if (isAbsoluteLocalPath(reference)) {
-        const direct = vscode.Uri.file(reference);
+    const direct = trustedLocalFile(reference, sourceRoot);
+    if (direct) {
         try {
             await vscode.workspace.fs.stat(direct);
             return direct;
@@ -82,7 +93,7 @@ export async function findSourceFile(reference: string, sourceRoot?: string): Pr
         // The app's own project first, then the whole workspace.
         const scopes = sourceRoot ? [new vscode.RelativePattern(sourceRoot, pattern), pattern] : [pattern];
         for (const scope of scopes) {
-            const matches = await vscode.workspace.findFiles(scope, '**/{bin,obj,node_modules}/**', 2);
+            const matches = await vscode.workspace.findFiles(scope, BUILD_OUTPUT_EXCLUDE_GLOB, 2);
             if (matches.length === 1) { return matches[0]; }
             if (matches.length > 1) {
                 return vscode.window.showQuickPick(matches.map(uri => ({

@@ -236,6 +236,8 @@ export class DevToolsCli {
     }
 
     async changeComment(sourceRoot: string, id: string, action: 'resolve' | 'delete'): Promise<void> {
+        // The id comes from the repository's comments file; one starting with '-' would be read as an option.
+        if (!id || id.startsWith('-')) { throw new Error(`"${id}" is not a valid comment id.`); }
         const args = action === 'resolve'
             ? ['devtools', 'comments', 'update', id, '--status', 'resolved']
             : ['devtools', 'comments', 'delete', id];

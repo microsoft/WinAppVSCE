@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as path from 'path';
-import { cliErrorText, commentStoreRoot, parseApps, parseSavedComments } from '../devtools/devtools-cli';
+import { DevToolsCli, cliErrorText, commentStoreRoot, parseApps, parseSavedComments } from '../devtools/devtools-cli';
 import { existingSourceRoot, matchSourceRoot, sourceRootChoices } from '../devtools/source-resolver';
 import { findTreeNode, replaceSubtree, subtreeRoot } from '../devtools/tree-model';
 import { createDevToolsWorkspace } from './e2e/devtools-fixture';
@@ -187,4 +187,15 @@ test('an unconfirmed saved comment with a likely match is not said to be removed
     assert.match(probable.diagnostic!, /probably declared.*template or style/);
     // The same note shows on a live panel, where the app already runs.
     assert.doesNotMatch(probable.diagnostic!, /Run the app/);
+});
+
+test('a saved comment id that would read as a CLI option is refused before the CLI runs', async t => {
+    const cli = new DevToolsCli('C:\\ext', () => {});
+    const run = t.mock.method(cli, 'run', async () => ({}));
+    await assert.rejects(cli.changeComment('C:\\repo', '--source-root=C:\\other', 'delete'), /not a valid comment id/);
+    await assert.rejects(cli.changeComment('C:\\repo', '', 'resolve'), /not a valid comment id/);
+    assert.equal(run.mock.callCount(), 0);
+    await cli.changeComment('C:\\repo', 'c-1a2b', 'resolve');
+    assert.deepEqual(run.mock.calls[0].arguments[0],
+        ['devtools', 'comments', 'update', 'c-1a2b', '--status', 'resolved', '--source-root', 'C:\\repo']);
 });
