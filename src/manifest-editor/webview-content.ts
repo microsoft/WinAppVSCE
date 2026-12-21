@@ -177,21 +177,21 @@ ${getEditorStyles(nonce)}
         </div>
 
         <div class="section-header section-header-spaced">Package Type</div>
-        <p class="page-description">Use this section to control what type of package this is. Most packages are Application packages. <a href="https://learn.microsoft.com/uwp/schemas/appxpackage/uapmanifestschema/element-properties">Learn more</a></p>
+        <p class="page-description">Use this section to control what type of package this is. Most packages are Main packages. <a href="https://learn.microsoft.com/uwp/schemas/appxpackage/uapmanifestschema/element-properties">Learn more</a></p>
         <div class="form-group" data-field="properties.packageType">
             <label id="pkg-type-label">Package Type:</label>
             <div class="custom-select" id="pkg-type-select">
-                <button class="custom-select-trigger" id="pkg-type-select-trigger" type="button" aria-labelledby="pkg-type-label">Application (default)</button>
+                <button class="custom-select-trigger" id="pkg-type-select-trigger" type="button" aria-labelledby="pkg-type-label">Main (default)</button>
                 <div class="custom-select-options" id="pkg-type-select-options">
                     ${buildSelectOptions([
-                        { value: 'application', label: 'Application (default)', selected: true },
+                        { value: 'application', label: 'Main (default)', selected: true },
                         { value: 'framework', label: 'Framework' },
                         { value: 'resource', label: 'Resource' },
                         { value: 'modification', label: 'Modification' },
                     ])}
                 </div>
             </div>
-            <div class="description">Application packages contain executable code and UI. Framework packages provide shared runtime libraries. Resource packages contain only language/scale assets. Modification packages customize a main package.</div>
+            <div class="description">Main packages contain executable code and UI. Framework packages provide shared runtime libraries. Resource packages contain only language/scale assets. Modification packages customize a main package.</div>
         </div>
 
         <div class="section-header section-header-spaced">Advanced Properties</div>
