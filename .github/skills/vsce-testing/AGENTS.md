@@ -14,8 +14,9 @@ functionality live.
 
 ## TL;DR — how we actually drive the extension
 
-Synthetic keyboard input is **blocked** in this environment, so we do **not** type into the Command
-Palette. Instead we run a companion **driver-extension** (`driver-extension/`) inside the target VS
+The harness's own keyboard helpers (`Send-VSCode*`) don't reach VS Code, so we do **not** type into
+the Command Palette. For key presses inside a window, use `winapp ui send-keys --via send-input
+--target <selector>` (see gotchas). For commands, we run a companion **driver-extension** (`driver-extension/`) inside the target VS
 Code instance. It exposes a **file-based command queue**: we drop `req-<id>.json` into a queue dir and
 it runs the real command via `vscode.commands.executeCommand` / `vscode.debug.startDebugging`, then
 writes `res-<id>.json`. This drives the **real extension** and produces **real effects** (e.g.
@@ -101,10 +102,13 @@ modal is up. `Confirm-VSCodeEditor` handles that; if you act manually, call `Cle
 
 ## Hard-won gotchas (do not relearn these)
 
-- **Synthetic keyboard injection is blocked environment-wide.** `SendInput` returns success but
-  reaches NO window (proven vs Notepad AND VS Code). The Command Palette (type-to-filter) cannot be
-  driven. `Send-VSCodeText/Chord/Key` and `Invoke-VSCodeCommand` exist but are **non-functional here**
-  — use the driver queue instead.
+- **The `Send-VSCodeText/Chord/Key` helpers don't work.** Their `SendInput` calls return success
+  but reached no window, even after foreground activation (proven vs Notepad AND VS Code).
+  `Invoke-VSCodeCommand` is non-functional too; use the driver queue for commands.
+- **`winapp ui send-keys --via send-input --target <selector>` does work** (verified with CLI 0.8.0
+  on Windows 11 Notepad, a XAML app: text and Ctrl+A). `--target` foregrounds the window; without
+  it send-input refuses with "Target window is not in the foreground". XAML apps ignore the default
+  `--via post-message`. Not yet verified against VS Code's own UI.
 - **`winapp ui set-value` is a no-op on VS Code inputs** (Monaco/contentEditable). There is no way to
   type into VS Code inputs; commands needing a free-text `showInputBox` can't be auto-answered.
 - **`winapp ui invoke`/`click`/`search`/`screenshot` DO work** (UIA, no foreground needed). This is
