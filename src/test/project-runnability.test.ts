@@ -248,9 +248,20 @@ describe('readProjectRunnability', () => {
 		});
 	});
 
+	// MSBuild imports Directory.Build.targets after the project body.
+	it('lets Directory.Build.targets override an inline OutputType', async () => {
+		await withTree({
+			'Directory.Build.targets': props('<OutputType>WinExe</OutputType>'),
+			'App/App.csproj': csproj('<OutputType>Library</OutputType>')
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'app');
+		});
+	});
+
 	it('does not let an inherited WinExe override a test project', async () => {
 		await withTree({
 			'Directory.Build.props': props('<OutputType>WinExe</OutputType>'),
+			'Directory.Build.targets': props('<OutputType>WinExe</OutputType>'),
 			'Tests/Tests.csproj': csproj('<IsTestProject>true</IsTestProject>')
 		}, async dir => {
 			assert.strictEqual(await readProjectRunnability(path.join(dir, 'Tests', 'Tests.csproj')), 'test');

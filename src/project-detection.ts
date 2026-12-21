@@ -490,14 +490,15 @@ export async function readProjectRunnability(projectPath: string): Promise<Proje
 	}
 
 	const declared = classifyProjectContent(content);
-	if (declared !== undefined) {
+	if (declared === 'test') {
 		return declared;
 	}
 
-	// Directory.Build.targets is imported after the project and so overrides
-	// Directory.Build.props, which is imported before it.
+	// MSBuild order: Directory.Build.props, then the project body, then
+	// Directory.Build.targets, so later declarations win.
 	const projectDir = path.dirname(projectPath);
 	return await readInheritedOutputType(projectDir, 'Directory.Build.targets')
+		?? declared
 		?? await readInheritedOutputType(projectDir, 'Directory.Build.props')
 		?? 'library';
 }
