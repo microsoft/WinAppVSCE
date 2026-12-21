@@ -989,7 +989,21 @@ test('elements the app adds appear in the tree, and removing the selected one de
         // Asks the engine directly first, so a failure says whether the app or the panel missed the new element.
         await expect.poll(() => spawnSync(devToolsCliPath(), ['devtools', 'search', 'DynamicItem1', '-a', 'SmokeFixture', '--json'],
             { encoding: 'utf-8', timeout: 60_000 }).stdout ?? '', { message: 'the engine sees DynamicItem1', timeout: 30_000 }).toMatch(/"matchCount":\s*[1-9]/);
-        await selectRow(frame, 'DynamicItem1');
+        await selectRow(frame, 'DynamicItem1').catch(async (error: Error) => {
+            // CI only: say what the panel showed, and whether reading the tree again finds the element.
+            const seen = await frame.locator('body').evaluate(() => ({
+                rows: document.querySelectorAll('.tree-row').length,
+                header: document.getElementById('tree-header')?.textContent,
+                filterStatus: document.getElementById('filter-status')?.textContent,
+                status: document.getElementById('status')?.textContent,
+            }));
+            await jmx.click();
+            await jmx.click();
+            await frame.locator('#filter').fill('DynamicItem1');
+            const afterReread = await frame.locator('.tree-row', { hasText: 'DynamicItem1' }).first()
+                .waitFor({ timeout: 30_000 }).then(() => true, () => false);
+            throw new Error(`${error.message}\nPanel: ${JSON.stringify(seen)}\nFound after re-reading the tree: ${afterReread}`);
+        });
 
         await invokeInApp('RemoveItemButton');
         await expect(frame.locator('.tree-row', { hasText: 'DynamicItem1' })).toHaveCount(0, { timeout: 30_000 });
