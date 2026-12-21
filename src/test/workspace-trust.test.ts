@@ -181,7 +181,7 @@ type DapMessage = { type: string; request_seq?: number; success?: boolean; comma
 interface DebugAdapterStub { handleMessage(message: object): void; onDidSendMessage(listener: (message: DapMessage) => void): void }
 
 /** A trusted host whose WinApp debug adapter launches a fake `winapp run` the test controls. */
-function createLaunchHost(debuggerType = 'coreclr') {
+function createLaunchHost(debuggerType = 'coreclr', attach: () => Promise<boolean> = async () => true) {
 	const events: string[] = [];
 	const terminateListeners = new Set<(session: object) => void>();
 	const children: { config: Record<string, unknown>; options: Record<string, unknown> }[] = [];
@@ -195,7 +195,7 @@ function createLaunchHost(debuggerType = 'coreclr') {
 			},
 			startDebugging: async (_folder: unknown, config: Record<string, unknown>, options: Record<string, unknown>) => {
 				children.push({ config, options });
-				return true;
+				return attach();
 			},
 			stopDebugging: async (session: { id: string }) => { events.push(`stopDebugging ${session.id}`); }
 		},
@@ -207,7 +207,8 @@ function createLaunchHost(debuggerType = 'coreclr') {
 			'./debugger-resolver': {
 				// Stands in for the Native AOT rule: only cppvsdbg can attach to an AOT app.
 				resolveDebuggerTypeForRun: (_type: unknown, aot: unknown) => aot === true ? { debuggerType, error: 'Native AOT debugging requires cppvsdbg.' } : { debuggerType },
-				getDebuggerExtensionRequirement: () => undefined
+				getDebuggerExtensionRequirement: () => undefined,
+				DEBUGGER_CHOICE_LABELS: {}, getDebuggerTypeFromChoice: () => undefined
 			},
 			'./winapp-host': { getWinappOutputChannel: () => ({ appendLine() { }, show() { } }), disposeWinappOutputChannel() { } },
 			'./devtools/devtools-panel': { DevToolsPanel: { closeFor() { }, lastEditFor: () => undefined } },
@@ -279,6 +280,16 @@ test('Stop or Restart with the debugger closes the app without a crash toast or 
 		end({ id: 'child', parentSession: session, configuration: { processId: 4242 } });
 		end({ id: 'parent', configuration: {} });
 		assert.deepEqual(events, ['endRun 4242 stopApp=true'], JSON.stringify(args));
+	}
+});
+
+test('a debugger that fails to attach stops the app too, so it is not left running unregistered', async () => {
+	for (const attach of [async () => false, async () => { throw new Error('attach threw'); }]) {
+		const { events, start, app } = createLaunchHost('coreclr', attach);
+		const { launchResponse } = await start();
+		app();
+		await launchResponse();
+		assert.equal(events[0], 'endRun 4242 stopApp=true', JSON.stringify(events));
 	}
 });
 

@@ -1581,15 +1581,15 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 				launchedApps.add(closeWithWindow);
 
 				// The real debug session runs as a child. startDebugging resolves false when the debugger can't
-				// attach, usually a debugger extension that doesn't match the project type; if it throws, tear
-				// down so the winapp run process is not orphaned.
+				// attach, usually a debugger extension that doesn't match the project type. Either way the app
+				// stops too, so it isn't left running unregistered while the user installs a debugger and retries.
 				try {
 					if (attachDebugger) {
 						const started = await vscode.debug.startDebugging(folder, debugConfiguration, {
 							parentSession, lifecycleManagedByParent: true, compact: true
 						});
 						if (!started) {
-							teardown(false, false);
+							teardown(true, false);
 							if (signal.aborted) {
 								throw new DebugLaunchCancelled();
 							}
@@ -1604,7 +1604,7 @@ class WinAppDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 						}
 					}
 				} catch (startError) {
-					teardown(false, false);
+					teardown(true, false);
 					throw startError;
 				}
 
