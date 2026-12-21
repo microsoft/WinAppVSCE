@@ -365,8 +365,37 @@ function hasInlineTestMarkers(doc: ReturnType<typeof tryParseXml>): boolean {
 	return false;
 }
 
-/** Only explicit `test`/`library` markers demote; pending microsoft/winappCli#957. */
-export function classifyProjectRunnability(content: string): ProjectRunnability {
+/**
+ * Reads the effective OutputType of one MSBuild file. `undefined` means none
+ * is declared at all, so the value (if any) must come from elsewhere.
+ */
+function classifyDeclaredOutputType(doc: NonNullable<ReturnType<typeof tryParseXml>>): ProjectRunnability | undefined {
+	// A conditioned OutputType is exactly the "can't tell without MSBuild"
+	// case this heuristic must not guess at, so it is left to the CLI. The
+	// condition may sit on the property or on an enclosing PropertyGroup —
+	// `<PropertyGroup Condition="..."><OutputType>Library</OutputType>` is as
+	// conditional as `<OutputType Condition="...">`, and trusting it would
+	// hide a real app from the run picker.
+	const declaredOutputTypes = findElementsByLocalName(doc, 'OutputType');
+	const outputTypes = declaredOutputTypes.filter(element => !hasAttributeOnSelfOrAncestor(element, 'Condition'));
+	if (outputTypes.length === 0) {
+		// Every declared OutputType is conditional: genuinely undecidable here.
+		return declaredOutputTypes.length > 0 ? 'unknown' : undefined;
+	}
+
+	// Last declaration wins, matching MSBuild property semantics and the CLI.
+	const outputType = elementText(outputTypes[outputTypes.length - 1]).toLowerCase();
+	if (outputType === 'exe' || outputType === 'winexe') {
+		return 'app';
+	}
+	if (outputType === 'library') {
+		return 'library';
+	}
+	return 'unknown';
+}
+
+/** Classifies project content; `undefined` means no OutputType is declared. */
+function classifyProjectContent(content: string): ProjectRunnability | undefined {
 	const doc = tryParseXml(content);
 	if (!doc) {
 		// Malformed or half-written. Falling back to `unknown` keeps the
@@ -393,45 +422,84 @@ export function classifyProjectRunnability(content: string): ProjectRunnability 
 		return 'test';
 	}
 
-	// A conditioned OutputType is exactly the "can't tell without MSBuild"
-	// case this heuristic must not guess at, so it is left to the CLI. The
-	// condition may sit on the property or on an enclosing PropertyGroup —
-	// `<PropertyGroup Condition="..."><OutputType>Library</OutputType>` is as
-	// conditional as `<OutputType Condition="...">`, and trusting it would
-	// hide a real app from the run picker.
-	const declaredOutputTypes = findElementsByLocalName(doc, 'OutputType');
-	const outputTypes = declaredOutputTypes.filter(element => !hasAttributeOnSelfOrAncestor(element, 'Condition'));
-	if (outputTypes.length === 0) {
-		// Every declared OutputType is conditional: genuinely undecidable here.
-		if (declaredOutputTypes.length > 0) {
-			return 'unknown';
-		}
-		// Nothing declared at all. The CLI's own static classification treats
-		// this as not runnable (`ClassifyRunnableStatic` requires Exe/WinExe),
-		// so offering it would surface `dotnet new classlib` projects in the
-		// picker — and auto-run them when they are the only candidate. Browse
-		// still reaches a project whose OutputType arrives from an import.
-		return 'library';
-	}
+	return classifyDeclaredOutputType(doc);
+}
 
-	// Last declaration wins, matching MSBuild property semantics and the CLI.
-	const outputType = elementText(outputTypes[outputTypes.length - 1]).toLowerCase();
-	if (outputType === 'exe' || outputType === 'winexe') {
-		return 'app';
+/** Only explicit `test`/`library` markers demote; pending microsoft/winappCli#957. */
+export function classifyProjectRunnability(content: string): ProjectRunnability {
+	// No OutputType means not runnable, matching the CLI's `ClassifyRunnableStatic`,
+	// so `dotnet new classlib` is never offered or auto-run. Use
+	// `readProjectRunnability` to also honour Directory.Build files.
+	return classifyProjectContent(content) ?? 'library';
+}
+
+/** Matches the `GetPathOfFileAbove` import that chains to a parent Directory.Build file. */
+function importsParentFile(doc: NonNullable<ReturnType<typeof tryParseXml>>, fileName: string): boolean {
+	const needle = fileName.toLowerCase();
+	return findElementsByLocalName(doc, 'Import').some(element => {
+		const project = attributeValue(element, 'Project')?.toLowerCase() ?? '';
+		return project.includes('getpathoffileabove') && project.includes(needle);
+	});
+}
+
+/**
+ * Resolves the OutputType MSBuild auto-imports from the nearest `fileName`
+ * (Directory.Build.props/.targets) above `projectDir`, following parent chains.
+ */
+async function readInheritedOutputType(projectDir: string, fileName: string): Promise<ProjectRunnability | undefined> {
+	let dir = path.resolve(projectDir);
+	for (;;) {
+		const candidate = path.join(dir, fileName);
+		let content: string | undefined;
+		try {
+			content = await fsp.readFile(candidate, 'utf-8');
+		} catch {
+			content = undefined;
+		}
+
+		if (content !== undefined) {
+			const doc = tryParseXml(content);
+			if (!doc) {
+				return 'unknown';
+			}
+			const declared = classifyDeclaredOutputType(doc);
+			if (declared !== undefined) {
+				return declared;
+			}
+			// MSBuild imports only the nearest file unless it chains upward itself.
+			if (!importsParentFile(doc, fileName)) {
+				return undefined;
+			}
+		}
+
+		const parent = path.dirname(dir);
+		if (parent === dir) {
+			return undefined;
+		}
+		dir = parent;
 	}
-	if (outputType === 'library') {
-		return 'library';
-	}
-	return 'unknown';
 }
 
 /** Unreadable project files are `unknown` so I/O hiccups never hide them. */
 export async function readProjectRunnability(projectPath: string): Promise<ProjectRunnability> {
+	let content: string;
 	try {
-		return classifyProjectRunnability(await fsp.readFile(projectPath, 'utf-8'));
+		content = await fsp.readFile(projectPath, 'utf-8');
 	} catch {
 		return 'unknown';
 	}
+
+	const declared = classifyProjectContent(content);
+	if (declared !== undefined) {
+		return declared;
+	}
+
+	// Directory.Build.targets is imported after the project and so overrides
+	// Directory.Build.props, which is imported before it.
+	const projectDir = path.dirname(projectPath);
+	return await readInheritedOutputType(projectDir, 'Directory.Build.targets')
+		?? await readInheritedOutputType(projectDir, 'Directory.Build.props')
+		?? 'library';
 }
 
 /** True when a project should be offered as a run target. */

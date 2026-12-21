@@ -540,6 +540,18 @@ describe('filterOfferableProjects', () => {
 		assert.deepStrictEqual(await filterOfferableProjects([missing]), [missing]);
 	});
 
+	// Issue #319: an app inheriting WinExe from Directory.Build.props must not
+	// vanish next to an explicit WinExe project, which would then be auto-selected.
+	it('keeps a project whose OutputType comes from Directory.Build.props', async () => {
+		const bare = '<Project><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>';
+		await withProjects({ 'App.csproj': bare, 'Other.csproj': app }, async (dir, paths) => {
+			fs.writeFileSync(path.join(dir, 'Directory.Build.props'),
+				'<Project><PropertyGroup><OutputType>WinExe</OutputType></PropertyGroup></Project>');
+			const kept = (await filterOfferableProjects(paths)).map(p => path.basename(p));
+			assert.deepStrictEqual(kept, ['App.csproj', 'Other.csproj']);
+		});
+	});
+
 	// A lone library gets no exemption. Keeping it would let the picker
 	// auto-select it and run straight into the CLI's folder-mode fallback,
 	// which reports "Manifest file not found" and never mentions the library.
