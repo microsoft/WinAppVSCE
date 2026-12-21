@@ -69,5 +69,6 @@ Skills live in `.github/skills/` and custom agents in `.github/agents/`.
 | `vsce-testing` | Drive the extension live in VS Code |
 | `issue-triage` | Label, deduplicate, and request info on new issues |
 | `bug-repro` | Reproduce a bug issue live and report evidence |
+| `bug-bash` | Write a bug bash doc that has an agent test a feature and report prioritized bugs |
 | `ci-triage` | Diagnose and fix a failed CI run |
 | `cli-bump` | Move to a new WinApp CLI release |
