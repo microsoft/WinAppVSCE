@@ -99,8 +99,15 @@ import {
   ProjectInputsNotification,
   getProjectInputWatchSpecs,
 } from "./projectInputWatcher";
+import {
+  CoalescedTrigger,
+  shouldRefreshWorkspaceRoots,
+  WORKSPACE_ROOTS_REFRESH_DELAY_MS,
+} from "./workspaceRoots";
 
 let client: LanguageClient | undefined;
+/** The trusted roots the running server was initialized with. */
+let clientAllowedRoots: string[] | undefined;
 let output: vscode.OutputChannel | undefined;
 let projectStatusItem: vscode.StatusBarItem | undefined;
 /** The formatter decision the running server was initialized with. */
@@ -378,6 +385,16 @@ export async function activateXaml(context: vscode.ExtensionContext): Promise<vo
     })
   );
 
+  // The server's trusted roots are fixed at initialize, so folder changes need a restart.
+  const workspaceRootsRefresh = new CoalescedTrigger(
+    WORKSPACE_ROOTS_REFRESH_DELAY_MS,
+    () => void refreshWorkspaceRoots(context)
+  );
+  context.subscriptions.push(
+    workspaceRootsRefresh,
+    vscode.workspace.onDidChangeWorkspaceFolders(() => workspaceRootsRefresh.schedule())
+  );
+
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument((document) => {
       recommendCsharpDevKit(document, context);
@@ -440,6 +457,29 @@ export async function activateXaml(context: vscode.ExtensionContext): Promise<vo
 
 function hasXamlDemand(): boolean {
   return hasOpenXamlDocument(vscode.workspace.textDocuments);
+}
+
+function currentWorkspaceRoots(): string[] {
+  return (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
+}
+
+/** Restarts a running server whose trusted-root snapshot no longer matches the workspace. */
+async function refreshWorkspaceRoots(context: vscode.ExtensionContext): Promise<void> {
+  return lifecycle.runExclusive(async () => {
+    // Re-check inside the queue so a burst of changes restarts at most once.
+    if (
+      lifecycle.isDisposing ||
+      !client ||
+      !shouldRefreshWorkspaceRoots(clientAllowedRoots, currentWorkspaceRoots())
+    ) {
+      return;
+    }
+    log("Workspace folders changed — restarting language server with updated roots.");
+    await doStop();
+    if (!lifecycle.isDisposing) {
+      await doStart(context);
+    }
+  });
 }
 
 function computeWinAppFormattingEnabled(formattingProvider: XamlFormattingProvider): boolean {
@@ -560,6 +600,7 @@ function handleServerStopped(
   context: vscode.ExtensionContext
 ): void {
   client = undefined;
+  clientAllowedRoots = undefined;
   clientFormattingEnabled = undefined;
   serverStopped = true;
   disposeFileWatcher();
@@ -710,7 +751,7 @@ async function doStart(context: vscode.ExtensionContext, userInitiated = false):
   const serverOptions: ServerOptions = { run: executable, debug: executable };
 
   // Restrict project evaluation to trusted workspace roots.
-  const allowedRoots = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+  const allowedRoots = currentWorkspaceRoots();
 
   fileWatchers = [
     vscode.workspace.createFileSystemWatcher("**/*.{cs,csproj,vcxproj,xaml,props,targets}"),
@@ -829,6 +870,7 @@ async function doStart(context: vscode.ExtensionContext, userInitiated = false):
   try {
     await candidate.start();
     client = candidate;
+    clientAllowedRoots = allowedRoots;
     clientFormattingEnabled = formattingEnabled;
     serverStopped = false;
     const latestDiagnosticsLevel = normalizeDiagnosticsLevel(
@@ -849,6 +891,7 @@ async function doStart(context: vscode.ExtensionContext, userInitiated = false):
     const detail = err instanceof Error ? err.message : String(err);
     if (client === candidate) {
       client = undefined;
+      clientAllowedRoots = undefined;
     }
     // Clean up the partially started client.
     try {
@@ -1210,6 +1253,7 @@ async function doStop(): Promise<void> {
   clearProjectContextStatus();
   serverStopped = false;
   clientFormattingEnabled = undefined;
+  clientAllowedRoots = undefined;
   const current = client;
   client = undefined;
   if (!current) {
