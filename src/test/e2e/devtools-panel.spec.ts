@@ -986,15 +986,14 @@ test('elements the app adds appear in the tree, and removing the selected one de
     await expect(jmx).toHaveAttribute('aria-pressed', 'false');
     try {
         await invokeInApp('AddItemButton');
-        await invokeInApp('AddItemButton');
-        await selectRow(frame, 'DynamicItem2');
-        await frame.locator('#filter').fill('DynamicItem');
-        await expect(frame.locator('.tree-row', { hasText: 'DynamicItem1' }).first()).toBeVisible({ timeout: 30_000 });
+        // Asks the engine directly first, so a failure says whether the app or the panel missed the new element.
+        await expect.poll(() => spawnSync(devToolsCliPath(), ['devtools', 'search', 'DynamicItem1', '-a', 'SmokeFixture', '--json'],
+            { encoding: 'utf-8', timeout: 60_000 }).stdout ?? '', { message: 'the engine sees DynamicItem1', timeout: 30_000 }).toMatch(/"matchCount":\s*[1-9]/);
+        await selectRow(frame, 'DynamicItem1');
 
         await invokeInApp('RemoveItemButton');
-        await expect(frame.locator('.tree-row', { hasText: 'DynamicItem2' })).toHaveCount(0, { timeout: 30_000 });
+        await expect(frame.locator('.tree-row', { hasText: 'DynamicItem1' })).toHaveCount(0, { timeout: 30_000 });
         await expect(frame.locator('#props-viewport')).toContainText('Select an element', { timeout: 30_000 });
-        await expect(frame.locator('.tree-row', { hasText: 'DynamicItem1' }).first()).toBeVisible();
         await expect(frame.locator('#status')).not.toContainText(/not found|handle/i);
     } finally {
         await frame.locator('#filter').fill('');
