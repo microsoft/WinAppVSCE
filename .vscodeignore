@@ -4,11 +4,11 @@
 .github/**
 .pipelines/**
 src/**
-bin/**
-!bin/**/*.exe
+bin/**/*.pdb
 out/**
 node_modules/**
 scripts/**
+schemas/devtools/**
 artifacts/**
 .winapp/**
 .gitignore
@@ -32,7 +32,7 @@ AGENTS.md
 server/**
 test/**
 .vscode-test.mjs
-server-test.log
+*.log
 dist/server/**/*.pdb
 dist/server/**/*.xml
 # Native-linker intermediates. The AOT publish output is clean today, but an SDK or PublishAot
