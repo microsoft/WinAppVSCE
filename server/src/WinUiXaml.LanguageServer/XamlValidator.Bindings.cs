@@ -522,6 +522,14 @@ internal static partial class XamlValidator
                     : chain[(firstName.Length + 1)..];
                 allowFirstNonPublic = false;
             }
+            else
+            {
+                // An unqualified static property or field of the bind root ({x:Bind StaticTitle.Length}).
+                int firstBracket = firstName.IndexOf('[');
+                var firstMember = (firstBracket < 0 ? firstName : firstName[..firstBracket]).Trim();
+                firstStatic = typeSystem.GetBindableStaticMembers(bindRoot, pageClass)
+                    .Any(m => m.Name == firstMember && m is IPropertySymbol or IFieldSymbol);
+            }
         }
 
         if (chain.Length == 0)

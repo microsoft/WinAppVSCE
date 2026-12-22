@@ -39,7 +39,19 @@ internal static partial class XamlValidator
         if (receiverSeparator >= 0)
         {
             var receiverSegments = functionPath.Substring(0, receiverSeparator).SplitBindPath();
-            if (staticReceiverType is null)
+            if (staticReceiverType is not null)
+            {
+                ValidateStaticMemberChain(
+                    staticReceiverType,
+                    functionPath.Substring(0, receiverSeparator),
+                    parsed.Start,
+                    valueSpan,
+                    accessWithin,
+                    typeSystem,
+                    doc,
+                    diagnostics);
+            }
+            else
             {
                 ValidateMemberChain(
                     functionReceiverRoot ?? bindRoot,
@@ -541,6 +553,10 @@ internal static partial class XamlValidator
         }
 
         var arg = path.Substring(s, e - s);
+        if (arg is "true" or "false")
+        {
+            return; // a Boolean literal, not a member path.
+        }
 
         // Only a plain member path is validatable. Skip literals (numbers/strings), prefixed names (x:Null / x:Static), nested markup ('{'), nested calls ('('), and anything with a ':' or quote.
         if (!(char.IsLetter(arg[0]) || arg[0] == '_'))
@@ -601,6 +617,25 @@ internal static partial class XamlValidator
                     includeRootNonPublic: atRoot && includeRootNonPublic,
                     accessWithin)
                 .FirstOrDefault(m => string.Equals(m.Name, baseName, System.StringComparison.Ordinal));
+            if (member is null &&
+                atRoot &&
+                typeSystem.GetBindableStaticMembers(current, accessWithin)
+                    .Any(m => string.Equals(m.Name, baseName, System.StringComparison.Ordinal) &&
+                              m is IPropertySymbol or IFieldSymbol))
+            {
+                // A static property or field of the bind root resolves here too, like a root path ({x:Bind StaticTitle})., like a root path ({x:Bind StaticTitle}).
+                if (CompletionProvider.ResolveStaticBindSegmentType(
+                        typeSystem, current, seg, accessWithin) is not { } staticNext)
+                {
+                    return;
+                }
+
+                current = staticNext;
+                atRoot = false;
+                segStart += seg.Length + 1;
+                continue;
+            }
+
             if (member is null)
             {
                 int badStart = argAbsStart + segStart;

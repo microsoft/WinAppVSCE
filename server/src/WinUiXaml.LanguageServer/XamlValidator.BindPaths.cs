@@ -187,6 +187,25 @@ internal static partial class XamlValidator
         if (typeSystem.GetBindableStaticMembers(bindRoot, pageClass)
             .Any(m => string.Equals(m.Name, segment, System.StringComparison.Ordinal)))
         {
+            if (namedElementFirst)
+            {
+                return;
+            }
+
+            // The rest of the path is walked from the static member, like a type-qualified static root.
+            int rootStart = path.Length - path.TrimStart().Length;
+            if (path.IndexOf('(') >= 0)
+            {
+                ValidateBindFunctionArgs(
+                    path, valueSpan, attribute, scope, bindRoot, pageClass, allowRootNonPublic,
+                    typeSystem, doc, diagnostics, staticReceiverType: bindRoot);
+            }
+            else
+            {
+                ValidateStaticMemberChain(
+                    bindRoot, path.Substring(rootStart), rootStart, valueSpan,
+                    pageClass, typeSystem, doc, diagnostics);
+            }
             return;
         }
 
