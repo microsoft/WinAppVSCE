@@ -92,6 +92,21 @@ describe('classifyProjectRunnability', () => {
 		assert.strictEqual(classifyProjectRunnability(content), 'unknown');
 	});
 
+	// A Release-only Library must not cost a WinExe project its app status.
+	it('keeps an executable default when a later OutputType is conditional', () => {
+		const content = csproj('<OutputType>WinExe</OutputType>'
+			+ '<OutputType Condition="\'$(Configuration)\'==\'Release\'">Library</OutputType>');
+		assert.strictEqual(classifyProjectRunnability(content), 'app');
+	});
+
+	it('ignores an OutputType assigned inside a build target', () => {
+		const content = '<Project Sdk="Microsoft.NET.Sdk">'
+			+ '<PropertyGroup><OutputType>WinExe</OutputType></PropertyGroup>'
+			+ '<Target Name="Pack"><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Target>'
+			+ '</Project>';
+		assert.strictEqual(classifyProjectRunnability(content), 'app');
+	});
+
 	it('takes the last unconditional OutputType, as MSBuild does', () => {
 		const content = '<Project Sdk="Microsoft.NET.Sdk">'
 			+ '<PropertyGroup><OutputType>Library</OutputType></PropertyGroup>'
@@ -262,6 +277,40 @@ describe('readProjectRunnability', () => {
 			'App/App.csproj': bare
 		}, async dir => {
 			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'unknown');
+		});
+	});
+
+	// A tests/Directory.Build.props commonly sets test settings for every project below it.
+	it('treats a project inheriting test settings as a test project', async () => {
+		await withTree({
+			'Directory.Build.props': props('<OutputType>Exe</OutputType><IsTestProject>true</IsTestProject>'),
+			'Tests/Tests.csproj': bare,
+			'Shared/Directory.Build.props': '<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>'
+				+ '<ItemGroup><PackageReference Include="xunit" Version="2.9.0" /></ItemGroup></Project>',
+			'Shared/Unit/Unit.csproj': bare
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'Tests', 'Tests.csproj')), 'test');
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'Shared', 'Unit', 'Unit.csproj')), 'test');
+		});
+	});
+
+	it('lets a project opt out of inherited IsTestProject', async () => {
+		await withTree({
+			'Directory.Build.props': props('<IsTestProject>true</IsTestProject>'),
+			'App/App.csproj': csproj('<OutputType>WinExe</OutputType><IsTestProject>false</IsTestProject>')
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'app');
+		});
+	});
+
+	it('ignores Directory.Build.targets when the project opts out or redirects it', async () => {
+		await withTree({
+			'Directory.Build.targets': props('<OutputType>Library</OutputType>'),
+			'OptOut/OptOut.csproj': csproj('<OutputType>WinExe</OutputType><ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>'),
+			'Custom/Custom.csproj': csproj('<OutputType>WinExe</OutputType><DirectoryBuildTargetsPath>build/x.targets</DirectoryBuildTargetsPath>')
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'OptOut', 'OptOut.csproj')), 'app');
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'Custom', 'Custom.csproj')), 'app');
 		});
 	});
 

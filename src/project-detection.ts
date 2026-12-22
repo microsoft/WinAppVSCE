@@ -1,6 +1,7 @@
 import * as fsp from 'fs/promises';
 import * as path from 'path';
 import { walkDirectoryTree } from './directory-walk';
+import type { Element } from '@xmldom/xmldom';
 import { attributeValue, elementText, findElementsByLocalName, hasAttributeOnSelfOrAncestor, tryParseXml } from './xml-read';
 
 /**
@@ -365,30 +366,74 @@ function hasInlineTestMarkers(doc: ReturnType<typeof tryParseXml>): boolean {
 	return false;
 }
 
-/**
- * Reads the effective OutputType of one MSBuild file. `undefined` means none
- * is declared at all, so the value (if any) must come from elsewhere.
- */
-function classifyDeclaredOutputType(doc: NonNullable<ReturnType<typeof tryParseXml>>): ProjectRunnability | undefined {
-	const outputTypes = findElementsByLocalName(doc, 'OutputType');
+type XmlDoc = NonNullable<ReturnType<typeof tryParseXml>>;
+
+/** True inside a `<Target>`, which only runs at build time, not evaluation. */
+function isInsideTarget(element: Element): boolean {
+	for (let node = element.parentNode; node && node.nodeType === 1; node = node.parentNode) {
+		if (((node as Element).localName || node.nodeName).toLowerCase() === 'target') {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** Evaluation-time declarations of `name`, in document order. */
+function findProperties(doc: XmlDoc, name: string): Element[] {
+	return findElementsByLocalName(doc, name).filter(element => !isInsideTarget(element));
+}
+
+function outputTypeRunnability(element: Element): ProjectRunnability {
+	const outputType = elementText(element).toLowerCase();
+	if (outputType === 'exe' || outputType === 'winexe') {
+		return 'app';
+	}
+	return outputType === 'library' ? 'library' : 'unknown';
+}
+
+/** Effective OutputType of one file; `undefined` when none is declared. */
+function classifyDeclaredOutputType(doc: XmlDoc): ProjectRunnability | undefined {
+	const outputTypes = findProperties(doc, 'OutputType');
 	if (outputTypes.length === 0) {
 		return undefined;
 	}
 
-	// Last declaration wins in MSBuild. If it is conditional (on itself or its
-	// PropertyGroup) it may override an earlier default, so leave it to the CLI.
+	// Last declaration wins in MSBuild. A conditional last one may override an
+	// earlier Library default, so leave it to the CLI; an Exe default stays an app.
 	const last = outputTypes[outputTypes.length - 1];
 	if (hasAttributeOnSelfOrAncestor(last, 'Condition')) {
-		return 'unknown';
+		const unconditional = outputTypes.filter(element => !hasAttributeOnSelfOrAncestor(element, 'Condition'));
+		const fallback = unconditional[unconditional.length - 1];
+		return fallback && outputTypeRunnability(fallback) === 'app' ? 'app' : 'unknown';
 	}
-	const outputType = elementText(last).toLowerCase();
-	if (outputType === 'exe' || outputType === 'winexe') {
-		return 'app';
+	return outputTypeRunnability(last);
+}
+
+/** Unconditional `IsTestProject` value, or `undefined` when not declared. */
+function declaredIsTestProject(doc: XmlDoc): boolean | undefined {
+	const values = findProperties(doc, 'IsTestProject')
+		.filter(element => !hasAttributeOnSelfOrAncestor(element, 'Condition'));
+	const last = values[values.length - 1];
+	return last ? elementText(last).toLowerCase() === 'true' : undefined;
+}
+
+function isTestDocument(doc: XmlDoc): boolean {
+	for (const element of findElementsByLocalName(doc, 'IsTestProject')) {
+		if (elementText(element).toLowerCase() === 'true') {
+			return true;
+		}
 	}
-	if (outputType === 'library') {
-		return 'library';
+
+	// `dotnet new mstest` now emits `<Project Sdk="MSTest.Sdk/3.x">` with no
+	// package references at all, so the SDK attribute is the only inline
+	// signal that the project is a test project.
+	for (const element of findElementsByLocalName(doc, 'Project')) {
+		if (attributeValue(element, 'Sdk')?.trim().toLowerCase().startsWith(TEST_PROJECT_SDK_PREFIX)) {
+			return true;
+		}
 	}
-	return 'unknown';
+
+	return hasInlineTestMarkers(doc);
 }
 
 /** Classifies project content; `undefined` means no OutputType is declared. */
@@ -399,27 +444,7 @@ function classifyProjectContent(content: string): ProjectRunnability | undefined
 		// project visible, which is the safe direction for this heuristic.
 		return 'unknown';
 	}
-
-	for (const element of findElementsByLocalName(doc, 'IsTestProject')) {
-		if (elementText(element).toLowerCase() === 'true') {
-			return 'test';
-		}
-	}
-
-	// `dotnet new mstest` now emits `<Project Sdk="MSTest.Sdk/3.x">` with no
-	// package references at all, so the SDK attribute is the only inline
-	// signal that the project is a test project.
-	for (const element of findElementsByLocalName(doc, 'Project')) {
-		if (attributeValue(element, 'Sdk')?.trim().toLowerCase().startsWith(TEST_PROJECT_SDK_PREFIX)) {
-			return 'test';
-		}
-	}
-
-	if (hasInlineTestMarkers(doc)) {
-		return 'test';
-	}
-
-	return classifyDeclaredOutputType(doc);
+	return isTestDocument(doc) ? 'test' : classifyDeclaredOutputType(doc);
 }
 
 /** Only explicit `test`/`library` markers demote; pending microsoft/winappCli#957. */
@@ -431,7 +456,7 @@ export function classifyProjectRunnability(content: string): ProjectRunnability 
 }
 
 /** Matches the `GetPathOfFileAbove` import that chains to a parent Directory.Build file. */
-function importsParentFile(doc: NonNullable<ReturnType<typeof tryParseXml>>, fileName: string): boolean {
+function importsParentFile(doc: XmlDoc, fileName: string): boolean {
 	const needle = fileName.toLowerCase();
 	return findElementsByLocalName(doc, 'Import').some(element => {
 		const project = attributeValue(element, 'Project')?.toLowerCase() ?? '';
@@ -440,41 +465,55 @@ function importsParentFile(doc: NonNullable<ReturnType<typeof tryParseXml>>, fil
 }
 
 /**
- * Resolves the OutputType MSBuild auto-imports from the nearest `fileName`
- * (Directory.Build.props/.targets) above `projectDir`, following parent chains.
+ * Parses the `fileName` (Directory.Build.props/.targets) MSBuild auto-imports
+ * for `projectDir`, nearest first, following parent chains. Unparseable files
+ * are `undefined` entries.
  */
-async function readInheritedOutputType(projectDir: string, fileName: string): Promise<ProjectRunnability | undefined> {
+async function readInheritedDocuments(projectDir: string, fileName: string): Promise<(XmlDoc | undefined)[]> {
+	const docs: (XmlDoc | undefined)[] = [];
 	let dir = path.resolve(projectDir);
 	for (;;) {
-		const candidate = path.join(dir, fileName);
 		let content: string | undefined;
 		try {
-			content = await fsp.readFile(candidate, 'utf-8');
+			content = await fsp.readFile(path.join(dir, fileName), 'utf-8');
 		} catch {
 			content = undefined;
 		}
 
 		if (content !== undefined) {
 			const doc = tryParseXml(content);
-			if (!doc) {
-				return 'unknown';
-			}
-			const declared = classifyDeclaredOutputType(doc);
-			if (declared !== undefined) {
-				return declared;
-			}
+			docs.push(doc);
 			// MSBuild imports only the nearest file unless it chains upward itself.
-			if (!importsParentFile(doc, fileName)) {
-				return undefined;
+			if (!doc || !importsParentFile(doc, fileName)) {
+				return docs;
 			}
 		}
 
 		const parent = path.dirname(dir);
 		if (parent === dir) {
-			return undefined;
+			return docs;
 		}
 		dir = parent;
 	}
+}
+
+/** The nearest inherited OutputType; an unparseable file makes it `unknown`. */
+function inheritedOutputType(docs: readonly (XmlDoc | undefined)[]): ProjectRunnability | undefined {
+	for (const doc of docs) {
+		const declared = doc ? classifyDeclaredOutputType(doc) : 'unknown';
+		if (declared !== undefined) {
+			return declared;
+		}
+	}
+	return undefined;
+}
+
+/** False when the project or its props opt out of, or redirect, Directory.Build.targets. */
+function importsDefaultTargets(docs: readonly XmlDoc[]): boolean {
+	return docs.every(doc =>
+		findProperties(doc, 'DirectoryBuildTargetsPath').length === 0
+		&& findProperties(doc, 'ImportDirectoryBuildTargets').every(element =>
+			!hasAttributeOnSelfOrAncestor(element, 'Condition') && elementText(element).toLowerCase() === 'true'));
 }
 
 /** Unreadable project files are `unknown` so I/O hiccups never hide them. */
@@ -491,12 +530,27 @@ export async function readProjectRunnability(projectPath: string): Promise<Proje
 		return declared;
 	}
 
+	const projectDir = path.dirname(projectPath);
+	const props = await readInheritedDocuments(projectDir, 'Directory.Build.props');
+	const projectDoc = tryParseXml(content);
+	const parsedProps = props.filter((doc): doc is XmlDoc => doc !== undefined);
+	const targets = importsDefaultTargets(projectDoc ? [projectDoc, ...parsedProps] : parsedProps)
+		? await readInheritedDocuments(projectDir, 'Directory.Build.targets')
+		: [];
+
+	// Shared test settings (a tests/Directory.Build.props) make every project
+	// under them a test project unless the project explicitly opts back out.
+	const inherited = [...props, ...targets].filter((doc): doc is XmlDoc => doc !== undefined);
+	const optsOut = projectDoc ? declaredIsTestProject(projectDoc) === false : false;
+	if (!optsOut && inherited.some(doc => declaredIsTestProject(doc) === true || hasInlineTestMarkers(doc))) {
+		return 'test';
+	}
+
 	// MSBuild order: Directory.Build.props, then the project body, then
 	// Directory.Build.targets, so later declarations win.
-	const projectDir = path.dirname(projectPath);
-	return await readInheritedOutputType(projectDir, 'Directory.Build.targets')
+	return inheritedOutputType(targets)
 		?? declared
-		?? await readInheritedOutputType(projectDir, 'Directory.Build.props')
+		?? inheritedOutputType(props)
 		?? 'library';
 }
 
