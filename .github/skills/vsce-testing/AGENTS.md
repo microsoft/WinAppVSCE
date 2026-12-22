@@ -14,8 +14,9 @@ functionality live.
 
 ## TL;DR — how we actually drive the extension
 
-Synthetic keyboard input is **blocked** in this environment, so we do **not** type into the Command
-Palette. Instead we run a companion **driver-extension** (`driver-extension/`) inside the target VS
+The harness's own keyboard helpers (`Send-VSCode*`) don't reach VS Code, so we do **not** type into
+the Command Palette. For key presses inside a window, use `winapp ui send-keys --via send-input
+--target <selector>` (see gotchas). For commands, we run a companion **driver-extension** (`driver-extension/`) inside the target VS
 Code instance. It exposes a **file-based command queue**: we drop `req-<id>.json` into a queue dir and
 it runs the real command via `vscode.commands.executeCommand` / `vscode.debug.startDebugging`, then
 writes `res-<id>.json`. This drives the **real extension** and produces **real effects** (e.g.
@@ -101,10 +102,13 @@ modal is up. `Confirm-VSCodeEditor` handles that; if you act manually, call `Cle
 
 ## Hard-won gotchas (do not relearn these)
 
-- **Synthetic keyboard injection is blocked environment-wide.** `SendInput` returns success but
-  reaches NO window (proven vs Notepad AND VS Code). The Command Palette (type-to-filter) cannot be
-  driven. `Send-VSCodeText/Chord/Key` and `Invoke-VSCodeCommand` exist but are **non-functional here**
-  — use the driver queue instead.
+- **The `Send-VSCodeText/Chord/Key` helpers don't work.** Their `SendInput` calls return success
+  but reached no window, even after foreground activation (proven vs Notepad AND VS Code).
+  `Invoke-VSCodeCommand` is non-functional too; use the driver queue for commands.
+- **`winapp ui send-keys --via send-input --target <selector>` does work** (verified with CLI 0.8.0
+  on Windows 11 Notepad, a XAML app: text and Ctrl+A). `--target` foregrounds the window; without
+  it send-input refuses with "Target window is not in the foreground". XAML apps ignore the default
+  `--via post-message`. Not yet verified against VS Code's own UI.
 - **`winapp ui set-value` is a no-op on VS Code inputs** (Monaco/contentEditable). There is no way to
   type into VS Code inputs; commands needing a free-text `showInputBox` can't be auto-answered.
 - **`winapp ui invoke`/`click`/`search`/`screenshot` DO work** (UIA, no foreground needed). This is
@@ -142,11 +146,13 @@ modal is up. `Confirm-VSCodeEditor` handles that; if you act manually, call `Cle
 ## Driver command IDs & answer schemas
 
 Real command IDs: `winapp.getWinappPath`, `winapp.init`, `winapp.restore`, `winapp.manifestGenerate`,
-`winapp.certGenerate`, `winapp.pack`, `winapp.run`, `winapp.createDebugIdentity`, `winapp.sign`,
+`winapp.initSparse`, `winapp.certGenerate`, `winapp.pack`, `winapp.packSparse`, `winapp.embedIdentity`,
+`winapp.run`, `winapp.createDebugIdentity`, `winapp.sign`,
 `winapp.certInstall`, `winapp.unregister`, `winapp.manifestAddAlias`, …
 
 Answers (ordered, one per prompt the command raises):
 - `@{accept=$true}` — accept the selected QuickPick item (e.g. certGenerate's Install Yes/No).
+- `@{selectNext=<count>}` — move the QuickPick highlight down before a following `accept`.
 - `@{nativeDialogPath='<path>'}` — a `showOpenDialog` folder picker (pack/run).
   Only typed when a `#32770` native dialog is foreground; a Chromium dialog is `SKIPPED`.
 - `@{nativeFileDialogPath='<path>'}` — a `showOpenDialog` file picker (createDebugIdentity,
@@ -189,6 +195,12 @@ run-target picker, which needs a QuickPick answer rather than a dialog.
   input folder."* Pack then raises **two** QuickPicks: "Generate and install a development
   certificate?" and "Bundle Windows App SDK runtime (self-contained)?" → answer order for the driver
   is `@(@{nativeDialogPath=$buildOutput}, @{accept=$true}, @{accept=$true})`.
+- **`winapp.packSparse` takes a sparse identity manifest**, then raises only the development
+  certificate QuickPick. It produces an identity-only `.msix` and deliberately skips the
+  self-contained prompt and normal Install completion action. Live probes should select **No**
+  for certificate generation unless certificate creation is the behavior under test; generated
+  certificates are trusted separately through `winapp.certInstall`, which handles UAC. This keeps
+  package validation independent of certificate-store state.
 - **Pack is slow + fire-and-forget.** The driver returns `done` in ~11s but `winapp pack` keeps
   building in the terminal; **poll for the MSIX** (up to ~2 min). Output lands at
   `<proj>\.winapp\self-contained\<arch>\extracted\MSIX\Main.msix` (hidden, generically named).

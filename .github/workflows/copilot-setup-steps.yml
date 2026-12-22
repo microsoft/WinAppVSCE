@@ -27,15 +27,35 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: 'npm'
 
+      # The XAML language server and its tests are .NET 10 projects.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Install npm dependencies
         run: npm ci
 
-      # Warm the TypeScript/esbuild cache without downloading or building the
-      # native WinApp CLI. The agent can run the full build-vsce script on demand.
-      - name: Warm extension build
+      - name: Compile extension
         run: npm run compile
+
+      # The CLI contract tests, manifest schemas, and E2E tests need the pinned CLI in bin/.
+      - name: Download CLI binaries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pwsh -NoProfile -File scripts/download-cli.ps1
+
+      - name: Sync manifest schemas
+        run: npm run sync-schemas
+
+      - name: Build XAML language server
+        run: npm run build:server:debug
+
+      # Without the restored fixture the server tests and LSP smoke test time out.
+      - name: Restore XAML test fixture
+        run: npm run restore:fixture

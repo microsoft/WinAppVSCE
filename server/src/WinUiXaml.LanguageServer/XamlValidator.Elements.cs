@@ -68,6 +68,8 @@ internal static partial class XamlValidator
                         doc,
                         typeSystem,
                         diagnostics);
+                    ValidateResourceValueType(
+                        elementType, attribute, extension, key, keySpan, declaration, doc, typeSystem, diagnostics);
                     continue;
                 }
 
@@ -161,6 +163,7 @@ internal static partial class XamlValidator
             {
                 ValidateBindPath(attribute, bindRoot, pageClass, scope, typeSystem, doc, diagnostics);
                 ValidateBindAssignment(attribute, elementType, bindRoot, pageClass, scope, typeSystem, doc, diagnostics);
+                ValidateBindTargetMember(attribute, elementType, bindRoot, pageClass, scope, typeSystem, doc, diagnostics);
             }
         }
 
@@ -257,7 +260,7 @@ internal static partial class XamlValidator
         // Attached property (Owner.Member): validate the member against the OWNER type, not the element.
         if (name.IsDotted)
         {
-            ValidateAttachedProperty(attribute, elementType, scope, typeSystem, doc, diagnostics);
+            ValidateAttachedProperty(attribute, elementType, scope, typeSystem, doc, diagnostics, pageClass);
             return;
         }
 
@@ -270,9 +273,14 @@ internal static partial class XamlValidator
         var member = typeSystem.FindAttributeMember(elementType, name.LocalName);
         if (member is null)
         {
-            diagnostics.Add(Diag(doc, name.LocalNameSpan, SeverityWarning, UnknownAttributeCode,
+            if (IsLookupIncomplete(elementType))
+            {
+                return;
+            }
+
+            diagnostics.Add(Diag(doc, name.LocalNameSpan, SeverityError, UnknownAttributeCode,
                 $"'{name.LocalName}' is not a property or event of '{elementType.Name}'.",
-                SuggestData(name.LocalName, typeSystem.GetAttributeCandidateNames(elementType))));
+                SuggestPropertyNameData(name.LocalName, typeSystem.GetAttributeCandidateNames(elementType))));
             return;
         }
 
@@ -280,8 +288,27 @@ internal static partial class XamlValidator
         {
             ValidateLiteralAttributeValue(attribute, member.Type, typeSystem, doc, diagnostics);
         }
-        else if (member.Kind == XamlMemberKind.Event &&
-                 pageClass is not null &&
+        else if (member.Kind == XamlMemberKind.Event)
+        {
+            ValidateEventHandler(attribute, member, pageClass, typeSystem, doc, diagnostics);
+        }
+    }
+
+    private static void ValidateEventHandler(
+        XamlAttribute attribute,
+        XamlMemberInfo member,
+        INamedTypeSymbol? pageClass,
+        XamlTypeSystem typeSystem,
+        TextDocument doc,
+        List<Diagnostic> diagnostics)
+    {
+        if (attribute.Value is { IsMarkupExtension: false, Quote: not null } emptyValue &&
+            string.IsNullOrWhiteSpace(emptyValue.Text))
+        {
+            diagnostics.Add(Diag(doc, attribute.Name.Span, SeverityError, EmptyEventHandlerCode,
+                $"The event '{attribute.Name.LocalName}' must name a handler method."));
+        }
+        else if (pageClass is not null &&
                  attribute.Value is { IsMarkupExtension: false } eventValue &&
                  eventValue.Text.Trim() is { Length: > 0 } handler)
         {
@@ -302,6 +329,14 @@ internal static partial class XamlValidator
             }
         }
     }
+
+    // A missing closing quote swallows later markup into the value; replacing it would delete that markup.
+    internal static bool IsClosedLiteral(TextDocument doc, XamlAttributeValue value) =>
+        value.Quote is { } quote &&
+        value.Span.Length >= 2 && value.Span.End <= doc.Text.Length && doc.Text[value.Span.End - 1] == quote &&
+        value.Text.IndexOfAny(NonLiteralChars) < 0;
+
+    private static readonly char[] NonLiteralChars = ['"', '\'', '<', '>', '=', '\r', '\n'];
 
     private static void ValidateLiteralAttributeValue(
         XamlAttribute attribute,
@@ -330,13 +365,17 @@ internal static partial class XamlValidator
             SeverityError,
             InvalidAttributeValueCode,
             $"'{value.Text}' is not a valid value for '{attribute.Name.FullName}' ({targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}).",
-            targetType.TypeKind == TypeKind.Enum
-                ? SuggestData(
-                    value.Text,
-                    targetType.GetMembers().OfType<IFieldSymbol>()
-                        .Where(field => field.HasConstantValue)
-                        .Select(field => field.Name))
-                : null));
+            !IsClosedLiteral(doc, value)
+                ? null
+                : targetType.SpecialType == SpecialType.System_Boolean
+                    ? SuggestData(value.Text.Trim(), ["True", "False"])
+                    : targetType.TypeKind == TypeKind.Enum
+                        ? SuggestData(
+                            value.Text.Trim(),
+                            targetType.GetMembers().OfType<IFieldSymbol>()
+                                .Where(field => field.HasConstantValue)
+                                .Select(field => field.Name))
+                        : null));
     }
 
     /// <summary>Validates an Owner.Member attached-property attribute: resolves the owner type through the attribute's namespace and checks it actually exposes the member.</summary>
@@ -346,7 +385,8 @@ internal static partial class XamlValidator
         XamlNamespaceScope scope,
         XamlTypeSystem typeSystem,
         TextDocument doc,
-        List<Diagnostic> diagnostics)
+        List<Diagnostic> diagnostics,
+        INamedTypeSymbol? pageClass)
     {
         var name = attribute.Name;
         int dot = name.LocalName.LastIndexOf('.');
@@ -389,6 +429,14 @@ internal static partial class XamlValidator
             return;
         }
 
+        // Likewise for an ordinary event named through its owner, such as FrameworkElement.Loaded.
+        if (XamlTypeSystem.IsAssignableTo(elementType, owner) &&
+            typeSystem.FindAttributeMember(owner, memberName) is { Kind: XamlMemberKind.Event } ownerEvent)
+        {
+            ValidateEventHandler(attribute, ownerEvent, pageClass, typeSystem, doc, diagnostics);
+            return;
+        }
+
         var memberType = typeSystem.GetAttachedMemberType(
             owner,
             memberName,
@@ -399,9 +447,14 @@ internal static partial class XamlValidator
             return;
         }
 
+        if (IsLookupIncomplete(owner, elementType))
+        {
+            return;
+        }
+
         // Underline just the member part, past "Owner.".
         var memberSpan = new TextSpan(name.LocalNameSpan.Start + dot + 1, name.LocalNameSpan.End);
-        diagnostics.Add(Diag(doc, memberSpan, SeverityWarning, UnknownAttachedPropertyCode,
+        diagnostics.Add(Diag(doc, memberSpan, SeverityError, UnknownAttachedPropertyCode,
             $"'{memberName}' is not an attached property of '{owner.Name}'.",
             SuggestData(memberName, typeSystem.GetAttachedProperties(owner).Select(m => m.Name))));
     }
@@ -446,13 +499,18 @@ internal static partial class XamlValidator
 
                 if (!XamlTypeSystem.IsAssignableTo(parentType, owner))
                 {
+                    if (IsLookupIncomplete(parentType, owner))
+                    {
+                        return;
+                    }
+
                     var mismatchedMemberSpan = new TextSpan(
                         name.LocalNameSpan.Start + ownerLocal.Length + 1,
                         name.LocalNameSpan.End);
                     diagnostics.Add(Diag(
                         doc,
                         mismatchedMemberSpan,
-                        SeverityWarning,
+                        SeverityError,
                         UnknownPropertyElementCode,
                         $"The property '{memberName}' is not a member of the enclosing type '{parentType.Name}'."));
                     return;
@@ -461,6 +519,11 @@ internal static partial class XamlValidator
 
             ValidatePropertyElementChildren(element, propertyType, typeSystem, doc, diagnostics);
             return; // a real settable property / attached member used in element form
+        }
+
+        if (IsLookupIncomplete(owner))
+        {
+            return;
         }
 
         // Underline just the member part, past "Owner.". An event exists as a member but cannot be set through property-element syntax (it needs an attribute), so it gets a distinct message.
@@ -472,7 +535,7 @@ internal static partial class XamlValidator
             ? $"'{memberName}' is an event and cannot be set using property-element syntax."
             : $"The property '{memberName}' was not found in the type '{owner.Name}'.";
         var data = isEvent ? null : SuggestData(memberName, typeSystem.GetPropertyElementCandidateNames(owner));
-        diagnostics.Add(Diag(doc, memberSpan, SeverityWarning, UnknownPropertyElementCode, message, data));
+        diagnostics.Add(Diag(doc, memberSpan, SeverityError, UnknownPropertyElementCode, message, data));
     }
 
     private static INamedTypeSymbol? ResolveElementType(XamlElement element, XamlTypeSystem typeSystem) =>
@@ -511,7 +574,7 @@ internal static partial class XamlValidator
                     scope,
                     typeSystem) &&
                 attribute.Value is { IsMarkupExtension: false } value &&
-                !IsIdentifier(value.Text))
+                !XamlRename.IsValidName(value.Text))
             {
                 diagnostics.Add(Diag(doc, value.InnerSpan, SeverityError, InvalidNameCode,
                     $"'{value.Text}' is not a valid XAML name."));

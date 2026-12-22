@@ -163,7 +163,7 @@ internal static class XamlValueConverter
         var names = type.GetMembers().OfType<IFieldSymbol>()
             .Where(field => field.HasConstantValue)
             .Select(field => field.Name)
-            .ToHashSet(StringComparer.Ordinal);
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return text.Length > 0 && text.Split(',').All(part => names.Contains(part.Trim()));
     }
 

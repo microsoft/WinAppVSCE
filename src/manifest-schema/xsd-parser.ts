@@ -38,6 +38,8 @@ interface SchemaParseContext {
 interface ParticleContainer {
     element: Element;
     inheritedMinOccurs: number;
+    /** True when this compositor or an ancestor compositor can occur more than once. */
+    repeats: boolean;
     order: number;
 }
 
@@ -359,6 +361,7 @@ function parseChildElements(
                 childRef.groupKind = groupKind;
                 childRef.groupId = groupId;
                 childRef.groupMinOccurs = particle.inheritedMinOccurs;
+                childRef.groupRepeats = particle.repeats;
                 if (particle.inheritedMinOccurs === 0) {
                     childRef.minOccurs = 0;
                 }
@@ -878,7 +881,7 @@ function collectParticleContainers(scope: Element): ParticleContainer[] {
     const containers: ParticleContainer[] = [];
     let order = 0;
 
-    const visit = (node: Element, inheritedMinOccurs = 1): void => {
+    const visit = (node: Element, inheritedMinOccurs = 1, inheritedRepeats = false): void => {
         for (const child of getDirectChildElements(node)) {
             const localName = getLocalName(child);
             if (localName === 'element') {
@@ -887,9 +890,10 @@ function collectParticleContainers(scope: Element): ParticleContainer[] {
             if (localName === 'all' || localName === 'sequence' || localName === 'choice' || localName === 'any') {
                 const childMinOccurs = parseInt(child.getAttribute('minOccurs') || '1', 10);
                 const effectiveMinOccurs = inheritedMinOccurs === 0 || childMinOccurs === 0 ? 0 : 1;
-                containers.push({ element: child, inheritedMinOccurs: effectiveMinOccurs, order: order++ });
+                const repeats = inheritedRepeats || (child.getAttribute('maxOccurs') || '1') !== '1';
+                containers.push({ element: child, inheritedMinOccurs: effectiveMinOccurs, repeats, order: order++ });
                 if (localName !== 'any') {
-                    visit(child, effectiveMinOccurs);
+                    visit(child, effectiveMinOccurs, repeats);
                 }
             }
         }
@@ -960,6 +964,7 @@ function mergeChild(target: SchemaChildRef[], source: SchemaChildRef): void {
     existing.typeName = existing.typeName || source.typeName;
     existing.groupKind = existing.groupKind || source.groupKind;
     existing.groupId = existing.groupId || source.groupId;
+    existing.groupRepeats = existing.groupRepeats || source.groupRepeats;
     if (existing.groupMinOccurs === undefined) {
         existing.groupMinOccurs = source.groupMinOccurs;
     } else if (source.groupMinOccurs !== undefined) {

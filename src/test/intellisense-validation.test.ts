@@ -1002,3 +1002,97 @@ describe('element text content validation', () => {
         assert.ok(Array.isArray(diagnostics));
     });
 });
+
+describe('bug #144: maxOccurs and xs:choice exclusivity', () => {
+    const HEADER = `
+  <Identity Name="Test" Publisher="CN=Test" Version="1.0.0.0" />
+  <Properties>
+    <DisplayName>Test</DisplayName>
+    <PublisherDisplayName>Test</PublisherDisplayName>
+    <Logo>logo.png</Logo>
+  </Properties>`;
+    const DEVICE = '<TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />';
+    const UAP3 = ` xmlns:uap3="${MANIFEST_NAMESPACES['uap3']}"`;
+    const UAP4 = ` xmlns:uap4="${MANIFEST_NAMESPACES['uap4']}"`;
+    const COM = ` xmlns:com="${MANIFEST_NAMESPACES['com']}"`;
+    const occurrenceErrors = (text: string) =>
+        validateManifestText(model, text).filter(d => /can appear at most|Only one of/.test(d.message));
+
+    it('flags a second element whose maxOccurs is 1', () => {
+        const errors = occurrenceErrors(makeManifest(`${HEADER}
+  <Properties>
+    <DisplayName>Again</DisplayName>
+    <PublisherDisplayName>Again</PublisherDisplayName>
+    <Logo>logo.png</Logo>
+  </Properties>
+  <Dependencies>${DEVICE}</Dependencies>`));
+        assert.equal(errors.length, 1);
+        assert.equal(errors[0].message, 'Element <Properties> can appear at most once in <Package>');
+        assert.equal(errors[0].severity, 'error');
+        assert.equal(errors[0].line, 9, 'should point at the duplicate, not the first occurrence');
+    });
+
+    it('counts substitution-group members against the head element limit', () => {
+        const errors = occurrenceErrors(makeManifest(`${HEADER}
+  <Dependencies>
+    ${DEVICE}
+    <uap3:MainPackageDependency Name="Main.One" />
+    <uap3:MainPackageDependency Name="Main.Two" />
+  </Dependencies>`, UAP3));
+        assert.deepEqual(errors.map(d => d.message), ['Element <MainPackageDependency> can appear at most once in <Dependencies>']);
+    });
+
+    it('does not flag elements whose schema allows repeats', () => {
+        const errors = occurrenceErrors(makeManifest(`${HEADER}
+  <Dependencies>
+    ${DEVICE}
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
+    <uap4:MainPackageDependency Name="Main.One" />
+    <uap4:MainPackageDependency Name="Main.Two" />
+  </Dependencies>
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="privateNetworkClientServer" />
+  </Capabilities>`, UAP4));
+        assert.deepEqual(errors, []);
+    });
+
+    it('counts different substitutes that fill the same slot together', () => {
+        const visual = (prefix: string) => `<${prefix}:VisualElements DisplayName="T" Description="T" BackgroundColor="transparent" Square150x150Logo="a.png" Square44x44Logo="b.png" />`;
+        const errors = occurrenceErrors(makeManifest(`${HEADER}
+  <Dependencies>${DEVICE}</Dependencies>
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="Windows.FullTrustApplication">
+      ${visual('uap')}
+      ${visual('uap3')}
+    </Application>
+  </Applications>`, UAP3));
+        assert.deepEqual(errors.map(d => d.message), [
+            'Element <VisualElements> can appear at most once in <Application> (it fills the same slot as <uap:VisualElements>)',
+        ]);
+    });
+
+    it('flags a second branch of a non-repeating xs:choice', () => {
+        const errors = occurrenceErrors(makeManifest(`${HEADER}
+  <Dependencies>${DEVICE}</Dependencies>
+  <Applications>
+    <Application Id="App" Executable="App.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="T" Description="T" BackgroundColor="transparent" Square150x150Logo="a.png" Square44x44Logo="b.png" />
+      <Extensions>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="App.exe" DisplayName="Server">
+              <com:Class Id="11111111-2222-3333-4444-555555555555" DisplayName="Cls" />
+            </com:ExeServer>
+          </com:ComServer>
+          <com:ComInterface>
+            <com:Interface Name="IFoo" Id="22222222-3333-4444-5555-666666666666" />
+          </com:ComInterface>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>`, COM));
+        assert.equal(errors.length, 1);
+        assert.match(errors[0].message, /^Only one of .*<ComServer>.*<ComInterface>.* is allowed in <Extension>, but <ComServer> is already present$/);
+    });
+});

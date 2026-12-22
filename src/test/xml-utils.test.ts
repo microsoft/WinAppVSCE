@@ -17,6 +17,7 @@ import {
     findParentBounds,
     findDirectChildElementBounds,
     ensureNamespace,
+    ensureIgnorableNamespace,
     swapAdjacentElements,
     detectIndent,
     getCapabilityElementInfo,
@@ -233,6 +234,24 @@ describe('ensureNamespace', () => {
         assert.ok(!result.includes('utf-8"?><Package xmlns:uap'));
         assert.ok(result.includes('xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"'));
     });
+
+    const F = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10';
+    const MANIFEST_UAP = 'http://schemas.microsoft.com/appx/manifest/uap/windows10';
+    const U13 = 'http://schemas.microsoft.com/appx/manifest/uap/windows10/13';
+    for (const [layout, root] of [
+        ['an attribute value contains "xmlns"', `<Package xmlns="${F}" xmlns:vendor="https://vendor.example/xmlns" IgnorableNamespaces="vendor">`],
+        ['IgnorableNamespaces is on the opening line', `<Package xmlns="${F}" IgnorableNamespaces="uap"\n  xmlns:uap="${MANIFEST_UAP}">`],
+        ['a comment mentions <Package> first', `<!-- Example <Package> -->\n<Package xmlns="${F}">`],
+    ]) {
+        it(`adds the declaration as an attribute of the root tag when ${layout}`, () => {
+            const xml = `<?xml version="1.0"?>\n${root}\n  <Properties />\n</Package>`;
+            const result = ensureNamespace(xml, 'uap13', U13);
+            const rootTag = /<Package\b[^>]*>/.exec(result.slice(result.lastIndexOf('<Package')))![0];
+            assert.ok(rootTag.includes(` xmlns:uap13="${U13}"`), rootTag);
+            assert.equal(result.replace(` xmlns:uap13="${U13}"`, '').replace(`\n  xmlns:uap13="${U13}"`, ''), xml);
+            assert.ok(!result.slice(0, result.lastIndexOf('<Package')).includes('uap13'), 'nothing written before the root');
+        });
+    }
 });
 
 // ---------------------------------------------------------------------------
@@ -340,5 +359,26 @@ describe('insertChildBeforeClose', () => {
         const newIdx = result.indexOf('<New />');
         const closeIdx = result.indexOf('</Parent>');
         assert.ok(newIdx < closeIdx);
+    });
+
+    it('keeps the child inside a parent that is written on one line', () => {
+        const xml = '<Root>\n  <Parent><Existing /></Parent>\n</Root>';
+        const result = insertChildBeforeClose(xml, xml.indexOf('</Parent>'), '<New />', '  ');
+        assert.equal(result, '<Root>\n  <Parent><Existing />\n    <New />\n  </Parent>\n</Root>');
+    });
+});
+
+describe('ensureIgnorableNamespace', () => {
+    const F = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10';
+    it('appends to an existing list in either quote style, once', () => {
+        assert.equal(ensureIgnorableNamespace(`<Package xmlns="${F}" IgnorableNamespaces="uap mp">`, 'uap13'), `<Package xmlns="${F}" IgnorableNamespaces="uap mp uap13">`);
+        assert.equal(ensureIgnorableNamespace(`<Package IgnorableNamespaces='uap'>`, 'uap13'), `<Package IgnorableNamespaces='uap uap13'>`);
+        const once = ensureIgnorableNamespace(`<Package IgnorableNamespaces="uap13">`, 'uap13');
+        assert.equal(once, `<Package IgnorableNamespaces="uap13">`);
+    });
+
+    it('adds the attribute to the real root, not a comment, when it is missing', () => {
+        const xml = `<!-- <Package> -->\n<Package xmlns="${F}">\n</Package>`;
+        assert.equal(ensureIgnorableNamespace(xml, 'uap13'), `<!-- <Package> -->\n<Package IgnorableNamespaces="uap13" xmlns="${F}">\n</Package>`);
     });
 });

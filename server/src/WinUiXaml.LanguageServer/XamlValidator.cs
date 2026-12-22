@@ -19,16 +19,16 @@ internal static partial class XamlValidator
     /// <summary>A type not found in a known namespace.</summary>
     public const string UnknownTypeCode = "WXAML0002";
 
-    /// <summary>An attribute that is not a member of the element's type — heuristic, so a warning.</summary>
+    /// <summary>An attribute that is not a member of the element's type.</summary>
     public const string UnknownAttributeCode = "WXAML0003";
 
-    /// <summary>A dotted attribute whose member is not an attached property of the owner — a warning.</summary>
+    /// <summary>A dotted attribute whose member is not an attached property of the owner.</summary>
     public const string UnknownAttachedPropertyCode = "WXAML0004";
 
-    /// <summary>An <c>{x:Bind}</c> path whose first segment is not a member of the bind root — a warning.</summary>
+    /// <summary>An <c>{x:Bind}</c> path segment that is not a member of the type it is bound against.</summary>
     public const string UnknownBindMemberCode = "WXAML0005";
 
-    /// <summary>A property element (<c>&lt;Grid.RowDefinitions&gt;</c>) whose member is not found on the owner type — a warning.</summary>
+    /// <summary>A property element (<c>&lt;Grid.RowDefinitions&gt;</c>) whose member is not found on the owner type.</summary>
     public const string UnknownPropertyElementCode = "WXAML0006";
 
     /// <summary>Two elements share an <c>x:Name</c>/<c>Name</c> in the same XAML name scope — a compile error.</summary>
@@ -96,6 +96,30 @@ internal static partial class XamlValidator
     public const string InvalidStyleTargetTypeCode = "WXAML0034";
     /// <summary>An <c>x:Bind</c> expression uses syntax unsupported by the WinUI XAML compiler.</summary>
     public const string InvalidBindSyntaxCode = "WXAML0035";
+    /// <summary>An entry in a ResourceDictionary has no x:Key and cannot be implicitly keyed.</summary>
+    public const string MissingResourceKeyCode = "WXAML0036";
+    /// <summary>A WPF-only markup extension that WinUI XAML does not support.</summary>
+    public const string UnsupportedMarkupExtensionCode = "WXAML0037";
+    /// <summary>An object element names an abstract type or one without a public constructor.</summary>
+    public const string NonConstructibleElementCode = "WXAML0038";
+    /// <summary>An element sets both x:Name and Name.</summary>
+    public const string ConflictingNameCode = "WXAML0039";
+    /// <summary>Text content where the content property cannot accept text.</summary>
+    public const string InvalidTextContentCode = "WXAML0040";
+    /// <summary>A property is assigned more than once on the same element.</summary>
+    public const string DuplicatePropertyAssignmentCode = "WXAML0041";
+    /// <summary>x:Load or x:DeferLoadStrategy is used without x:Name.</summary>
+    public const string LoadRequiresNameCode = "WXAML0042";
+    /// <summary>An event attribute has an empty handler name.</summary>
+    public const string EmptyEventHandlerCode = "WXAML0043";
+    /// <summary>A TwoWay x:Bind targets a source member that cannot be written.</summary>
+    public const string ReadOnlyTwoWayBindCode = "WXAML0044";
+    /// <summary>A Style.BasedOn style has an incompatible TargetType.</summary>
+    public const string InvalidBasedOnCode = "WXAML0046";
+    /// <summary>A StaticResource value is not assignable to the target property type.</summary>
+    public const string InvalidResourceTypeCode = "WXAML0047";
+    /// <summary>An x:Bind to a property names a method without calling it.</summary>
+    public const string BindMethodWithoutCallCode = "WXAML0048";
     /// <summary>Classic Binding in an untyped DataTemplate is not safe for Native AOT.</summary>
     public const string BindingDataTypeRecommendedCode = "WMC1510";
 
@@ -110,7 +134,8 @@ internal static partial class XamlValidator
         TextDocument doc,
         XamlTypeSystem typeSystem,
         IReadOnlyCollection<string>? projectResourceKeys = null,
-        bool resourceCatalogIsAuthoritative = true)
+        bool resourceCatalogIsAuthoritative = true,
+        bool bindingDiagnosticsEnabled = false)
     {
         var diagnostics = new List<Diagnostic>();
         if (doc.Parsed.Root is { } root)
@@ -133,6 +158,13 @@ internal static partial class XamlValidator
 
             ValidateUniqueNames(root, doc, typeSystem, diagnostics);
             ValidateUniqueResourceKeys(root, doc, typeSystem, diagnostics);
+            ValidateStructure(root, doc, typeSystem, resourceIndex, diagnostics);
+        }
+
+        // The WinUI compiler reports WMC1510 only when EnableBindingDiagnostics is on (AOT projects).
+        if (!bindingDiagnosticsEnabled)
+        {
+            diagnostics.RemoveAll(diagnostic => diagnostic.Code == BindingDataTypeRecommendedCode);
         }
 
         return diagnostics;
@@ -304,6 +336,15 @@ internal static partial class XamlValidator
             : null;
     }
 
+    /// <summary>A missing member is only certain when every type it was looked up on fully resolved.</summary>
+    private static bool IsLookupIncomplete(params ITypeSymbol?[] types) =>
+        types.Any(XamlTypeSystem.HasUnresolvedInheritance);
+
+    /// <summary>True when an x:Name'd element exists but its type did not resolve, so its members are unknown.</summary>
+    private static bool IsUnresolvedNamedElement(TextDocument doc, XamlNode? context, string name, XamlTypeSystem typeSystem) =>
+        XamlSemanticFacts.FindBindNamedElement(doc, context, name, typeSystem) is not null &&
+        XamlSemanticFacts.ResolveBindNamedElementType(doc, context, name, typeSystem) is null;
+
     private static Diagnostic Diag(TextDocument doc, TextSpan span, int severity, string code, string message) =>
         new()
         {
@@ -328,6 +369,21 @@ internal static partial class XamlValidator
     {
         var nearest = XamlSuggestions.Nearest(bad, candidates);
         return nearest.Count == 0 ? null : new DiagnosticData { Bad = bad, Suggestions = nearest.ToArray() };
+    }
+
+    /// <summary>Typo suggestions for a property name, else up to three related names (never a preferred fix).</summary>
+    private static DiagnosticData? SuggestPropertyNameData(string bad, IEnumerable<string> candidates)
+    {
+        var names = candidates.ToArray();
+        if (SuggestData(bad, names) is { } typos)
+        {
+            return typos;
+        }
+
+        var related = XamlSuggestions.RelatedNames(bad, names);
+        return related.Count > 0
+            ? new DiagnosticData { Bad = bad, Suggestions = related.ToArray(), Related = true }
+            : null;
     }
 
     private static DiagnosticData? SuggestNamespaceData(

@@ -16,8 +16,6 @@ internal static partial class CompletionProvider
         ("StaticResource", "Resource reference resolved once at load time"),
         ("ThemeResource", "Resource reference re-evaluated when the theme changes"),
         ("TemplateBinding", "Binds to a property on the templated parent"),
-        ("x:Static", "References a static field, property, or constant"),
-        ("x:Type", "A System.Type reference for the named type"),
         ("x:Null", "The null value"),
     };
 
@@ -304,7 +302,7 @@ internal static partial class CompletionProvider
     {
         var items = new List<CompletionItem>();
         var context = doc.Parsed.FindNode(Math.Max(0, doc.OffsetAt(replaceRange.Start) - 1));
-        foreach (var (name, element) in XamlSemanticFacts.EnumerateNamedElementsInScope(
+        foreach (var (name, element) in XamlSemanticFacts.EnumerateElementNameBindingTargets(
             doc,
             context,
             typeSystem))
@@ -806,14 +804,51 @@ internal static partial class CompletionProvider
                 replaceRange);
         }
 
+        // {x:Bind local:Ty|} names a type whose static members root the path.
+        if (!ctx.IsClassicBinding &&
+            string.IsNullOrEmpty(ctx.BindPrefixPath) &&
+            string.IsNullOrEmpty(ctx.BindCastType) &&
+            ctx.Partial.IndexOf(':') > 0)
+        {
+            SplitQualified(ctx.Partial, out var typePrefix, out var typeLocal);
+            if (scope.TryResolvePrefix(typePrefix, out var typeUri))
+            {
+                foreach (var type in typeSystem.GetAllTypes(typeUri))
+                {
+                    var label = typePrefix + ":" + type.Name;
+                    if (!StartsWith(type.Name, typeLocal) ||
+                        !typeSystem.GetBindableStaticMembers(type, pageClass).Any() ||
+                        !seen.Add(label))
+                    {
+                        continue;
+                    }
+
+                    items.Add(new CompletionItem
+                    {
+                        Label = label,
+                        Kind = TypeCompletionKind(type),
+                        Documentation = CompletionDoc(type),
+                        Detail = type.ContainingNamespace?.ToDisplayString(),
+                        TextEdit = new TextEdit { Range = replaceRange, NewText = label },
+                        FilterText = label,
+                        SortText = label,
+                    });
+                }
+            }
+
+            return Finish(items);
+        }
+
         var root = string.IsNullOrEmpty(ctx.BindCastType)
             ? (string.IsNullOrEmpty(ctx.BindElementName)
                 ? ResolveBindRoot(doc, offset, scope, typeSystem, pageClass, ctx.IsClassicBinding)
-                : XamlSemanticFacts.ResolveNamedElementTypeInScope(
+                : XamlSemanticFacts.FindElementNameBindingTarget(
                     doc,
                     doc.Parsed.FindNode(Math.Max(0, offset - 1)),
                     ctx.BindElementName!,
-                    typeSystem))
+                    typeSystem) is { } namedElement
+                    ? XamlSemanticFacts.ResolveElementType(namedElement, typeSystem)
+                    : null)
             : ResolveElementType(ParseQualified(ctx.BindCastType!), scope, typeSystem);
         var prefixPath = ctx.BindPrefixPath ?? string.Empty;
         bool staticRoot = false;
@@ -1006,6 +1041,54 @@ internal static partial class CompletionProvider
         }
     }
 
+    /// <summary>Advances past quoted text at i, including &amp;quot;/&amp;apos; quotes and ^ escapes; false when i is outside a quote.</summary>
+    internal static bool StepQuoted(string text, ref int i, ref char quote)
+    {
+        if (quote != '\0')
+        {
+            if (text[i] is '\\' or '^')
+            {
+                i += i + 1 < text.Length &&
+                    XamlParser.TryReadQuote(text, i + 1, text.Length, out _, out int escaped)
+                        ? escaped
+                        : 1;
+            }
+            else if (XamlParser.TryReadQuote(text, i, text.Length, out char closing, out int closingLength) &&
+                     closing == quote)
+            {
+                quote = '\0';
+                i += closingLength - 1;
+            }
+
+            return true;
+        }
+
+        if (XamlParser.TryReadQuote(text, i, text.Length, out char opening, out int openingLength))
+        {
+            quote = opening;
+            i += openingLength - 1;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Counts the top-level indexers in a path segment, ignoring brackets inside quoted keys (Labels['a[0]']).</summary>
+    internal static int CountIndexers(string segment)
+    {
+        int count = 0;
+        char quote = '\0';
+        for (int i = 0; i < segment.Length; i++)
+        {
+            if (!StepQuoted(segment, ref i, ref quote) && segment[i] == '[')
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
     /// <summary>Resolves one {x:Bind} path segment to the type it evaluates to, handling indexer suffixes: a segment like Items[0] resolves the Items member</summary>
     internal static ITypeSymbol? ResolveBindSegmentType(
         XamlTypeSystem typeSystem,
@@ -1027,23 +1110,9 @@ internal static partial class CompletionProvider
                 accessWithin)
             .FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.Ordinal));
         var type = member is null ? null : XamlTypeSystem.GetMemberType(member);
-        if (type is null)
+        for (int i = CountIndexers(segment); type is not null && i > 0; i--)
         {
-            return null;
-        }
-
-        for (int i = bracket; bracket >= 0 && i < segment.Length; i++)
-        {
-            if (segment[i] != '[')
-            {
-                continue;
-            }
-
             type = XamlTypeSystem.GetCollectionElementType(type);
-            if (type is null)
-            {
-                return null;
-            }
         }
 
         return type;
@@ -1060,12 +1129,9 @@ internal static partial class CompletionProvider
         var member = typeSystem.GetBindableStaticMembers(current, accessWithin)
             .FirstOrDefault(candidate => candidate.Name == name);
         var result = member is null ? null : XamlTypeSystem.GetMemberType(member);
-        for (int i = bracket; result is not null && bracket >= 0 && i < segment.Length; i++)
+        for (int i = CountIndexers(segment); result is not null && i > 0; i--)
         {
-            if (segment[i] == '[')
-            {
-                result = XamlTypeSystem.GetCollectionElementType(result);
-            }
+            result = XamlTypeSystem.GetCollectionElementType(result);
         }
 
         return result;

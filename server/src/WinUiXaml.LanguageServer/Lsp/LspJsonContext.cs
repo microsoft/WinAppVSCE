@@ -36,6 +36,7 @@ namespace WinUiXaml.LanguageServer.Lsp;
 [JsonSerializable(typeof(TextDocumentIdentifier))]
 [JsonSerializable(typeof(TextDocumentItem))]
 [JsonSerializable(typeof(DidOpenTextDocumentParams))]
+[JsonSerializable(typeof(DidSaveTextDocumentParams))]
 [JsonSerializable(typeof(DidChangeTextDocumentParams))]
 [JsonSerializable(typeof(TextDocumentContentChangeEvent))]
 [JsonSerializable(typeof(DidCloseTextDocumentParams))]
@@ -117,4 +118,11 @@ namespace WinUiXaml.LanguageServer.Lsp;
 [JsonSerializable(typeof(string))]
 internal sealed partial class LspJsonContext : JsonSerializerContext
 {
+}
+
+internal static class LspJsonContextLimits
+{
+    /// <summary>Deepest nested result (outline or selection-range chain) a response may carry.
+    /// Each level costs two JSON levels, well under Utf8JsonWriter's default limit of 1000.</summary>
+    public const int MaxResultNesting = 100;
 }

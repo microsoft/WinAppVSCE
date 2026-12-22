@@ -131,6 +131,11 @@ try
 
     Write-Host "[VERSION] Package version: $Version" -ForegroundColor Cyan
 
+    $ChangelogArguments = @((Join-Path $PSScriptRoot "changelog.mjs"), "validate")
+    if ($Stable) { $ChangelogArguments += @("--version", $Version) }
+    & node @ChangelogArguments
+    if ($LASTEXITCODE -ne 0) { throw "Changelog validation failed." }
+
     # Ensure output directory exists
     if (-not (Test-Path $OutputPath)) {
         New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
@@ -295,7 +300,7 @@ try
     }
 
     # Find the created VSIX and report success
-    $CreatedVsix = Get-ChildItem -Path $OutputPath -Filter "winapp-*.vsix" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $CreatedVsix = Get-Item -LiteralPath (Join-Path $OutputPath "winapp-$Version.vsix") -ErrorAction Stop
 
     if ($CreatedVsix) {
         $VsixArchive = [System.IO.Compression.ZipFile]::OpenRead($CreatedVsix.FullName)
@@ -327,6 +332,10 @@ try
         } finally {
             $VsixArchive.Dispose()
         }
+
+        & (Join-Path $PSScriptRoot "validate-vsix-changelog.ps1") `
+            -VsixPath $CreatedVsix.FullName -ChangelogPath (Join-Path $ProjectRoot "CHANGELOG.md")
+        if (-not $?) { throw "Packaged changelog validation failed." }
 
         $VsixSize = [math]::Round($CreatedVsix.Length / 1MB, 2)
         Write-Host ""

@@ -327,7 +327,7 @@ public sealed class RoslynProjectWorkspaceTests : IDisposable
             WinUiProperties);
 
         Assert.NotNull(lightweight);
-        Assert.NotNull(lightweight.Compilation.GetTypeByMetadataName(
+        Assert.NotNull(lightweight!.Compilation.GetTypeByMetadataName(
             "Microsoft.UI.Xaml.Controls.Button"));
         Assert.Empty(lightweight.Compilation.SyntaxTrees);
 
@@ -369,7 +369,7 @@ public sealed class RoslynProjectWorkspaceTests : IDisposable
 
         var resolution = await resolver.ResolveFrameworkAsync(xamlPath);
         Assert.NotNull(resolution);
-        Assert.NotNull(resolution.Compilation.GetTypeByMetadataName(
+        Assert.NotNull(resolution!.Compilation.GetTypeByMetadataName(
             "Microsoft.UI.Xaml.Controls.Button"));
     }
 
@@ -386,7 +386,7 @@ public sealed class RoslynProjectWorkspaceTests : IDisposable
 
         Assert.NotNull(first);
         Assert.NotNull(second);
-        Assert.NotSame(first.Compilation, second.Compilation);
+        Assert.NotSame(first!.Compilation, second!.Compilation);
     }
 
     [Fact]
@@ -445,6 +445,33 @@ public sealed class RoslynProjectWorkspaceTests : IDisposable
         Assert.NotNull(viewModel);
         Assert.NotNull(viewModel!.GetMembers("Title").SingleOrDefault());
         Assert.NotNull(viewModel.GetMembers("RefreshCommand").SingleOrDefault());
+    }
+
+    [Fact]
+    public async Task ResolutionCarriesTheProjectsBindingDiagnosticsSetting()
+    {
+        // Covers the production evaluate-and-compile path, not only MsBuildCli.Evaluate.
+        Directory.CreateDirectory(_root);
+        var projectPath = Path.Combine(_root, "App.csproj");
+        var xamlPath = Path.Combine(_root, "Page.xaml");
+        await File.WriteAllTextAsync(
+            projectPath,
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <EnableBindingDiagnostics>true</EnableBindingDiagnostics>
+              </PropertyGroup>
+            </Project>
+            """);
+        await File.WriteAllTextAsync(xamlPath, "<Page />");
+        FixtureRestore.Run(projectPath);
+
+        using var resolver = new XamlProjectResolver();
+        var resolution = await resolver.ResolveAsync(xamlPath, _root);
+
+        Assert.NotNull(resolution);
+        Assert.True(resolution!.BindingDiagnosticsEnabled);
     }
 
     private static string GetWinUiFixturePath(string fileName)

@@ -41,6 +41,7 @@ namespace WinUiXaml.Workspace
 
         // Cache project and referenced controls because walking assembly namespaces is expensive.
         private IReadOnlyList<INamedTypeSymbol>? _sourceElementTypes;
+        private IReadOnlyList<INamedTypeSymbol>? _sourceTypes;
         private IReadOnlyList<INamedTypeSymbol>? _referencedElementTypes;
         private readonly ConcurrentDictionary<string, IReadOnlyList<INamedTypeSymbol>> _markupExtensionTypes =
             new(StringComparer.Ordinal);
@@ -413,6 +414,67 @@ namespace WinUiXaml.Workspace
             }
         }
 
+        /// <summary>True when the XAML compiler can create the type as an object element: a public parameterless constructor, or a framework type created from text (FontFamily).</summary>
+        public static bool IsXamlConstructible(INamedTypeSymbol type)
+        {
+            // XAML language primitives (x:String) are created from text like structs and enums.
+            if (type.TypeKind is TypeKind.Struct or TypeKind.Enum || type.SpecialType == SpecialType.System_String)
+            {
+                return true;
+            }
+
+            if (type.TypeKind != TypeKind.Class || type.IsAbstract || type.IsStatic || type.Arity != 0)
+            {
+                return false;
+            }
+
+            bool framework = type.ContainingNamespace?.ToDisplayString() is { } ns &&
+                (ns.StartsWith("Microsoft.UI.Xaml", StringComparison.Ordinal) || ns.StartsWith("Windows.", StringComparison.Ordinal));
+            return type.InstanceConstructors.Any(ctor => ctor.DeclaredAccessibility == Accessibility.Public &&
+                (ctor.Parameters.Length == 0 ||
+                 (framework && ctor.Parameters is [{ Type.SpecialType: SpecialType.System_String }])));
+        }
+
+        /// <summary>Every accessible, non-generic top-level type declared in the project's own source.</summary>
+        public IReadOnlyList<INamedTypeSymbol> GetSourceTypes()
+        {
+            if (_sourceTypes is not null)
+            {
+                return _sourceTypes;
+            }
+
+            var result = new List<INamedTypeSymbol>();
+            CollectSourceTypes(_compilation.Assembly.GlobalNamespace, result);
+            return _sourceTypes = result;
+        }
+
+        private void CollectSourceTypes(INamespaceSymbol root, List<INamedTypeSymbol> result)
+        {
+            foreach (var type in root.GetTypeMembers())
+            {
+                if (type.Arity == 0 && !type.IsImplicitlyDeclared && IsUsableType(type) &&
+                    type.Locations.Any(location => location.IsInSource && !IsGeneratedSourcePath(location.SourceTree?.FilePath)) &&
+                    !type.GetAttributes().Any(attribute =>
+                        attribute.AttributeClass?.Name == "GeneratedCodeAttribute"))
+                {
+                    result.Add(type);
+                }
+            }
+
+            foreach (var child in root.GetNamespaceMembers())
+            {
+                CollectSourceTypes(child, result);
+            }
+        }
+
+        private static bool IsGeneratedSourcePath(string? path) =>
+            !string.IsNullOrEmpty(path) &&
+            (path.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) ||
+             path.EndsWith(".g.i.cs", StringComparison.OrdinalIgnoreCase) ||
+             path.Contains(
+                 $"{System.IO.Path.DirectorySeparatorChar}.nuget{System.IO.Path.DirectorySeparatorChar}packages{System.IO.Path.DirectorySeparatorChar}",
+                 StringComparison.OrdinalIgnoreCase));
+
         /// <summary>Finds public, concrete WinUI element types with the given simple name in the project and its references.</summary>
         public IReadOnlyList<INamedTypeSymbol> FindElementTypesByName(string simpleName)
         {
@@ -428,8 +490,10 @@ namespace WinUiXaml.Workspace
                          .GetSymbolsWithName(simpleName, SymbolFilter.Type)
                          .OfType<INamedTypeSymbol>())
             {
+                // Project classes (converters, view models) are valid resource elements without deriving from DependencyObject.
                 if (IsUsableClass(type) && !type.IsAbstract &&
-                    IsAssignableTo(type, dependencyObject) && seen.Add(type))
+                    (IsAssignableTo(type, dependencyObject) || IsXamlConstructible(type)) &&
+                    seen.Add(type))
                 {
                     result.Add(type);
                 }
@@ -1002,7 +1066,9 @@ namespace WinUiXaml.Workspace
                     if ((accessibilitySymbol.DeclaredAccessibility != Accessibility.Public &&
                          !contextuallyAccessible &&
                          !rootNonPublic) ||
-                        member.IsStatic || member.IsImplicitlyDeclared)
+                        member.IsStatic ||
+                        (member is IFieldSymbol { IsExplicitlyNamedTupleElement: true } && !IsValueTupleItemField(member)) ||
+                        (member.IsImplicitlyDeclared && !IsValueTupleItemField(member)))
                     {
                         continue;
                     }
@@ -1025,6 +1091,11 @@ namespace WinUiXaml.Workspace
             }
         }
 
+        /// <summary>Roslyn marks tuple ItemN fields implicit; only Item1-Item7 are real ValueTuple fields (later ones sit under Rest).</summary>
+        /// <remarks>Other explicit element names (Count) are C#-only, so the WinUI compiler rejects them and they are excluded above.</remarks>
+        private static bool IsValueTupleItemField(ISymbol member) =>
+            member is IFieldSymbol { ContainingType.IsTupleType: true, Name: "Item1" or "Item2" or "Item3" or "Item4" or "Item5" or "Item6" or "Item7" };
+
         /// <summary>Enumerates every callable method available to an x:Bind root, preserving overloads so function-binding validation can check argument counts.</summary>
         public IEnumerable<IMethodSymbol> GetBindableMethods(
             ITypeSymbol? type,
@@ -1036,7 +1107,9 @@ namespace WinUiXaml.Workspace
                 yield break;
             }
 
-            var seenNames = new HashSet<string>(StringComparer.Ordinal);
+            // A derived method hides inherited ones only with the same parameter count, as in C# overload resolution.
+            var seenSignatures = new HashSet<(string Name, int Arity)>();
+            var yielded = new List<IMethodSymbol>();
             foreach (var t in SelfAndBases(type))
             {
                 var methods = t.GetMembers().OfType<IMethodSymbol>()
@@ -1051,23 +1124,45 @@ namespace WinUiXaml.Workspace
                           (accessWithin is null ||
                            SymbolEqualityComparer.Default.Equals(type, accessWithin)) &&
                           IsSymbolAccessibleWithin(method, accessWithin ?? type, type))))
+                    .Where(method => !seenSignatures.Contains((method.Name, method.Parameters.Length)))
                     .ToArray();
                 foreach (var method in methods)
                 {
-                    if (!seenNames.Contains(method.Name))
-                    {
-                        yield return method;
-                    }
+                    yielded.Add(method);
+                    yield return method;
                 }
 
-                foreach (var name in methods.Select(method => method.Name))
+                foreach (var method in methods)
                 {
-                    seenNames.Add(name);
+                    seenSignatures.Add((method.Name, method.Parameters.Length));
+                }
+            }
+
+            // SelfAndBases stops before object. The WinUI compiler also finds object's public methods on
+            // class and struct receivers, even beside overloads, so skip only overrides (same parameter types).
+            if (type.TypeKind == TypeKind.Interface)
+            {
+                yield break;
+            }
+
+            foreach (var method in _compilation.GetSpecialType(SpecialType.System_Object)
+                         .GetMembers().OfType<IMethodSymbol>())
+            {
+                if (method is { MethodKind: MethodKind.Ordinary, IsStatic: false, DeclaredAccessibility: Accessibility.Public } &&
+                    !yielded.Any(seen => HasSameSignature(seen, method)))
+                {
+                    yield return method;
                 }
             }
         }
 
-        public IEnumerable<ISymbol> GetBindableStaticMembers(ITypeSymbol? type, ISymbol? accessWithin = null)
+        private static bool HasSameSignature(IMethodSymbol left, IMethodSymbol right) =>
+            left.Name == right.Name &&
+            left.Parameters.Length == right.Parameters.Length &&
+            left.Parameters.Zip(right.Parameters).All(pair =>
+                SymbolEqualityComparer.Default.Equals(pair.First.Type, pair.Second.Type));
+
+        public IEnumerable<ISymbol> GetBindableStaticMembers(ITypeSymbol? type, ISymbol? accessWithin = null, bool forOverloadLookup = false)
         {
             if (type is null)
             {
@@ -1075,7 +1170,12 @@ namespace WinUiXaml.Workspace
             }
 
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var current in SelfAndBases(type))
+            var seenMethodSignatures = new HashSet<(string Name, int Arity)>();
+            // Overload lookup also reaches object's statics and inherited overloads of another arity.
+            var types = forOverloadLookup && type.TypeKind != TypeKind.Interface
+                ? SelfAndBases(type).Append(_compilation.GetSpecialType(SpecialType.System_Object))
+                : SelfAndBases(type);
+            foreach (var current in types)
             {
                 var members = current.GetMembers()
                     .Where(member =>
@@ -1085,19 +1185,33 @@ namespace WinUiXaml.Workspace
                     .ToArray();
                 foreach (var group in members.GroupBy(member => member.Name, StringComparer.Ordinal))
                 {
-                    if (!seen.Add(group.Key))
+                    bool firstSeen = seen.Add(group.Key);
+                    if (!firstSeen && !forOverloadLookup)
                     {
                         continue;
                     }
 
+                    var yielded = new List<IMethodSymbol>();
                     foreach (var member in group)
                     {
-                        if (member is IPropertySymbol { IsIndexer: false, GetMethod: not null } or
-                            IFieldSymbol or
-                            IMethodSymbol { MethodKind: MethodKind.Ordinary })
+                        if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary } method)
+                        {
+                            if (firstSeen || !seenMethodSignatures.Contains((method.Name, method.Parameters.Length)))
+                            {
+                                yielded.Add(method);
+                                yield return method;
+                            }
+                        }
+                        else if (firstSeen &&
+                                 member is IPropertySymbol { IsIndexer: false, GetMethod: not null } or IFieldSymbol)
                         {
                             yield return member;
                         }
+                    }
+
+                    foreach (var method in yielded)
+                    {
+                        seenMethodSignatures.Add((method.Name, method.Parameters.Length));
                     }
                 }
             }
@@ -1209,7 +1323,11 @@ namespace WinUiXaml.Workspace
         }
 
         /// <summary>Gets the declared type of the SDK-described XAML content property, before collection unwrapping.</summary>
-        public ITypeSymbol? GetContentPropertyDeclaredType(INamedTypeSymbol type)
+        public ITypeSymbol? GetContentPropertyDeclaredType(INamedTypeSymbol type) =>
+            GetContentPropertyName(type) is { } propertyName ? GetPropertyType(type, propertyName) : null;
+
+        /// <summary>Gets the name declared by the most-derived [ContentProperty] attribute, or null.</summary>
+        public string? GetContentPropertyName(INamedTypeSymbol type)
         {
             if (type is null || Capabilities.ContentPropertyAttribute is not { } contentPropertyAttribute)
             {
@@ -1241,18 +1359,7 @@ namespace WinUiXaml.Workspace
                         propertyName = cs;
                     }
 
-                    if (string.IsNullOrEmpty(propertyName))
-                    {
-                        return null;
-                    }
-
-                    var propertyType = GetPropertyType(type, propertyName!);
-                    if (propertyType is null)
-                    {
-                        return null;
-                    }
-
-                    return propertyType;
+                    return string.IsNullOrEmpty(propertyName) ? null : propertyName;
                 }
             }
 
@@ -1313,6 +1420,35 @@ namespace WinUiXaml.Workspace
             foreach (var t in SelfAndBases(candidate))
             {
                 if (SymbolEqualityComparer.Default.Equals(t, target))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>True when the type or anything it inherits from failed to resolve, so member lookup on it is incomplete.</summary>
+        public static bool HasUnresolvedInheritance(ITypeSymbol? type)
+        {
+            if (type is null)
+            {
+                return false;
+            }
+
+            if (type.TypeKind == TypeKind.Error)
+            {
+                return true;
+            }
+
+            if (type.TypeKind == TypeKind.Interface)
+            {
+                return type.AllInterfaces.Any(inherited => inherited.TypeKind == TypeKind.Error);
+            }
+
+            for (var t = type.BaseType; t is not null; t = t.BaseType)
+            {
+                if (t.TypeKind == TypeKind.Error)
                 {
                     return true;
                 }

@@ -6,7 +6,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getXmlContext, findParentPath, splitPrefixedName } from '../manifest-schema/xml-context';
+import { getXmlContext, findParentPath, splitPrefixedName, XML_NAME_CHAR_CLASS } from '../manifest-schema/xml-context';
 
 describe('splitPrefixedName', () => {
     it('splits prefixed names', () => {
@@ -190,5 +190,30 @@ describe('getXmlContext', () => {
         assert.equal(ctx.type, 'attributeName');
         assert.equal(ctx.currentElement, 'Identity');
         assert.ok(ctx.existingAttributes?.includes('Name'));
+    });
+});
+
+describe('XML name patterns', () => {
+    it('never overlap whitespace, so name\\s* patterns cannot backtrack polynomially', () => {
+        const nameChar = new RegExp(`^${XML_NAME_CHAR_CLASS}$`);
+        for (let code = 0; code <= 0xFFFF; code++) {
+            const ch = String.fromCharCode(code);
+            assert.ok(!(nameChar.test(ch) && /\s/.test(ch)), `U+${code.toString(16)} is both a name char and whitespace`);
+        }
+    });
+
+    it('stays fast on a long run of Unicode spaces inside a tag', () => {
+        const text = '<Package>\n  <a\u3000' + '\u3000'.repeat(5000);
+        const start = Date.now();
+        getXmlContext(text, text.length);
+        assert.ok(Date.now() - start < 1000, `took ${Date.now() - start} ms`);
+    });
+
+    it('reads non-ASCII element and attribute names', () => {
+        const text = '<Package xmlns:应用="urn:x">\n  <应用:Element 应用:Attr="1" ';
+        const ctx = getXmlContext(text, text.length);
+        assert.equal(ctx.type, 'attributeName');
+        assert.equal(ctx.currentPrefix, '应用');
+        assert.deepEqual(ctx.existingAttributes, ['应用:Attr']);
     });
 });

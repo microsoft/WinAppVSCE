@@ -76,14 +76,64 @@ public class XamlRenameTests
         return edit.Changes[Uri];
     }
 
+    [Theory]
+    [InlineData("class")]
+    [InlineData("namespace")]
+    [InlineData("true")]
+    [InlineData("@class")]
+    public void RenameRejectsReservedIdentifiers(string name)
+    {
+        var (doc, offset) = Caret("<Grid x:Name=\"A|\"/>");
+        Assert.Throws<RenameValidationException>(() =>
+            XamlRename.Rename(doc, offset, name, FrameworkTypeSystem));
+    }
+
+    [Theory]
+    [InlineData("\u540d\u524d")]
+    [InlineData("caf\u00e9")]
+    [InlineData("a\u0301")]
+    [InlineData("value")]
+    public void RenameAcceptsCSharpIdentifiers(string name)
+    {
+        Assert.All(RenameEdits("<Grid x:Name=\"A|\"/>", name),
+            edit => Assert.Equal(name, edit.NewText));
+    }
+
+    [Theory]
+    [InlineData("<Grid><Button x:Name=\"A|\"/><Button x:Name=\"B\"/></Grid>")]
+    [InlineData("<Grid><Button x:Name=\"A\"/><Button x:Name=\"B\"/><TextBox Text=\"{Binding ElementName=A|}\"/></Grid>")]
+    [InlineData("<ResourceDictionary><Button x:Key=\"A|\"/><Button x:Key=\"B\"/></ResourceDictionary>")]
+    [InlineData("<ResourceDictionary><Button x:Key=\"A\"/><Button x:Key=\"B\"/><Button Tag=\"{StaticResource A|}\"/></ResourceDictionary>")]
+    public void RenameRejectsCollisionInDeclarationScope(string text)
+    {
+        var (doc, offset) = Caret(text);
+        Assert.Throws<RenameValidationException>(() =>
+            XamlRename.Rename(doc, offset, "B", FrameworkTypeSystem));
+    }
+
+    [Theory]
+    [InlineData("<Grid><Button x:Name=\"A|\"/><DataTemplate><Button x:Name=\"B\"/></DataTemplate></Grid>")]
+    [InlineData("<ResourceDictionary><Button x:Key=\"A|\"/><DataTemplate x:Key=\"Template\"><Button><Button.Resources><Button x:Key=\"B\"/></Button.Resources></Button></DataTemplate></ResourceDictionary>")]
+    public void RenameAllowsSameSpellingInAnotherScope(string text)
+    {
+        Assert.NotEmpty(RenameEdits(text, "B"));
+    }
+
+    [Fact]
+    public void RenameToExistingSpellingIsANoOp()
+    {
+        Assert.Single(RenameEdits("<Grid x:Name=\"A|\"/>", "A"));
+    }
+
     private static XamlTypeSystem CreateFrameworkTypeSystem()
     {
         const string source = """
             namespace Microsoft.UI.Xaml
             {
-                public class FrameworkElement { public string Name { get; set; } = ""; }
+                public class FrameworkElement { public string Name { get; set; } = ""; public ResourceDictionary Resources { get; set; } = new(); }
                 public class UIElement : FrameworkElement { }
                 public class Setter { }
+                public class Style { }
                 public class FrameworkTemplate { }
                 public class DataTemplate : FrameworkTemplate { }
                 public class ResourceDictionary { }
@@ -109,6 +159,9 @@ public class XamlRenameTests
                 }
                 public class TextBox : Microsoft.UI.Xaml.UIElement { }
                 public class Button : Microsoft.UI.Xaml.UIElement { }
+                public class Page : Microsoft.UI.Xaml.UIElement { }
+                public class StackPanel : Microsoft.UI.Xaml.UIElement { }
+                public class ControlTemplate : Microsoft.UI.Xaml.FrameworkTemplate { }
             }
             namespace Microsoft.UI.Xaml.Media.Animation
             {
@@ -397,6 +450,28 @@ public class XamlRenameTests
         Assert.All(edits, edit => Assert.Equal("Outer", edit.NewText));
     }
 
+    // Regression #351: a template ElementName with no local match binds to the outer element, so rename follows it.
+    [Theory]
+    [InlineData("<controls:Grid x:Name=\"Out|er\" />", "<controls:TextBox Text=\"{Binding ElementName=Outer}\" />")]
+    [InlineData("<controls:Grid x:Name=\"Outer\" />", "<controls:TextBox Text=\"{Binding ElementName=Out|er}\" />")]
+    public void Rename_NameFollowsTemplateElementNameToOuterScope(string declaration, string usage)
+    {
+        var buffer = $$"""
+            <Page xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              {{declaration}}
+              <DataTemplate>
+                {{usage}}
+              </DataTemplate>
+            </Page>
+            """;
+
+        var edits = RenameEdits(buffer, "Renamed", CreateFrameworkTypeSystem());
+
+        Assert.Equal(2, edits.Count);
+    }
+
     [Fact]
     public void Rename_NameInsideTemplateDoesNotCrossToOuterNameScope()
     {
@@ -417,6 +492,257 @@ public class XamlRenameTests
 
         Assert.Equal(2, edits.Count);
         Assert.All(edits, edit => Assert.Equal("Inner", edit.NewText));
+    }
+
+    [Theory]
+    [InlineData("Out|er", "Inner", "Inner", "Outer")]
+    [InlineData("Outer", "In|ner", "Outer", "Outer")]
+    [InlineData("Out|er", "Inner", "Missing", "Missing")]
+    public void Rename_RefusesWhenTemplateElementNameWouldResolveDifferently(string outer, string inner, string newName, string reference)
+    {
+        var (doc, offset) = Caret($$"""
+            <Page xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <controls:Grid x:Name="{{outer}}" />
+              <DataTemplate>
+                <controls:Grid x:Name="{{inner}}" />
+                <controls:TextBox Text="{Binding ElementName={{reference}}}" />
+              </DataTemplate>
+            </Page>
+            """);
+
+        Assert.Throws<RenameValidationException>(() =>
+            XamlRename.Rename(doc, offset, newName, CreateFrameworkTypeSystem()));
+    }
+
+    [Fact]
+    public void Rename_RefusesCaptureWhenOldNameIsReusedInNestedTemplate()
+    {
+        var (doc, offset) = Caret("""
+            <Page xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <controls:Grid x:Name="Target" />
+              <DataTemplate>
+                <controls:Grid x:Name="O|ld" />
+                <DataTemplate>
+                  <controls:Grid x:Name="Old" />
+                  <controls:TextBox Text="{Binding ElementName=Target}" />
+                </DataTemplate>
+              </DataTemplate>
+            </Page>
+            """);
+
+        Assert.Throws<RenameValidationException>(() =>
+            XamlRename.Rename(doc, offset, "Target", CreateFrameworkTypeSystem()));
+    }
+
+    [Fact]
+    public void Rename_SameNameWithElementNameReferenceIsAllowed()
+    {
+        var (doc, offset) = Caret("""
+            <Page xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <controls:Grid x:Name="Ro|ot">
+                <controls:TextBox Text="{Binding ElementName=Root}" />
+              </controls:Grid>
+            </Page>
+            """);
+
+        var edit = XamlRename.Rename(doc, offset, "Root", CreateFrameworkTypeSystem());
+
+        Assert.Equal(2, Assert.Single(edit!.Changes!).Value.Count);
+    }
+
+    private const string SharedTemplatePage = """
+        <controls:Page xmlns="using:Microsoft.UI.Xaml"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+              xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+          <controls:Page.Resources>
+            <DataTemplate x:Key="ChildTemplate">
+              <controls:TextBox Text="{Binding ElementName=Source}" />
+            </DataTemplate>
+          </controls:Page.Resources>
+          <controls:StackPanel>
+            <controls:TextBox x:Name="{{page}}" />
+            <DataTemplate>
+              <controls:StackPanel>
+                {{row}}
+              </controls:StackPanel>
+            </DataTemplate>
+          </controls:StackPanel>
+        </controls:Page>
+        """;
+
+    private static string SharedTemplate(string page, string row = "") =>
+        SharedTemplatePage.Replace("{{page}}", page).Replace("{{row}}", row);
+
+    // Regression #395: the row's Source wins at runtime when ChildTemplate is hosted in the row template.
+    [Theory]
+    [InlineData("Sou|rce", "<controls:TextBox x:Name=\"Source\" />")]
+    [InlineData("Source", "<controls:TextBox x:Name=\"Sou|rce\" />")]
+    public void Rename_RefusesWhenSharedTemplateElementNameHostIsUnknown(string page, string row)
+    {
+        var (doc, offset) = Caret(SharedTemplate(page, row));
+
+        Assert.Throws<RequestFailedException>(() => XamlRename.PrepareRename(doc, offset, FrameworkTypeSystem));
+        var error = Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "PageSource", FrameworkTypeSystem));
+        Assert.Contains("line 6", error.Message);
+    }
+
+    [Fact]
+    public void FindReferencesFromAmbiguousSharedTemplateBindingIsEmpty()
+    {
+        var (doc, offset) = Caret(SharedTemplate("Source", "<controls:TextBox x:Name=\"Source\" />")
+            .Replace("ElementName=Source", "ElementName=Sou|rce"));
+
+        Assert.Empty(XamlLanguageServer.ResolveOccurrences(doc, doc.Parsed.Root!, offset, FrameworkTypeSystem)!);
+    }
+
+    [Fact]
+    public void Rename_RefusesForSharedControlTemplateInStyle()
+    {
+        var (doc, offset) = Caret("""
+            <controls:Page xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <controls:Page.Resources>
+                <Style x:Key="Chrome">
+                  <Setter Property="Template">
+                    <Setter.Value>
+                      <controls:ControlTemplate>
+                        <controls:TextBox Text="{Binding ElementName=Source}" />
+                      </controls:ControlTemplate>
+                    </Setter.Value>
+                  </Setter>
+                </Style>
+              </controls:Page.Resources>
+              <controls:TextBox x:Name="Sou|rce" />
+              <DataTemplate>
+                <controls:TextBox x:Name="Source" />
+              </DataTemplate>
+            </controls:Page>
+            """);
+
+        Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "PageSource", FrameworkTypeSystem));
+    }
+
+    [Theory]
+    [InlineData("Sou|rce")]
+    [InlineData("Source")]
+    public void Rename_UniquePageNameFollowsSharedTemplateReference(string page)
+    {
+        var buffer = SharedTemplate(page);
+        if (!page.Contains('|'))
+        {
+            buffer = buffer.Replace("ElementName=Source", "ElementName=Sou|rce");
+        }
+
+        var edits = RenameEdits(buffer, "PageSource");
+
+        Assert.Equal(2, edits.Count);
+        Assert.All(edits, edit => Assert.Equal("PageSource", edit.NewText));
+    }
+
+    // Shadow: an inner Target could hide Source's new name. Capture: the shared template's Target binding could bind to the renamed element.
+    [Theory]
+    [InlineData("<controls:TextBox x:Name=\"Target\" />", "Source")]
+    [InlineData("", "Target")]
+    public void Rename_RefusesWhenNewNameCouldRetargetSharedTemplateReference(string row, string sharedReference)
+    {
+        var (doc, offset) = Caret(SharedTemplate("Sou|rce", row)
+            .Replace("ElementName=Source", $"ElementName={sharedReference}"));
+
+        Assert.Throws<RenameValidationException>(() => XamlRename.Rename(doc, offset, "Target", FrameworkTypeSystem));
+    }
+
+    [Theory]
+    [InlineData("Sou|rce", "<controls:TextBox x:Name=\"Source\" />", 2)]
+    [InlineData("Source", "<controls:TextBox x:Name=\"Sou|rce\" />", 1)]
+    public void Rename_TemplateLocalElementNameIsUnaffected(string template, string page, int expected)
+    {
+        var buffer = $$"""
+            <controls:Page xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <controls:Page.Resources>
+                <DataTemplate x:Key="ChildTemplate">
+                  <controls:StackPanel>
+                    <controls:TextBox x:Name="{{template}}" />
+                    <controls:TextBox Text="{Binding ElementName=Source}" />
+                  </controls:StackPanel>
+                </DataTemplate>
+              </controls:Page.Resources>
+              {{page}}
+            </controls:Page>
+            """;
+
+        Assert.Equal(expected, RenameEdits(buffer, "Renamed").Count);
+    }
+
+    [Fact]
+    public void Rename_RefusesSharedTemplateReferenceInStandaloneDictionary()
+    {
+        var (doc, offset) = Caret("""
+            <ResourceDictionary xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <DataTemplate x:Key="Host">
+                <controls:TextBox x:Name="Sou|rce" />
+              </DataTemplate>
+              <DataTemplate x:Key="Child">
+                <controls:TextBox Text="{Binding ElementName=Source}" />
+              </DataTemplate>
+            </ResourceDictionary>
+            """);
+
+        Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "Renamed", FrameworkTypeSystem));
+    }
+
+    // A FrameworkElement inside an exported template does not make its nested resource local to this file.
+    [Fact]
+    public void Rename_RefusesNestedResourceTemplateInStandaloneDictionary()
+    {
+        var (doc, offset) = Caret("""
+            <ResourceDictionary xmlns="using:Microsoft.UI.Xaml"
+                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                  xmlns:controls="using:Microsoft.UI.Xaml.Controls">
+              <DataTemplate x:Key="Outer">
+                <controls:StackPanel>
+                  <controls:StackPanel.Resources>
+                    <DataTemplate x:Key="Inner">
+                      <controls:TextBox Text="{Binding ElementName=Source}" />
+                    </DataTemplate>
+                  </controls:StackPanel.Resources>
+                </controls:StackPanel>
+              </DataTemplate>
+              <DataTemplate x:Key="Unrelated">
+                <controls:TextBox x:Name="Sou|rce" />
+              </DataTemplate>
+            </ResourceDictionary>
+            """);
+
+        Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "Renamed", FrameworkTypeSystem));
+    }
+
+    [Theory]
+    [InlineData("Out|er", "Outer")]
+    [InlineData("Outer", "Out|er")]
+    public void Rename_UnsupportedOuterBindRefusesFromDeclarationAndTemplateReference(string declaration, string usage)
+    {
+        var (doc, offset) = Caret($$"""
+            <Page xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+              <TextBox x:Name="{{declaration}}" />
+              <TextBlock Text="{x:Bind Format(Outer.Text}" />
+              <DataTemplate>
+                <TextBox Text="{Binding ElementName={{usage}}}" />
+              </DataTemplate>
+            </Page>
+            """);
+
+        Assert.Throws<RequestFailedException>(() => XamlRename.Rename(doc, offset, "Entry", FrameworkTypeSystem));
     }
 
     [Fact]
@@ -739,6 +1065,23 @@ public class XamlRenameTests
         var edits = RenameEdits(buffer, "Pivot", CreateFrameworkTypeSystem());
         Assert.Equal(3, edits.Count); // declaration + RightOf + AlignTopWith
         Assert.All(edits, e => Assert.Equal("Pivot", e.NewText));
+    }
+
+    [Fact]
+    public void References_DanglingTargetNameInTemplateDoesNotReachOuterElement()
+    {
+        var (doc, offset) = Caret(
+            "<Grid xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
+            "xmlns:anim=\"using:Microsoft.UI.Xaml.Media.Animation\">\n" +
+            "  <Border x:Name=\"Hero\" />\n" +
+            "  <DataTemplate>\n" +
+            "    <DoubleAnimation anim:Storyboard.TargetName=\"He|ro\" />\n" +
+            "  </DataTemplate>\n" +
+            "</Grid>");
+
+        var occurrences = XamlLanguageServer.ResolveOccurrences(doc, doc.Parsed.Root!, offset, CreateFrameworkTypeSystem());
+
+        Assert.DoesNotContain(occurrences ?? [], occurrence => occurrence.IsDeclaration);
     }
 
     [Fact]
