@@ -604,12 +604,17 @@ test('a template part names its WinUI template without links, and a clipped elem
     const source = h.doc.querySelector('#props-header .prop-source')!;
     assert.match(source.textContent ?? '', /Part of a WinUI control template \(themeresources\.xaml\)/);
     assert.equal(source.querySelectorAll('button').length, 0);
-    for (const file of ['ms-appx:///themeresources.xaml', 'C:\\pkg\\generic.xaml']) {
+    for (const file of ['ms-appx:///themeresources.xaml', 'generic.xaml']) {
         h.send({ type: 'properties', properties: { ...LIVE_PROPS, source: { file, line: 0 } } } as ExtensionToWebviewMessage);
         const framework = h.doc.querySelector('#props-header .prop-source')!;
         assert.match(framework.textContent ?? '', /Part of a WinUI control template/, file);
         assert.equal(framework.querySelectorAll('button').length, 0, `${file} offers no dead source link`);
     }
+    // An app's own Themes\Generic.xaml holds its custom control templates, so it keeps its links.
+    h.send({ type: 'properties', properties: { ...LIVE_PROPS, source: { file: 'C:\\MyApp\\Themes\\Generic.xaml', line: 42 } } } as ExtensionToWebviewMessage);
+    const own = h.doc.querySelector('#props-header .prop-source')!;
+    assert.doesNotMatch(own.textContent ?? '', /WinUI control template/);
+    assert.ok(own.querySelectorAll('button').length > 0, 'Go to source, Reveal and Copy path stay');
 
     (h.doc.querySelector('#props-header .lay-head') as HTMLElement).click();
     h.send({ type: 'layout', layout: { handle: LIVE_PROPS.handle, desired: { w: 117, h: 21 }, actual: { w: 379, h: 22 },

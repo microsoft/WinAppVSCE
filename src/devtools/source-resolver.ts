@@ -100,10 +100,10 @@ export function toZeroBasedPosition(line: number | undefined, column: number | u
     return { line: resolvedLine, column: resolvedColumn };
 }
 
-/** WinUI's own template markup, which is not a file the app has. */
+/** WinUI's own template markup, which is not a file the app has; an app's own Themes\Generic.xaml is. */
 export function isFrameworkXaml(file: string | undefined): boolean {
     const name = String(file ?? '');
-    return /(^|[\\/])Microsoft\.UI\.Xaml[\\/]/i.test(name) || /(^|[\\/])(themeresources|generic)\.xaml$/i.test(name);
+    return /(^|[\\/])Microsoft\.UI\.Xaml[\\/]/i.test(name) || /^(ms-appx:\/\/\/)?(themeresources|generic)\.xaml$/i.test(name);
 }
 
 /**

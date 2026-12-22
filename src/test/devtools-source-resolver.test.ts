@@ -70,6 +70,8 @@ test('an element whose authored values can\'t be shown says why, as the native w
         'when other elements report a source, the build and launch are not blamed');
     assert.match(authoredUnavailableNote('noSourceInfo', 'ms-appx:///Microsoft.UI.Xaml/Themes/generic.xaml', true) ?? '',
         /^generic\.xaml is framework XAML/);
+    assert.doesNotMatch(authoredUnavailableNote('noSourceInfo', 'C:\\MyApp\\Themes\\Generic.xaml', true) ?? '', /framework XAML/,
+        "an app's own control templates are not WinUI's");
 });
 
 test('an element inside an ItemTemplate is found to come from a DataTemplate; one beside it is not', () => {
