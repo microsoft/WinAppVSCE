@@ -112,6 +112,9 @@ framework-dependent generator host under `dist/server/generator-host/`. The
 official release pipeline instead downloads the separately built and ESRP-signed server artifact,
 which must contain binaries for every shipping architecture.
 
+Packaging leaves about 1 GB of language server build output in `server/`. Add `-Clean` to remove
+it, along with `out/` and `dist/`, once the build ends. The VSIX in `artifacts/` and the CLI in `bin/` are kept.
+
 ## Install locally
 
 After packaging, install the VSIX into VS Code:

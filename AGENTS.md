@@ -36,8 +36,9 @@ Native AOT WinUI XAML language server. Development and tests run on Windows.
 | Download the pinned CLI to `bin/` | `npm run download-cli` |
 | Copy manifest XSDs to `schemas/` | `npm run sync-schemas` |
 
-Run the smallest command that covers your change. Delete `bin/`, `out/`, `dist/`, and
-`artifacts/` with `npm run clean` when you are done if disk space matters.
+Run the smallest command that covers your change. If disk space matters, run `npm run clean`
+when you are done. It deletes `bin/`, `out/`, `dist/`, and the language server's `bin/` and `obj/`,
+but keeps `artifacts/`. Pass `-Clean` to `build-vsce.ps1` to do the same after packaging, keeping `bin/`.
 
 ## Gotchas
 
