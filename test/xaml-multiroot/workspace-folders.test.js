@@ -65,6 +65,16 @@ async function waitForProjectContext(expected, timeoutMs) {
   assert.fail(`project context did not become ${expected ? "available" : "unavailable"} within ${timeoutMs} ms`);
 }
 
+// A project-independent hover proves the server is running before checking for absence.
+async function assertServerResponds() {
+  const markdown = await h.hoverMatchingAt(
+    `<Page ${h.NS} x:Cl|ass="SmokeFixture.SmokePage" />`,
+    (value) => /CLR class/i.test(value),
+    60000
+  );
+  assert.match(markdown, /CLR class/i);
+}
+
 describe("WinUI XAML — multi-root workspace folder changes", function () {
   this.timeout(600000);
 
@@ -82,13 +92,7 @@ describe("WinUI XAML — multi-root workspace folder changes", function () {
   });
 
   it("keeps a project outside every workspace root syntax-only", async () => {
-    // A project-independent hover proves the server is running before checking for absence.
-    const markdown = await h.hoverMatchingAt(
-      `<Page ${h.NS} x:Cl|ass="SmokeFixture.SmokePage" />`,
-      (value) => /CLR class/i.test(value),
-      60000
-    );
-    assert.match(markdown, /CLR class/i);
+    await assertServerResponds();
     await waitForProjectContext(false, 30000);
   });
 
@@ -111,5 +115,8 @@ describe("WinUI XAML — multi-root workspace folder changes", function () {
     await changeFolders(folderIndex(h.FIXTURE_DIR), 1);
     assert.strictEqual(folderIndex(h.FIXTURE_DIR), -1);
     await waitForProjectContext(false, 60000);
+    // A stopped server also returns no definitions, so require a responding syntax-only server.
+    await assertServerResponds();
+    await waitForProjectContext(false, 30000);
   });
 });
