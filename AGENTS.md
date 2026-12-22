@@ -17,6 +17,7 @@ Native AOT WinUI XAML language server. Development and tests run on Windows.
 | `server/src/` | XAML language server (.NET 10, C#) |
 | `server/test/` | xUnit server tests and the LSP smoke test |
 | `test/xaml-integration/` | XAML integration tests run in VS Code by `npm test` |
+| `test/xaml-multiroot/` | Multi-root workspace-folder XAML tests, also run by `npm test` |
 | `test/fixtures/xaml/fixture/` | WinUI project the XAML tests open |
 | `scripts/` | Build, packaging, release, and CI helpers; `scripts/test/` holds their tests |
 | `cli-version.json` | WinApp CLI release bundled into the extension |

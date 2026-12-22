@@ -45,27 +45,49 @@ const bundledServerExe = path.resolve(
   "WinUiXaml.LanguageServer.exe"
 );
 
-export default defineConfig({
-  files: process.env.WINUI_XAML_TEST_FILES || "test/xaml-integration/**/*.test.js",
-  version: "stable",
-  workspaceFolder: fixture,
-  // Isolate the extension and enable the semantic server in the harness.
-  launchArgs: ["--disable-extensions", "--disable-workspace-trust"],
-  env: {
-    ...(process.env.WINUI_XAML_TEST_BUNDLED === "1"
-      ? {
-          WINUI_XAML_TEST_SERVER_PATH: bundledServerExe,
-          WINUI_XAML_REQUIRE_BUNDLED: "1",
-        }
-      : { WINUI_XAML_SERVER_PATH: debugServerDll }),
-    WINUI_XAML_TEST: "1",
-    WINUI_XAML_DOTNET_PATH: resolveDotnetHost(),
-    WINUI_XAML_FIXTURE_DIR: fixture,
-    WINUI_XAML_LOG: path.resolve(here, "server-test.log"),
+const env = {
+  ...(process.env.WINUI_XAML_TEST_BUNDLED === "1"
+    ? {
+        WINUI_XAML_TEST_SERVER_PATH: bundledServerExe,
+        WINUI_XAML_REQUIRE_BUNDLED: "1",
+      }
+    : { WINUI_XAML_SERVER_PATH: debugServerDll }),
+  WINUI_XAML_TEST: "1",
+  WINUI_XAML_DOTNET_PATH: resolveDotnetHost(),
+  WINUI_XAML_FIXTURE_DIR: fixture,
+  WINUI_XAML_LOG: path.resolve(here, "server-test.log"),
+};
+// Isolate the extension and enable the semantic server in the harness.
+const launchArgs = ["--disable-extensions", "--disable-workspace-trust"];
+const mocha = {
+  ui: "bdd",
+  timeout: 180000,
+  color: false,
+};
+
+const configs = [
+  {
+    label: "xaml",
+    files: process.env.WINUI_XAML_TEST_FILES || "test/xaml-integration/**/*.test.js",
+    version: "stable",
+    workspaceFolder: fixture,
+    launchArgs,
+    env,
+    mocha,
   },
-  mocha: {
-    ui: "bdd",
-    timeout: 180000,
-    color: false,
-  },
-});
+];
+
+// Starts in an A+C multi-root workspace and adds the fixture project as B at runtime (#329).
+if (!process.env.WINUI_XAML_TEST_FILES) {
+  configs.push({
+    label: "xaml-multiroot",
+    files: "test/xaml-multiroot/**/*.test.js",
+    version: "stable",
+    workspaceFolder: path.resolve(here, "test", "fixtures", "xaml", "multiroot", "multiroot.code-workspace"),
+    launchArgs,
+    env,
+    mocha,
+  });
+}
+
+export default defineConfig(configs);

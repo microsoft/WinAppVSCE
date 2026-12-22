@@ -39,6 +39,8 @@ Features arrive in stages so editing stays responsive: formatting, folding, outl
 
 Select the status item for details in the output channel. If the server can't start, XAML falls back to syntax highlighting and a notification names the cause.
 
+Project-aware features cover XAML files inside an open workspace folder. Adding or removing a folder in a multi-root workspace restarts the server with the new folder list, so no manual restart is needed.
+
 ## Commands
 
 | Command | What it does |
