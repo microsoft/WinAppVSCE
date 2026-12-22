@@ -54,6 +54,10 @@ export function hasWinAppConfiguration(configurations: unknown): boolean {
 export interface LaunchOfferContext {
 	/** The user previously chose "Don't Ask Again". */
 	dismissed: boolean;
+	/** Epoch ms until which "Not Now" snoozed the offer in this workspace. */
+	snoozedUntil?: number;
+	/** Current epoch ms, injectable for tests. Defaults to `Date.now()`. */
+	now?: number;
 	/** Configurations visible in each open workspace folder. */
 	folderConfigurations: readonly unknown[];
 	/**
@@ -66,12 +70,28 @@ export interface LaunchOfferContext {
 	hasManifest: () => Promise<boolean>;
 }
 
+/** How long "Not Now" keeps the offer quiet in a workspace. */
+export const LAUNCH_OFFER_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The `snoozedUntil` value to persist when the user picks "Not Now". */
+export function launchOfferSnoozeUntil(now: number = Date.now()): number {
+	return now + LAUNCH_OFFER_SNOOZE_MS;
+}
+
+/** True while a "Not Now" snooze is still in effect. */
+export function isLaunchOfferSnoozed(snoozedUntil: unknown, now: number = Date.now()): boolean {
+	return typeof snoozedUntil === 'number' && Number.isFinite(snoozedUntil) && now < snoozedUntil;
+}
+
 /**
  * Whether to show the offer. Pure so the decision — the part that decides
  * whether a user is interrupted — is unit-testable without a VS Code host.
  */
 export async function shouldOfferLaunchConfiguration(context: LaunchOfferContext): Promise<boolean> {
 	if (context.dismissed) {
+		return false;
+	}
+	if (isLaunchOfferSnoozed(context.snoozedUntil, context.now)) {
 		return false;
 	}
 	if (context.folderConfigurations.length === 0) {

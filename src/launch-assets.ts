@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import {
 	createDefaultLaunchConfiguration,
+	launchOfferSnoozeUntil,
 	shouldOfferLaunchConfiguration,
 	WINAPP_LAUNCH_CONFIG_NAME,
 	type WinAppLaunchConfiguration
@@ -22,6 +23,9 @@ import {
  * is a one-off "stop asking", not something a user would ever configure.
  */
 const DISMISSED_KEY = 'winapp.launchConfigNotificationDismissed';
+
+/** Per-workspace "Not Now" snooze, stored as an epoch-ms expiry in `workspaceState`. */
+const SNOOZED_UNTIL_KEY = 'winapp.launchConfigNotificationSnoozedUntil';
 
 /** Files that mark a workspace as a WinApp project worth offering F5 for. */
 const MANIFEST_GLOB = '**/{*.appxmanifest,[Aa]ppx[Mm]anifest.xml}';
@@ -124,6 +128,7 @@ export async function offerLaunchConfiguration(context: vscode.ExtensionContext)
 
 	const shouldOffer = await shouldOfferLaunchConfiguration({
 		dismissed: context.globalState.get<boolean>(DISMISSED_KEY) === true,
+		snoozedUntil: context.workspaceState.get<number>(SNOOZED_UNTIL_KEY),
 		folderConfigurations: folders.map(readEffectiveConfigurations),
 		// A thunk, so the workspace scan only runs once the cheap conditions
 		// have already passed.
@@ -146,6 +151,11 @@ export async function offerLaunchConfiguration(context: vscode.ExtensionContext)
 
 	if (choice === never) {
 		await context.globalState.update(DISMISSED_KEY, true);
+		return;
+	}
+
+	if (choice === notNow) {
+		await context.workspaceState.update(SNOOZED_UNTIL_KEY, launchOfferSnoozeUntil());
 		return;
 	}
 
