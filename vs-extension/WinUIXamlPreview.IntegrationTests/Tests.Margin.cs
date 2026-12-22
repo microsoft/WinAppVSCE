@@ -109,7 +109,14 @@ namespace WinUIXamlPreview.IntegrationTests
             {
                 Fresh();
                 OpenRendered(_fx.MainPage);
+                // VS 2022 opens unrestored .xaml files in its split XAML Designer with initial focus in
+                // WPFDesignerPane ("Some assembly references are missing.") instead of WpfTextView; place
+                // keyboard focus in each tab's XAML editor first, then verify tab switches keep it there.
+                Assert(Call("focusEditor", new { path = _fx.MainPage })!.GetValue<bool>(),
+                    "failed to focus MainPage editor before tab switch");
                 OpenRendered(_fx.SecondPage);
+                Assert(Call("focusEditor", new { path = _fx.SecondPage })!.GetValue<bool>(),
+                    "failed to focus SecondPage editor before tab switch");
                 foreach (var path in new[] { _fx.MainPage, _fx.SecondPage, _fx.MainPage })
                 {
                     Call("activate", new { path });

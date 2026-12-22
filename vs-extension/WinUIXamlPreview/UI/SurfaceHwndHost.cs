@@ -166,6 +166,8 @@ namespace WinUIXamlPreview.UI
                     return BuildPlaceholder(hwndParent, "surface already retired or gone");
                 }
 
+                var priorFocus = NativeMethods.GetFocus();
+
                 // Turn the surface's top-level window into a borderless child of the tool window.
                 long style = NativeMethods.GetWindowLongPtr(_surfaceHwnd, NativeMethods.GWL_STYLE).ToInt64();
                 style &= ~(NativeMethods.WS_POPUP | NativeMethods.WS_CAPTION | NativeMethods.WS_THICKFRAME |
@@ -186,6 +188,20 @@ namespace WinUIXamlPreview.UI
                 NativeMethods.MoveWindow(_surfaceHwnd, x, y, _pixelW, _pixelH, true);
                 NativeMethods.ShowWindow(_surfaceHwnd, NativeMethods.SW_SHOWNA);
                 HookParent(hwndParent.Handle);
+
+                // Reparenting attaches the surface's thread input queue to VS's UI thread, so WinUI's
+                // InputSiteWindowClass can immediately claim Win32 focus during SetParent/ShowWindow.
+                // Restore the prior HWND synchronously before layout completes and notify the focus guard.
+                var nowFocus = NativeMethods.GetFocus();
+                if (nowFocus != IntPtr.Zero
+                    && (nowFocus == _surfaceHwnd || NativeMethods.IsChild(_surfaceHwnd, nowFocus))
+                    && priorFocus != IntPtr.Zero
+                    && priorFocus != _surfaceHwnd
+                    && !NativeMethods.IsChild(_surfaceHwnd, priorFocus))
+                {
+                    NativeMethods.SetFocus(priorFocus);
+                }
+                SurfaceFocused?.Invoke();
                 return new HandleRef(this, _surfaceHwnd);
             }
             finally
@@ -209,11 +225,15 @@ namespace WinUIXamlPreview.UI
         /// <summary>Raised on the UI thread with (virtual key, was a WM_SYSKEYDOWN) for a shortcut typed in the preview.</summary>
         public event Action<int, bool>? ForwardedKey;
 
+        /// <summary>Raised on the UI thread after the child window is hosted or when Win32 focus moves from the parent
+        /// HwndSource into the surface window (or one of its children, e.g. WinUI's InputSiteWindowClass).</summary>
+        public event Action? SurfaceFocused;
+
         private HwndSource? _hookedSource;
 
         private void HookParent(IntPtr parent)
         {
-            if (ForwardKeyMessage == 0 || HwndSource.FromHwnd(parent) is not { } source)
+            if (HwndSource.FromHwnd(parent) is not { } source)
             {
                 return;
             }
@@ -230,7 +250,7 @@ namespace WinUIXamlPreview.UI
 
         private IntPtr ParentHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if ((uint)msg == ForwardKeyMessage)
+            if (ForwardKeyMessage != 0 && (uint)msg == ForwardKeyMessage)
             {
                 if (!_surfaceAlive || lParam != _surfaceHwnd)
                 {
@@ -241,6 +261,15 @@ namespace WinUIXamlPreview.UI
                 var value = wParam.ToInt64();
                 try { ForwardedKey?.Invoke((int)(value & 0xFFFF), (value & ForwardKeySysFlag) != 0); }
                 catch (Exception ex) { Logging.Log.Write("Forwarded key failed: " + ex.Message); }
+                return IntPtr.Zero;
+            }
+
+            if ((uint)msg == NativeMethods.WM_KILLFOCUS
+                && _surfaceAlive && _surfaceHwnd != IntPtr.Zero && IsVisible
+                && wParam != IntPtr.Zero
+                && (wParam == _surfaceHwnd || NativeMethods.IsChild(_surfaceHwnd, wParam)))
+            {
+                SurfaceFocused?.Invoke();
                 return IntPtr.Zero;
             }
 
@@ -378,6 +407,7 @@ namespace WinUIXamlPreview.UI
         public const long WS_MAXIMIZEBOX = 0x00010000L;
         public const long WS_SYSMENU = 0x00080000L;
         public const int SW_SHOWNA = 8; // show without activating: the editor keeps focus
+        public const uint WM_KILLFOCUS = 0x0008;
         public const uint WM_KEYDOWN = 0x0100;
         public const uint WM_SYSKEYDOWN = 0x0104;
         public const uint WM_MOUSEWHEEL = 0x020A;

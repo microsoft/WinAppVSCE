@@ -19,6 +19,7 @@ namespace WinUIXamlPreview.UI
         private static readonly TimeSpan FocusGuardWindow = TimeSpan.FromSeconds(2);
         private DispatcherTimer? _focusGuard;
         private DateTime _focusGuardUntil;
+        private bool _focusCheckQueued;
 
         /// <summary>Returns keyboard focus to the owner (the editor for a margin). Null disables the guard.</summary>
         internal Action? ReclaimFocus { get; set; }
@@ -41,9 +42,27 @@ namespace WinUIXamlPreview.UI
             GetAsyncKeyState(VK_RBUTTON);
             GetAsyncKeyState(VK_MBUTTON);
             _focusGuard.Start();
+            QueueFocusGuardCheck();
         }
 
         private void StopFocusGuard() => _focusGuard?.Stop();
+
+        /// <summary>Schedules an immediate check on the next dispatcher pump so focus stolen by the surface is
+        /// reclaimed before a fast tab switch or keystroke can race the 50 ms polling timer.</summary>
+        private void QueueFocusGuardCheck()
+        {
+            if (_disposed || _focusGuard == null || !_focusGuard.IsEnabled || _focusCheckQueued)
+            {
+                return;
+            }
+
+            _focusCheckQueued = true;
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
+            {
+                _focusCheckQueued = false;
+                OnFocusGuardTick(null, EventArgs.Empty);
+            }));
+        }
 
         private void OnFocusGuardTick(object? sender, EventArgs e)
         {

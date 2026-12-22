@@ -2318,6 +2318,7 @@ namespace WinUIXamlPreview.UI
             var old = _nativeHost;
             var host = new SurfaceHwndHost(hwnd, paneW, paneH);
             host.ForwardedKey += OnSurfaceForwardedKey;
+            host.SurfaceFocused += QueueFocusGuardCheck;
             FrameImage.Visibility = Visibility.Collapsed;
             FrameImage.Source = null;
             NativeHostHolder.Width = double.NaN;
@@ -2329,6 +2330,8 @@ namespace WinUIXamlPreview.UI
             ArmFocusGuard();
             if (old != null)
             {
+                old.ForwardedKey -= OnSurfaceForwardedKey;
+                old.SurfaceFocused -= QueueFocusGuardCheck;
                 try { old.Dispose(); } catch { }
             }
         }

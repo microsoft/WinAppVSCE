@@ -148,6 +148,7 @@ namespace WinUIXamlPreview.TestAgent
                     return arr;
                 }
                 case "focus": return FocusInfo(Str(req, "path"));
+                case "focusEditor": return FocusEditor(Str(req, "path"));
                 case "caretOf": return View(Str(req, "path")).Caret.Position.BufferPosition.Position;
                 case "save": return Save(Str(req, "path"), (string?)req["newPath"]);
                 case "click": return Click((string?)req["path"], Str(req, "automationId"));
@@ -320,8 +321,20 @@ namespace WinUIXamlPreview.TestAgent
         }
 
         [DllImport("user32.dll")] private static extern IntPtr GetFocus();
+        [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
+
+        private bool FocusEditor(string path)
+        {
+            var view = View(path);
+            if (System.Windows.PresentationSource.FromVisual(view.VisualElement) is System.Windows.Interop.HwndSource source)
+            {
+                SetFocus(source.Handle);
+            }
+            view.VisualElement.Focus();
+            return view.HasAggregateFocus;
+        }
 
         /// <summary>Where Win32 keyboard focus is (VS's queue is shared with a reparented Surface window) and whether
         /// <paramref name="path"/>'s editor has it.</summary>
@@ -336,6 +349,22 @@ namespace WinUIXamlPreview.TestAgent
                 GetClassName(hwnd, cls, cls.Capacity);
             }
             var wpf = System.Windows.Input.Keyboard.FocusedElement;
+            string? wpfName = (wpf as System.Windows.FrameworkElement)?.Name;
+            string? wpfAutoId = wpf is System.Windows.DependencyObject dobj
+                ? System.Windows.Automation.AutomationProperties.GetAutomationId(dobj)
+                : null;
+            var ancestors = new JArray();
+            for (var cur = wpf as System.Windows.DependencyObject; cur != null && ancestors.Count < 12;)
+            {
+                cur = cur is System.Windows.Media.Visual || cur is System.Windows.Media.Media3D.Visual3D
+                    ? System.Windows.Media.VisualTreeHelper.GetParent(cur)
+                    : System.Windows.LogicalTreeHelper.GetParent(cur);
+                if (cur != null)
+                {
+                    var name = (cur as System.Windows.FrameworkElement)?.Name;
+                    ancestors.Add(string.IsNullOrEmpty(name) ? cur.GetType().Name : $"{cur.GetType().Name}#{name}");
+                }
+            }
             return new JObject
             {
                 ["editorFocused"] = View(path).HasAggregateFocus,
@@ -345,6 +374,9 @@ namespace WinUIXamlPreview.TestAgent
                 ["vsPid"] = (long)System.Diagnostics.Process.GetCurrentProcess().Id,
                 ["wpfFocused"] = wpf?.GetType().FullName,
                 ["wpfVisible"] = (wpf as System.Windows.UIElement)?.IsVisible,
+                ["wpfName"] = wpfName,
+                ["wpfAutoId"] = wpfAutoId,
+                ["wpfAncestors"] = ancestors,
             };
         }
 
