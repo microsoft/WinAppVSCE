@@ -121,15 +121,3 @@ Click **Properties** on the toolbar or in the element actions menu to inspect th
 - **One-click copy:** Hover over any property row and click the copy icon to copy its formatted value.
 
 ![WinUI XAML Properties tool window showing categorized properties, search, and copy action](images/properties-panel.png)
-
----
-
-## Feedback
-
-We'd love your feedback — bug reports, rough edges, unsupported XAML patterns, and feature ideas are all welcome!
-
-- **Where to share feedback:** `[INSERT FEEDBACK LINK / GITHUB ISSUES URL / EMAIL OR TEAMS CHANNEL]`
-- **Helpful details to include with bug reports:**
-  1. Visual Studio version (e.g., VS 2022 17.14 / VS 2026), Windows architecture (**x64** or **ARM64**), and your project's Windows App SDK version.
-  2. What you expected vs. what rendered (screenshots or a short `.xaml` snippet help a lot).
-  3. **Diagnostic logs:** Attach `%LOCALAPPDATA%\WinUIXamlPreview\preview.log` (you can also view live logs in Visual Studio's **Output** window by selecting **WinUI XAML Preview** from the dropdown).
