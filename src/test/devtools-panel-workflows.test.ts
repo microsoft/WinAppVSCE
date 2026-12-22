@@ -625,6 +625,37 @@ test('a panel closed while it is still connecting starts no polls that would run
     assert.equal(timers.captionPoll, undefined);
 });
 
+test('a pick that a tree refresh overtakes still selects the element and shows its properties', async t => {
+    const pid = 833000 + process.pid;
+    const node = (handle: string, children: unknown[] = [], childCount = children.length) => ({ handle, type: 'Grid', name: handle, childCount, children });
+    const full = node('root', [node('page', [node('panel', [node('deep')])])]);
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let holding = false;
+    let refreshed = false;
+    const engine = await FakeDevToolsEngine.start(pid, { methods: [...USED_METHODS], handlers: {
+        'VisualTree.enumerate': async params => {
+            if (params.rootHandle === 'page') { return { nodes: [full.children[0]] }; }
+            if (params.depth === -1) { holding = true; await held; return { nodes: [full] }; }
+            // A navigation's refresh brings the picked element into the tree while the pick is still looking for it.
+            return refreshed ? { nodes: [full] } : { nodes: [node('root', [node('page', [], 1)])] };
+        },
+    } });
+    t.after(async () => { DevToolsPanel.disposeAll(); await engine.stop(); });
+    await DevToolsPanel.show(pid, extensionUri);
+    const panel = panels.at(-1)!;
+    panel.receive({ type: 'ready', authored: false });
+    await until(() => panel.messages.some(m => m.type === 'comments'));
+    engine.emit('Selection.picked', { handle: 'deep' });
+    await until(() => holding);
+    refreshed = true;
+    engine.emit('VisualTree.changed', {});
+    await until(() => engine.received.filter(m => m.method === 'VisualTree.enumerate' && m.params.depth !== -1).length >= 2);
+    release();
+    await until(() => panel.messages.some(m => m.type === 'selectHandle' && m.handle === 'deep'));
+    await until(() => panel.messages.some(m => m.type === 'properties' && m.properties.handle === 'deep'));
+});
+
 test('external inspector registration routes inspect and comments requests to the panel', async t => {
     const pid = 835000 + process.pid;
     const engine = await FakeDevToolsEngine.start(pid, {

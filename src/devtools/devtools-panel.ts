@@ -48,6 +48,8 @@ import { findTreeNode, replaceSubtree, subtreeRoot } from './tree-model';
  * bounded to keep payloads small on large apps; deeper levels load when a node is expanded.
  */
 const DEFAULT_TREE_DEPTH = 12;
+/** A pick tries again on a newer tree this many times, so a page that keeps changing can't loop it forever. */
+const MAX_REVEAL_ATTEMPTS = 3;
 
 /** Coalescing window for `VisualTree.changed`, which can fire per-element. */
 const TREE_REFRESH_DEBOUNCE_MS = 300;
@@ -867,23 +869,27 @@ export class DevToolsPanel {
         });
     }
 
-    private async revealPickedElement(handle: string, revealPanel = true, keepView = false): Promise<void> {
+    private async revealPickedElement(handle: string, revealPanel = true, keepView = false, attempt = 0): Promise<void> {
         this.selectedHandle = handle;
-        if (revealPanel) { this.panel.reveal(this.panel.viewColumn, false); }
+        if (revealPanel && attempt === 0) { this.panel.reveal(this.panel.viewColumn, false); }
         if (!findTreeNode(this.lastTree, handle)) {
             const client = this.client;
             if (!client) { return; }
             const revision = this.treeRevision;
+            // A refresh that overtook the lookup already holds the element or a newer tree to search; start again on it.
+            const overtaken = () => revision !== this.treeRevision || this.selectedHandle !== handle;
+            const retry = () => this.selectedHandle === handle && attempt < MAX_REVEAL_ATTEMPTS
+                ? this.revealPickedElement(handle, revealPanel, keepView, attempt + 1) : Promise.resolve();
             // A deep or new element goes in its place under the nearest loaded row, not on a new root row.
             const placed = await this.loadPathTo(client, handle, revision).catch(error => {
                 this.log(`Finding the picked element's place in the tree failed: ${error instanceof Error ? error.message : error}`);
                 return false;
             });
-            if (revision !== this.treeRevision || this.selectedHandle !== handle) { return; }
+            if (overtaken()) { return retry(); }
             const result = placed ? undefined : await client.send<VisualTreeEnumerateResult>('VisualTree.enumerate', {
                 rootHandle: handle, authored: false, depth: DEFAULT_TREE_DEPTH, annotate: this.reactorPresent === true,
             });
-            if (revision !== this.treeRevision || this.selectedHandle !== handle) { return; }
+            if (overtaken()) { return retry(); }
             // A picked template part may be outside the authored tree. Keep it
             // as an explicit additional root instead of silently hiding it.
             if (result && !findTreeNode(this.lastTree, handle)) {
