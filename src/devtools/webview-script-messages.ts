@@ -116,10 +116,12 @@ export const MESSAGES_FRAGMENT = `
                 el.jmx.title = jmxLabel;
                 el.jmx.setAttribute('aria-label', jmxLabel);
                 resetPreviews();
-                // First load has nothing expanded; open the first root so the
-                // panel is not an empty box.
-                if (state.expanded.size === 0 && state.roots.length > 0) {
-                    state.expanded.add(state.roots[0].handle);
+                // A new tree opens as the native window does; a restored page keeps what the user opened.
+                const firstTree = !state.treeSeen;
+                state.treeSeen = true;
+                if (state.roots.length > 0 && ((firstTree && state.expanded.size === 0) || modeChanged)) {
+                    autoExpand(state.roots);
+                    if (state.expanded.size === 0) { state.expanded.add(state.roots[0].handle); }
                 }
                 rebuildRows();
                 if (modeChanged && state.selected) { revealHandle(state.selected); }

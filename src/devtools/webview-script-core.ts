@@ -97,6 +97,8 @@ export const CORE_FRAGMENT = `
         treeWidth: undefined,
         /** A new filter's first match has yet to be scrolled to. */
         seekFilterMatch: false,
+        /** A tree has arrived on this page, so it no longer opens its levels on its own. */
+        treeSeen: false,
         /** Free-text filter over property name, value and authored markup. */
         propFilter: '',
         /** Handle the breadcrumb expansion belongs to, and whether it is open. */

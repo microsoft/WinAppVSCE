@@ -4053,15 +4053,43 @@ test('Size & spacing explains a MaxWidth cap and a parent too small for the aske
         'Asked for 300 wide, got 250: the parent Grid is only 250 wide.');
 });
 
+test('a new tree opens like the native window: five levels into the app content, framework branches and scroll bars closed', async t => {
+    const node = (handle: string, children: unknown[] = [], file?: string, type = 'Microsoft.UI.Xaml.Controls.Grid') =>
+        ({ handle, type, name: handle, childCount: children.length, children, ...(file ? { file } : {}) });
+    const app = (handle: string, children: unknown[] = []) => node(handle, children, 'MainPage.xaml');
+    let content = app('c6');
+    for (let i = 5; i >= 0; i--) { content = app('c' + i, [content]); }
+    const tree = node('root', [
+        node('frame', [content]),
+        node('viewer', [node('presenter', [node('chrome')])]),
+        node('bar', [app('thumb')], undefined, 'Microsoft.UI.Xaml.Controls.Primitives.ScrollBar'),
+    ]);
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    await h.sendAndFlush({ type: 'tree', tree: { nodes: [tree], authored: false } } as unknown as ExtensionToWebviewMessage);
+    const shown = (handle: string) => !!h.doc.querySelector(`.tree-row[data-handle="${handle}"]`);
+    for (const handle of ['frame', 'c0', 'c1', 'c2', 'c3', 'c4', 'c5']) { assert.ok(shown(handle), `${handle} is open to view`); }
+    assert.ok(!shown('c6'), 'five levels into the content, then closed');
+    assert.ok(shown('presenter') === false, 'a branch with none of the app\u2019s elements stays closed');
+    assert.ok(!shown('thumb'), 'a scroll bar stays closed');
+
+    // Closing everything is the user's choice; the next tree does not open it all again.
+    for (const handle of ['c4', 'c3', 'c2', 'c1', 'c0', 'frame', 'root']) {
+        (h.doc.querySelector(`.tree-row[data-handle="${handle}"] .twisty`) as HTMLElement).dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true }));
+        await h.flush();
+    }
+    assert.ok(!shown('frame'));
+    await h.sendAndFlush({ type: 'tree', tree: { nodes: [tree], authored: false } } as unknown as ExtensionToWebviewMessage);
+    assert.ok(!shown('frame'), 'a refresh keeps the tree closed');
+});
+
 test('a collapsed row stays collapsed across a tree refresh and a cleared filter', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());
     await h.sendAndFlush({ type: 'tree', tree: LIVE_TREE } as ExtensionToWebviewMessage);
     const frame = () => h.doc.querySelector('[data-handle="150995445"]');
     const twisty = () => frame()?.querySelector('.twisty') as HTMLElement;
-    twisty().dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true }));
-    await h.flush();
-    assert.ok(h.doc.querySelector('[data-handle="234881525"]'), 'expanded first');
+    assert.ok(h.doc.querySelector('[data-handle="234881525"]'), 'a new tree opens to the app content, as the native window does');
     twisty().dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true }));
     await h.flush();
     const collapsed = () => frame()?.getAttribute('aria-expanded') === 'false' && !h.doc.querySelector('[data-handle="234881525"]');

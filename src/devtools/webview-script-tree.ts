@@ -400,6 +400,41 @@ export const TREE_FRAGMENT = `    // ──────────────�
         return index === -1 ? type : type.slice(index + 1);
     }
 
+    // How deep a new tree opens, as in the native window (DevToolsTreeLayout ComputeCollapse).
+    const AUTO_EXPAND_DEPTH = 5;
+    const MAX_AUTO_EXPAND_DEPTH = 12;
+
+    /**
+     * Opens the branches that hold the app's own elements, five levels into that content; without any, five levels of
+     * branching. Only loaded children are opened, so a new tree never asks for more levels.
+     */
+    function autoExpand(roots) {
+        const isApp = function (node) { return !!node.file && !isFrameworkSource(node.file); };
+        const branches = [];
+        let appTotal = 0;
+        function walk(node, viewDepth, firstApp, branchDepth) {
+            const own = isApp(node);
+            if (own) { appTotal++; if (firstApp < 0) { firstApp = viewDepth; } }
+            const kids = node.children || [];
+            let hasApp = own;
+            for (const kid of kids) {
+                if (walk(kid, viewDepth + 1, firstApp, branchDepth + (kids.length > 1 ? 1 : 0))) { hasApp = true; }
+            }
+            if (kids.length) {
+                branches.push({ node: node, viewDepth: viewDepth, branchDepth: branchDepth, hasApp: hasApp,
+                    contentDepth: firstApp >= 0 ? viewDepth - firstApp : 0 });
+            }
+            return hasApp;
+        }
+        for (const root of roots) { walk(root, 0, -1, 0); }
+        for (const b of branches) {
+            const collapse = appTotal === 0
+                ? b.branchDepth >= AUTO_EXPAND_DEPTH || b.viewDepth >= MAX_AUTO_EXPAND_DEPTH
+                : !b.hasApp || b.contentDepth >= AUTO_EXPAND_DEPTH;
+            if (!collapse && shortTypeName(b.node.type) !== 'ScrollBar') { state.expanded.add(b.node.handle); }
+        }
+    }
+
     function fileLabel(file) {
         const cleaned = String(file).replace(/^ms-appx(-web)?:\\/\\/\\//i, '');
         const index = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\\\'));
