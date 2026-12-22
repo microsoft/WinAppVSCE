@@ -86,6 +86,27 @@ describe('classifyProjectRunnability', () => {
 		assert.strictEqual(classifyProjectRunnability(content), 'unknown');
 	});
 
+	it('reports unknown when a conditional OutputType follows an unconditional default', () => {
+		const content = csproj('<OutputType>Library</OutputType>'
+			+ '<OutputType Condition="\'$(MSBuildProjectName)\'==\'App\'">WinExe</OutputType>');
+		assert.strictEqual(classifyProjectRunnability(content), 'unknown');
+	});
+
+	// A Release-only Library must not cost a WinExe project its app status.
+	it('keeps an executable default when a later OutputType is conditional', () => {
+		const content = csproj('<OutputType>WinExe</OutputType>'
+			+ '<OutputType Condition="\'$(Configuration)\'==\'Release\'">Library</OutputType>');
+		assert.strictEqual(classifyProjectRunnability(content), 'app');
+	});
+
+	it('ignores an OutputType assigned inside a build target', () => {
+		const content = '<Project Sdk="Microsoft.NET.Sdk">'
+			+ '<PropertyGroup><OutputType>WinExe</OutputType></PropertyGroup>'
+			+ '<Target Name="Pack"><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Target>'
+			+ '</Project>';
+		assert.strictEqual(classifyProjectRunnability(content), 'app');
+	});
+
 	it('takes the last unconditional OutputType, as MSBuild does', () => {
 		const content = '<Project Sdk="Microsoft.NET.Sdk">'
 			+ '<PropertyGroup><OutputType>Library</OutputType></PropertyGroup>'
@@ -167,6 +188,150 @@ describe('readProjectRunnability', () => {
 	it('reports unknown for an unreadable path so discovery keeps the candidate', async () => {
 		const missing = path.join(os.tmpdir(), 'does-not-exist-runnability', 'App.csproj');
 		assert.strictEqual(await readProjectRunnability(missing), 'unknown');
+	});
+
+	// Issue #319: OutputType inherited from Directory.Build files must count.
+	async function withTree(files: Record<string, string>, run: (dir: string) => Promise<void>): Promise<void> {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runnability-tree-'));
+		try {
+			for (const [name, content] of Object.entries(files)) {
+				fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+				fs.writeFileSync(path.join(dir, name), content);
+			}
+			await run(dir);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}
+
+	const props = (body: string) => `<Project><PropertyGroup>${body}</PropertyGroup></Project>`;
+	const bare = csproj('<TargetFramework>net8.0</TargetFramework>');
+
+	it('classifies a project inheriting WinExe from Directory.Build.props as an app', async () => {
+		await withTree({
+			'Directory.Build.props': props('<OutputType>WinExe</OutputType>'),
+			'App/App.csproj': bare
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'app');
+		});
+	});
+
+	it('lets an inline OutputType override the inherited one', async () => {
+		await withTree({
+			'Directory.Build.props': props('<OutputType>WinExe</OutputType>'),
+			'Core/Core.csproj': csproj('<OutputType>Library</OutputType>')
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'Core', 'Core.csproj')), 'library');
+		});
+	});
+
+	it('still reports library when Directory.Build.props declares no OutputType', async () => {
+		await withTree({
+			'Directory.Build.props': props('<Nullable>enable</Nullable>'),
+			'Lib/Lib.csproj': bare
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'Lib', 'Lib.csproj')), 'library');
+		});
+	});
+
+	it('keeps a project visible when the inherited OutputType is conditional', async () => {
+		await withTree({
+			'Directory.Build.props': '<Project><PropertyGroup Condition="\'$(MSBuildProjectName)\'==\'App\'">'
+				+ '<OutputType>WinExe</OutputType></PropertyGroup></Project>',
+			'App/App.csproj': bare
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'unknown');
+		});
+	});
+
+	// MSBuild imports only the nearest Directory.Build.props unless it chains upward.
+	it('stops at the nearest Directory.Build.props unless it imports its parent', async () => {
+		const chain = '<Project><Import Project="$([MSBuild]::GetPathOfFileAbove(\'Directory.Build.props\', \'$(MSBuildThisFileDirectory)../\'))" /></Project>';
+		await withTree({
+			'Directory.Build.props': props('<OutputType>WinExe</OutputType>'),
+			'chained/Directory.Build.props': chain,
+			'chained/App/App.csproj': bare,
+			'isolated/Directory.Build.props': '<Project />',
+			'isolated/Lib/Lib.csproj': bare
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'chained', 'App', 'App.csproj')), 'app');
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'isolated', 'Lib', 'Lib.csproj')), 'library');
+		});
+	});
+
+	it('lets Directory.Build.targets override Directory.Build.props', async () => {
+		await withTree({
+			'Directory.Build.props': props('<OutputType>Library</OutputType>'),
+			'Directory.Build.targets': props('<OutputType>WinExe</OutputType>'),
+			'App/App.csproj': bare
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'app');
+		});
+	});
+
+	// A per-project WinExe override on top of a shared Library default.
+	it('keeps a project whose inherited WinExe override is conditional', async () => {
+		await withTree({
+			'Directory.Build.props': props('<OutputType>Library</OutputType>'
+				+ '<OutputType Condition="\'$(MSBuildProjectName)\'==\'App\'">WinExe</OutputType>'),
+			'App/App.csproj': bare
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'unknown');
+		});
+	});
+
+	// A tests/Directory.Build.props commonly sets test settings for every project below it.
+	it('treats a project inheriting test settings as a test project', async () => {
+		await withTree({
+			'Directory.Build.props': props('<OutputType>Exe</OutputType><IsTestProject>true</IsTestProject>'),
+			'Tests/Tests.csproj': bare,
+			'Shared/Directory.Build.props': '<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>'
+				+ '<ItemGroup><PackageReference Include="xunit" Version="2.9.0" /></ItemGroup></Project>',
+			'Shared/Unit/Unit.csproj': bare
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'Tests', 'Tests.csproj')), 'test');
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'Shared', 'Unit', 'Unit.csproj')), 'test');
+		});
+	});
+
+	it('lets a project opt out of inherited IsTestProject', async () => {
+		await withTree({
+			'Directory.Build.props': props('<IsTestProject>true</IsTestProject>'),
+			'App/App.csproj': csproj('<OutputType>WinExe</OutputType><IsTestProject>false</IsTestProject>')
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'app');
+		});
+	});
+
+	it('ignores Directory.Build.targets when the project opts out or redirects it', async () => {
+		await withTree({
+			'Directory.Build.targets': props('<OutputType>Library</OutputType>'),
+			'OptOut/OptOut.csproj': csproj('<OutputType>WinExe</OutputType><ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>'),
+			'Custom/Custom.csproj': csproj('<OutputType>WinExe</OutputType><DirectoryBuildTargetsPath>build/x.targets</DirectoryBuildTargetsPath>')
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'OptOut', 'OptOut.csproj')), 'app');
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'Custom', 'Custom.csproj')), 'app');
+		});
+	});
+
+	// MSBuild imports Directory.Build.targets after the project body.
+	it('lets Directory.Build.targets override an inline OutputType', async () => {
+		await withTree({
+			'Directory.Build.targets': props('<OutputType>WinExe</OutputType>'),
+			'App/App.csproj': csproj('<OutputType>Library</OutputType>')
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'App', 'App.csproj')), 'app');
+		});
+	});
+
+	it('does not let an inherited WinExe override a test project', async () => {
+		await withTree({
+			'Directory.Build.props': props('<OutputType>WinExe</OutputType>'),
+			'Directory.Build.targets': props('<OutputType>WinExe</OutputType>'),
+			'Tests/Tests.csproj': csproj('<IsTestProject>true</IsTestProject>')
+		}, async dir => {
+			assert.strictEqual(await readProjectRunnability(path.join(dir, 'Tests', 'Tests.csproj')), 'test');
+		});
 	});
 });
 
