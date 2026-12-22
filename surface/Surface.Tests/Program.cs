@@ -847,6 +847,93 @@ namespace Surface.Tests
             Eq("custom UserControl root -> UserControl", Pres + "UserControl", CleanRoot(Doc("", root: "f:CustomUserControl")).Name.ToString());
             Eq("framework root untouched", Pres + "UserControl", CleanRoot(Doc("", root: "UserControl")).Name.ToString());
             Eq("unresolvable custom root untouched", "{using:Bad}Nowhere", CleanRoot(Doc("", root: "bad:Nowhere")).Name.ToString());
+
+            // Unloaded assembly (unbuilt or arch mismatch): resolve custom root base from Roslyn source model.
+            var galleryModel = SampleTypeModel.FromSources(
+                "namespace Gallery.Pages {\n" +
+                "  public abstract partial class ItemsPageBase : Page, System.ComponentModel.INotifyPropertyChanged {\n" +
+                "    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;\n" +
+                "    public string? CustomHeader { get; set; }\n" +
+                "  }\n" +
+                "  public class GrandBase : Microsoft.UI.Xaml.Controls.UserControl { }\n" +
+                "  public class SubControlBase : GrandBase { }\n" +
+                "  public class NonVisualBase { }\n" +
+                "  public class PlainDerived : NonVisualBase { }\n" +
+                "}\n");
+            var unloaded = CleanRoot(
+                Doc("<gp:ItemsPageBase.Resources><SolidColorBrush x:Key=\"B\" Color=\"Red\" /></gp:ItemsPageBase.Resources><Grid />",
+                    root: "gp:ItemsPageBase",
+                    rootAttrs: "xmlns:gp=\"using:Gallery.Pages\" x:Class=\"Gallery.Pages.AllControlsPage\" " +
+                               "CustomHeader=\"All\" Width=\"300\" Grid.Row=\"1\" NavigationCacheMode=\"Enabled\" gp:ItemsPageBase.Tag=\"z\""),
+                types: galleryModel);
+            Eq("unloaded custom root -> Page via source model", Pres + "Page", unloaded.Name.ToString());
+            Check("unloaded root property element rewritten to Page.Resources",
+                unloaded.Elements(Pres + "Page.Resources").Any(),
+                string.Join(",", unloaded.Elements().Select(e => e.Name.LocalName)));
+            Check("unloaded custom-only root property dropped", unloaded.Attribute("CustomHeader") is null);
+            Eq("unloaded root keeps framework Width", "300", Attr(unloaded, "Width"));
+            Eq("unloaded root keeps Page NavigationCacheMode", "Enabled", Attr(unloaded, "NavigationCacheMode"));
+            Eq("unloaded root keeps attached Grid.Row", "1", Attr(unloaded, "Grid.Row"));
+            Check("unloaded root drops custom-ns attribute",
+                !unloaded.Attributes().Any(a => a.Name.NamespaceName == "using:Gallery.Pages"));
+
+            var multiHop = CleanRoot(
+                Doc("<Grid />", root: "gp:SubControlBase", rootAttrs: "xmlns:gp=\"using:Gallery.Pages\""),
+                types: galleryModel);
+            Eq("multi-hop unloaded custom root -> UserControl via source model", Pres + "UserControl", multiHop.Name.ToString());
+
+            var nonVisual = CleanRoot(
+                Doc("", root: "gp:PlainDerived", rootAttrs: "xmlns:gp=\"using:Gallery.Pages\""),
+                types: galleryModel);
+            Eq("non-WinUI source root stays untouched", "{using:Gallery.Pages}PlainDerived", nonVisual.Name.ToString());
+
+            var stillUnknown = CleanRoot(Doc("", root: "bad:Nowhere"), types: galleryModel);
+            Eq("unknown custom root stays untouched even with source model", "{using:Bad}Nowhere", stillUnknown.Name.ToString());
+
+            Check("HasPrefixedRoot: prefixed custom root", XamlCleaner.HasPrefixedRoot("<?xml version=\"1.0\"?><!-- c --><local:ItemsPageBase />"));
+            Check("HasPrefixedRoot: framework root", !XamlCleaner.HasPrefixedRoot("<!-- <local:Comment /> --><Page xmlns=\"" + PresNs + "\"/>"));
+
+            // Inline App.xaml fallback strips MergedDictionaries, custom elements, and custom-TargetType styles,
+            // while preserving primitive keys, framework styles, and ThemeDictionaries.
+            var appDict = XElement.Parse(
+                "<ResourceDictionary xmlns=\"" + PresNs + "\" xmlns:x=\"" + XNs + "\" xmlns:local=\"using:Gallery\">" +
+                "<ResourceDictionary.MergedDictionaries>" +
+                "  <ResourceDictionary Source=\"ms-appx:///Styles/Grid.xaml\"/>" +
+                "  <local:ItemTemplates/>" +
+                "</ResourceDictionary.MergedDictionaries>" +
+                "<ResourceDictionary.ThemeDictionaries>" +
+                "  <ResourceDictionary x:Key=\"Light\">" +
+                "    <SolidColorBrush x:Key=\"Accent\" Color=\"Blue\"/>" +
+                "    <local:CustomThemeBrush x:Key=\"Bad\"/>" +
+                "  </ResourceDictionary>" +
+                "</ResourceDictionary.ThemeDictionaries>" +
+                "<x:Double x:Key=\"Breakpoint640Plus\">640</x:Double>" +
+                "<local:MyConverter x:Key=\"Conv\"/>" +
+                "<Style x:Key=\"CustomStyle\" TargetType=\"local:MyControl\"/>" +
+                "<Style x:Key=\"BtnStyle\" TargetType=\"Button\"/>" +
+                "</ResourceDictionary>");
+            var inlineFallback = XamlCleaner.BuildInlineAppResourcesFallback(appDict);
+            Check("inline App.xaml fallback non-null", inlineFallback is not null);
+            Check("inline fallback strips MergedDictionaries",
+                inlineFallback!.Element(Pres + "ResourceDictionary.MergedDictionaries") is null);
+            Check("inline fallback strips custom element",
+                !inlineFallback.Descendants().Any(e => e.Name.NamespaceName == "using:Gallery"));
+            Check("inline fallback strips custom TargetType style",
+                !inlineFallback.Elements(Pres + "Style").Any(e => (string?)e.Attribute(X + "Key") == "CustomStyle"));
+            Check("inline fallback keeps framework Style",
+                inlineFallback.Elements(Pres + "Style").Any(e => (string?)e.Attribute(X + "Key") == "BtnStyle"));
+            Check("inline fallback keeps x:Double primitive",
+                inlineFallback.Elements(X + "Double").Any(e => (string?)e.Attribute(X + "Key") == "Breakpoint640Plus"));
+            Check("inline fallback keeps ThemeDictionaries framework entry",
+                inlineFallback.Descendants(Pres + "SolidColorBrush").Any(e => (string?)e.Attribute(X + "Key") == "Accent"));
+
+            var onlyMerged = XElement.Parse(
+                "<ResourceDictionary xmlns=\"" + PresNs + "\" xmlns:local=\"using:Gallery\">" +
+                "<ResourceDictionary.MergedDictionaries><local:ItemTemplates/></ResourceDictionary.MergedDictionaries>" +
+                "<local:MyConverter/>" +
+                "</ResourceDictionary>");
+            Check("inline fallback returns null when nothing remains",
+                XamlCleaner.BuildInlineAppResourcesFallback(onlyMerged) is null);
         }
 
         // ------------------------------------------------------------ R2

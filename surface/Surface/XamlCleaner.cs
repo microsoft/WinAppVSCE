@@ -264,7 +264,7 @@ internal static class XamlCleaner
             // with "type not found". Rewrite the root to its first public, concrete, default-constructible
             // WinUI base type (Page/UserControl/Control/…) so the markup loads AS that base — the
             // documented VS design-time behavior. Concrete FRAMEWORK roots (the common case) are untouched.
-            TryRebaseNonConstructibleRoot(root);
+            TryRebaseNonConstructibleRoot(root, sampleTypes);
 
             // Rule 3a (BB-071): x:Uid gets its strings from the project's .resw at runtime; apply them before Rule 3 drops it.
             if (uidStrings is not null)
@@ -1423,23 +1423,162 @@ internal static class XamlCleaner
         => ResolveType(el.Name.NamespaceName, el.Name.LocalName);
 
     /// <summary>
+    /// True when <paramref name="rawXaml"/>'s root element tag has a namespace prefix (e.g.
+    /// <c>&lt;local:ItemsPageBase …&gt;</c>), signalling that <see cref="TryRebaseNonConstructibleRoot"/>
+    /// may need <see cref="SampleTypeModel"/> even when sample data is disabled.
+    /// </summary>
+    internal static bool HasPrefixedRoot(string rawXaml)
+    {
+        if (string.IsNullOrWhiteSpace(rawXaml))
+        {
+            return false;
+        }
+        var stripped = Regex.Replace(rawXaml, @"<!--.*?-->|<\?.*?\?>", " ", RegexOptions.Singleline);
+        var m = Regex.Match(stripped, @"<\s*(?<tag>[\w.-]+(?::[\w.-]+)?)[\s/>]");
+        return m.Success && m.Groups["tag"].Value.Contains(':');
+    }
+
+    /// <summary>
+    /// Builds a fallback <c>&lt;ResourceDictionary&gt;</c> containing only the inline resources and
+    /// <c>ThemeDictionaries</c> from <paramref name="dictElem"/> (stripping <c>MergedDictionaries</c>,
+    /// custom-xmlns entries, and styles targeting custom-xmlns types). Used when full <c>App.xaml</c>
+    /// load fails (e.g. unresolvable custom dictionary when the user DLL didn't load) so primitive keys
+    /// and theme brushes still resolve. Returns null when nothing remains to load.
+    /// </summary>
+    internal static XElement? BuildInlineAppResourcesFallback(XElement dictElem)
+    {
+        var clone = new XElement(dictElem);
+        clone.Element(Pres + "ResourceDictionary.MergedDictionaries")?.Remove();
+
+        static bool IsCustomNs(string ns) =>
+            ns.StartsWith("using:", StringComparison.Ordinal) ||
+            ns.StartsWith("clr-namespace:", StringComparison.Ordinal);
+
+        static bool HasCustomTargetType(XElement el)
+        {
+            var target = el.Attribute("TargetType")?.Value?.Trim();
+            if (string.IsNullOrEmpty(target))
+            {
+                return false;
+            }
+            int colon = target.IndexOf(':');
+            if (colon <= 0)
+            {
+                return false;
+            }
+            var ns = el.GetNamespaceOfPrefix(target[..colon]);
+            return ns is not null && IsCustomNs(ns.NamespaceName);
+        }
+
+        static void StripCustomEntries(XElement container)
+        {
+            foreach (var child in container.Elements().ToList())
+            {
+                if (child.Name == Pres + "ResourceDictionary.ThemeDictionaries")
+                {
+                    foreach (var themeDict in child.Elements().ToList())
+                    {
+                        StripCustomEntries(themeDict);
+                        if (!themeDict.Elements().Any())
+                        {
+                            themeDict.Remove();
+                        }
+                    }
+                    if (!child.Elements().Any())
+                    {
+                        child.Remove();
+                    }
+                    continue;
+                }
+
+                if (IsCustomNs(child.Name.NamespaceName) || HasCustomTargetType(child))
+                {
+                    child.Remove();
+                }
+            }
+        }
+
+        StripCustomEntries(clone);
+        return clone.Elements().Any() ? clone : null;
+    }
+
+    /// <summary>
+    /// Resolves a WinUI framework base type name (with an optional CLR namespace hint from Roslyn source)
+    /// to a public, concrete, default-constructible WinUI <see cref="Type"/>, or null.
+    /// </summary>
+    private static Type? ResolveConstructibleFrameworkBase(string simpleName, string? nsHint)
+    {
+        if (string.IsNullOrEmpty(simpleName))
+        {
+            return null;
+        }
+
+        foreach (var ns in WinUiClrNamespaces)
+        {
+            if (nsHint is not null &&
+                !string.Equals(ns, nsHint, StringComparison.Ordinal) &&
+                !ns.EndsWith("." + nsHint, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var t = FindClrType(ns, simpleName);
+            if (t is not null && !t.IsAbstract && t.IsPublic && HasPublicParameterlessCtor(t))
+            {
+                return t;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Rewrites the root element name to its first public, concrete, default-constructible WinUI
     /// framework base type (in the default presentation namespace) so <c>XamlReader.Load</c> can
     /// instantiate it. Fires for any <b>non-framework (custom) root</b> — not just abstract ones —
     /// because design-time markup activation resolves the ROOT against the framework, so
     /// <c>XamlReader.Load</c> cannot instantiate a custom root type even when it is concrete with a
     /// public ctor (e.g. <c>class BaseSamplePage : Page</c> / <c>abstract class ItemsPageBase : Page</c>).
+    /// When the user assembly is not loaded (unbuilt project or architecture mismatch), falls back to
+    /// <paramref name="sampleTypes"/> (Roslyn source model) to walk the base-type chain from <c>.cs</c>.
     /// The body then loads AS that base — the documented VS design-time behavior. A concrete,
     /// default-constructible <b>framework</b> root (Page/UserControl/Grid/…, the common case) is left
     /// untouched. Best-effort: any failure leaves the root unchanged.
     /// </summary>
-    private static void TryRebaseNonConstructibleRoot(XElement root)
+    private static void TryRebaseNonConstructibleRoot(XElement root, SampleTypeModel? sampleTypes = null)
     {
         try
         {
             var rootType = ResolveElementType(root);
             if (rootType is null)
             {
+                // Assembly not loaded (unbuilt or arch mismatch): resolve the WinUI base from Roslyn source.
+                if (sampleTypes is null)
+                {
+                    return;
+                }
+                var customFullName = CustomTypeFullName(root.Name.NamespaceName, root.Name.LocalName);
+                if (customFullName is null)
+                {
+                    return;
+                }
+
+                var sourceBase = sampleTypes.FindFrameworkBaseType(
+                    customFullName,
+                    ResolveConstructibleFrameworkBase,
+                    out var rootSymbol);
+                if (sourceBase is null)
+                {
+                    return;
+                }
+
+                var oldSourceRootName = root.Name;
+                root.Name = Pres + sourceBase.Name;
+                RewriteRootPropertyElements(root, oldSourceRootName, root.Name);
+                StripCustomBaseOnlyRootAttributes(
+                    root,
+                    sourceBase,
+                    local => rootSymbol is not null && SampleTypeModel.DeclaresMemberInSource(rootSymbol, local));
                 return;
             }
 
@@ -1472,7 +1611,7 @@ internal static class XamlCleaner
                 var oldRootName = root.Name;
                 root.Name = Pres + t.Name;
                 RewriteRootPropertyElements(root, oldRootName, root.Name);
-                StripCustomBaseOnlyRootAttributes(root, rootType, t);
+                StripCustomBaseOnlyRootAttributes(root, t, local => rootType.GetProperty(local) is not null);
                 return;
             }
         }
@@ -1484,14 +1623,18 @@ internal static class XamlCleaner
 
     /// <summary>
     /// After a custom root has been rebased to a framework <paramref name="baseType"/>, drops any ROOT
-    /// attribute that only made sense on the original <paramref name="originalType"/>: a
-    /// custom-namespaced (<c>using:</c>/<c>clr-namespace:</c>) attribute, or a bare property the original
-    /// type declared that the framework base does not expose. Namespace declarations, <c>x:</c>
-    /// directives, design/compat attributes, inherited framework properties (Width, Margin, …) and
-    /// attached properties (dotted, e.g. Grid.Row — they resolve independently of the root type) are all
-    /// kept. Conservative: it never removes an attribute it cannot prove is base-incompatible.
+    /// attribute that only made sense on the original type: a custom-namespaced
+    /// (<c>using:</c>/<c>clr-namespace:</c>) attribute, or a bare property the original type declared
+    /// (per <paramref name="isDeclaredOnOriginal"/>) that the framework base does not expose. Namespace
+    /// declarations, <c>x:</c> directives, design/compat attributes, inherited framework properties
+    /// (Width, Margin, …) and attached properties (dotted, e.g. Grid.Row — they resolve independently
+    /// of the root type) are all kept. Conservative: it never removes an attribute it cannot prove is
+    /// base-incompatible.
     /// </summary>
-    private static void StripCustomBaseOnlyRootAttributes(XElement root, Type originalType, Type baseType)
+    private static void StripCustomBaseOnlyRootAttributes(
+        XElement root,
+        Type baseType,
+        Func<string, bool> isDeclaredOnOriginal)
     {
         foreach (var attr in root.Attributes().ToList())
         {
@@ -1523,7 +1666,7 @@ internal static class XamlCleaner
             {
                 continue;
             }
-            if (baseType.GetProperty(local) is null && originalType.GetProperty(local) is not null)
+            if (baseType.GetProperty(local) is null && isDeclaredOnOriginal(local))
             {
                 attr.Remove();
             }

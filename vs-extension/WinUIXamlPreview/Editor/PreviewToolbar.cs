@@ -121,8 +121,9 @@ namespace WinUIXamlPreview.Editor
             var buttons = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right,
+                HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(4, 0, 0, 0),
             };
 
             var modeSwitch = BuildModeSwitch();
@@ -172,16 +173,16 @@ namespace WinUIXamlPreview.Editor
             {
                 Text = "WinUI Preview",
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8, 0, 0, 0),
+                Margin = new Thickness(8, 0, 6, 0),
                 FontSize = 12,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
             title.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
             AutomationProperties.SetAutomationId(title, "PreviewMarginTitle");
 
-            DockPanel.SetDock(buttons, Dock.Right);
-            bar.Children.Add(buttons); // right-docked first so the title fills the remainder
+            DockPanel.SetDock(title, Dock.Left);
             bar.Children.Add(title);
+            bar.Children.Add(buttons);
 
             _toolbarBar = bar;
             _toolbarButtons = buttons;

@@ -188,6 +188,74 @@ internal static partial class Program
                     Check(code + ": logged '" + needle + "'", await s.WaitLog(l => l.Contains(needle), TimeSpan.FromSeconds(5)), needle);
                 }
             }
+
+            // BEH-A9: when the user assembly fails to load (e.g. architecture mismatch), loose .xbf files must
+            // STILL be staged so framework-only App.xaml Source dictionaries and inline keys resolve, AND a
+            // custom-base-class root (<local:ItemsPageBase>) must still rebase from Roslyn source and render.
+            if (s_behUserDll != null)
+            {
+                Console.WriteLine("-- BEH-A9 unloadable DLL -> .xbf staging + inline App.xaml + source-rebased custom root");
+                var badBin = Path.Combine(dir, "bad-bin");
+                Directory.CreateDirectory(badBin);
+                var badDll = Path.Combine(badBin, Path.GetFileName(s_behUserDll));
+                File.WriteAllText(badDll, "not-a-valid-pe");
+
+                var srcDir = Path.GetDirectoryName(s_behUserDll)!;
+                var asmName = Path.GetFileNameWithoutExtension(s_behUserDll);
+                var srcLibTree = Path.Combine(srcDir, asmName);
+                if (Directory.Exists(srcLibTree))
+                {
+                    foreach (var srcFile in Directory.EnumerateFiles(srcLibTree, "*", SearchOption.AllDirectories))
+                    {
+                        var rel = srcFile.Substring(srcLibTree.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        var dst = Path.Combine(badBin, asmName, rel);
+                        Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+                        File.Copy(srcFile, dst, overwrite: true);
+                    }
+                }
+
+                var projDir = Path.Combine(dir, "proj");
+                Directory.CreateDirectory(projDir);
+                File.WriteAllText(Path.Combine(projDir, "GalleryProbe.csproj"), "<Project><PropertyGroup><UseWinUI>true</UseWinUI></PropertyGroup></Project>");
+                File.WriteAllText(Path.Combine(projDir, "ItemsPageBase.cs"),
+                    "namespace GalleryProbe.Pages;\n" +
+                    "public abstract partial class ItemsPageBase : Microsoft.UI.Xaml.Controls.Page { public string? CustomTitle { get; set; } }\n");
+                var pagePath = Path.Combine(projDir, "AllControlsPage.xaml");
+                var customRootXaml =
+                    "<gp:ItemsPageBase xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
+                    "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" " +
+                    "xmlns:gp=\"using:GalleryProbe.Pages\" x:Class=\"GalleryProbe.Pages.AllControlsPage\" CustomTitle=\"All\">" +
+                    "<gp:ItemsPageBase.Resources><SolidColorBrush x:Key=\"LocalBrush\" Color=\"Navy\"/></gp:ItemsPageBase.Resources>" +
+                    "<TextBlock Text=\"ok\" Style=\"{StaticResource FixtureHeaderStyle}\" Width=\"{StaticResource InlineFallbackWidth}\" Foreground=\"{StaticResource LocalBrush}\"/>" +
+                    "</gp:ItemsPageBase>";
+                File.WriteAllText(pagePath, customRootXaml);
+
+                var appPath = Path.Combine(projDir, "App.xaml");
+                File.WriteAllText(appPath,
+                    "<Application xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
+                    "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" xmlns:gp=\"using:GalleryProbe.Pages\">" +
+                    "<Application.Resources><ResourceDictionary>" +
+                    "<ResourceDictionary.MergedDictionaries>" +
+                    "  <ResourceDictionary Source=\"/TestFixtureApp/Themes/Styles.xaml\"/>" +
+                    "  <gp:ItemTemplates/>" +
+                    "</ResourceDictionary.MergedDictionaries>" +
+                    "<x:Double x:Key=\"InlineFallbackWidth\">240</x:Double>" +
+                    "</ResourceDictionary></Application.Resources></Application>");
+
+                using var s = await Open(s_behSurface, badDll, appPath);
+                s.Client.SampleData = false;
+                s.Client.DocumentPathSource = () => pagePath;
+                var f = await s.NextFrame(() => s.Client.LoadXaml(customRootXaml, 400, 300, 1.0), TimeSpan.FromSeconds(30));
+                Check("BEH-A9 unloadable DLL + custom root renders", f != null, string.Join("; ", s.TakeErrors()));
+                Check("BEH-A9 provider load failure logged",
+                    await s.WaitLog(l => l.Contains("WARNING: failed to load user provider"), TimeSpan.FromSeconds(5)));
+                Check("BEH-A9 fallback Source dictionary merged despite provider failure",
+                    await s.WaitLog(l => l.Contains("Merged app dictionary (fallback): ms-appx:///TestFixtureApp/Themes/Styles.xaml"), TimeSpan.FromSeconds(5)));
+                Check("BEH-A9 inline App.xaml resource merged in fallback",
+                    await s.WaitLog(l => l.Contains("Merged inline App.xaml resources (fallback)"), TimeSpan.FromSeconds(5)));
+                Check("BEH-A9 zero missing resource keys", f?.MissingKeys == null || f.MissingKeys.Count == 0,
+                    f?.MissingKeys == null ? "" : string.Join(",", f.MissingKeys));
+            }
         }
         finally
         {

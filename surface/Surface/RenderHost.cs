@@ -481,7 +481,11 @@ internal sealed class RenderHost
             // WinUI types this host lacks (newer WinAppSDK), found one Load failure at a time.
             HashSet<string>? missingFramework = null;
             // Bounded wait: a cold project parse that runs long finishes in the background for the next render.
-            var sampleTypes = SampleData ? SampleTypeModel.ForDocument(DocumentPath, TimeSpan.FromSeconds(3)) : null;
+            // Also fetch when the root has a prefix (e.g. <local:ItemsPageBase>) so Rule 1b can rebase custom
+            // roots from source even when SampleData is off and the user assembly isn't loaded.
+            var sampleTypes = SampleData || XamlCleaner.HasPrefixedRoot(rawXaml)
+                ? SampleTypeModel.ForDocument(DocumentPath, TimeSpan.FromSeconds(3))
+                : null;
             const int maxSafetyNetRetries = 5;
             // d: values (d:Text, d:Background, …) apply with Sample data on; dropped once if the page won't load with them.
             var designValues = SampleData;

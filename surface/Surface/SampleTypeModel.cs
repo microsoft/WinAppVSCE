@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -137,6 +138,137 @@ internal sealed class SampleTypeModel
 
         _typeCache[fullName] = found;
         return found;
+    }
+
+    /// <summary>
+    /// Walks the source base-type chain of <paramref name="fullName"/> and returns the first base type
+    /// accepted by <paramref name="resolveFrameworkBase"/> (e.g. <c>ItemsPageBase</c> -&gt; <c>Page</c>).
+    /// Handles multi-hop user base classes, qualified names (<c>Microsoft.UI.Xaml.Controls.Page</c>), and
+    /// code-behind partials whose base class is declared only in a sibling <c>.xaml</c> root.
+    /// </summary>
+    internal Type? FindFrameworkBaseType(
+        string fullName,
+        Func<string, string?, Type?> resolveFrameworkBase,
+        out INamedTypeSymbol? rootSymbol)
+    {
+        rootSymbol = FindType(fullName);
+        if (rootSymbol is null)
+        {
+            return null;
+        }
+
+        var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var cur = rootSymbol;
+        for (int depth = 0; depth < 16 && cur is not null && visited.Add(cur); depth++)
+        {
+            var next = cur.BaseType;
+            if (next is null || next.SpecialType == SpecialType.System_Object)
+            {
+                // Code-behind partial (Foo.xaml.cs) with no base list in C#: inspect sibling Foo.xaml's root.
+                var xamlBase = FindSiblingXamlBaseRoot(cur);
+                if (xamlBase is null)
+                {
+                    return null;
+                }
+                if (xamlBase.Value.IsFramework)
+                {
+                    return resolveFrameworkBase(xamlBase.Value.LocalName, null);
+                }
+                cur = FindType(xamlBase.Value.CustomFullName!);
+                continue;
+            }
+
+            // Another source-defined user class in this project: keep walking up its base chain.
+            if (next.Kind != SymbolKind.ErrorType && next.Locations.Any(l => l.IsInSource))
+            {
+                cur = next;
+                continue;
+            }
+
+            // Unresolved (WinUI isn't in BclReferences) or metadata base: check if it names a WinUI base type.
+            // Use ToDisplayString() rather than ContainingNamespace: when `Microsoft` exists in BCL (Microsoft.Win32)
+            // but `Microsoft.UI` does not, Roslyn nests `UI.Xaml.Controls.Page` as chained ErrorTypeSymbols whose
+            // ContainingNamespace is just "Microsoft", whereas ToDisplayString() preserves the full qualifier.
+            var display = next.ToDisplayString();
+            int lastDot = display.LastIndexOf('.');
+            var nsHint = lastDot > 0 ? display[..lastDot] : null;
+            return resolveFrameworkBase(next.Name, nsHint);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// True when <paramref name="type"/> or any source base type declares a member named <paramref name="name"/>
+    /// (property, DependencyProperty backing field, event, field, or <c>[ObservableProperty]</c>).
+    /// </summary>
+    internal static bool DeclaresMemberInSource(INamedTypeSymbol type, string name)
+    {
+        for (var cur = type; cur is not null && cur.SpecialType != SpecialType.System_Object; cur = cur.BaseType)
+        {
+            if (cur.Kind == SymbolKind.ErrorType)
+            {
+                break;
+            }
+            if (!cur.GetMembers(name).IsEmpty || !cur.GetMembers(name + "Property").IsEmpty)
+            {
+                return true;
+            }
+        }
+        return MemberType(type, name) is not null;
+    }
+
+    private static (bool IsFramework, string LocalName, string? CustomFullName)? FindSiblingXamlBaseRoot(INamedTypeSymbol type)
+    {
+        foreach (var sr in type.DeclaringSyntaxReferences)
+        {
+            var path = sr.SyntaxTree.FilePath;
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".xaml.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var xamlPath = path[..^3];
+            if (!File.Exists(xamlPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                var doc = XDocument.Load(xamlPath);
+                var root = doc.Root;
+                if (root is null)
+                {
+                    continue;
+                }
+
+                var ns = root.Name.NamespaceName;
+                if (ns == "http://schemas.microsoft.com/winfx/2006/xaml/presentation" || ns.Length == 0)
+                {
+                    return (true, root.Name.LocalName, null);
+                }
+                if (ns.StartsWith("using:", StringComparison.Ordinal))
+                {
+                    return (false, root.Name.LocalName, ns["using:".Length..] + "." + root.Name.LocalName);
+                }
+                if (ns.StartsWith("clr-namespace:", StringComparison.Ordinal))
+                {
+                    var body = ns["clr-namespace:".Length..];
+                    var semi = body.IndexOf(';');
+                    var clrNs = semi >= 0 ? body[..semi] : body;
+                    if (clrNs.Length > 0)
+                    {
+                        return (false, root.Name.LocalName, clrNs + "." + root.Name.LocalName);
+                    }
+                }
+            }
+            catch
+            {
+                // best-effort sibling lookup only
+            }
+        }
+        return null;
     }
 
     /// <summary>

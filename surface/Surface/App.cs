@@ -663,6 +663,19 @@ public partial class App : Application, IXamlMetadataProvider
                     }
                 }
 
+                // Stage loose compiled XAML (.xbf) and content files even if the user assembly could not
+                // load (e.g. architecture mismatch): XBF and static assets are architecture-independent, so
+                // App.xaml's framework-only merged dictionaries (Styles/*.xaml) and images still resolve in
+                // degraded preview mode.
+                try
+                {
+                    StageLooseXamlResources(userDll);
+                }
+                catch (Exception ex)
+                {
+                    Log($"WARNING: failed to stage loose XAML resources from '{userDll}': {ex.Message}");
+                }
+
                 // LAYER 2: establish the user app's resource scope (implicit styles + {StaticResource}
                 //          targets) in Application.Current.Resources BEFORE any page is parsed, so real
                 //          pages resolve their resources. Framework defaults (XamlControlsResources) were
@@ -870,13 +883,6 @@ public partial class App : Application, IXamlMetadataProvider
             Log($"WARNING: closure provider chaining failed: {DescribeExceptionChain(ex)}. " +
                 "Referenced-assembly controls may fall back to placeholders.");
         }
-
-        // The custom control's generated InitializeComponent() loads its compiled XAML
-        // via ms-appx:///TestUserApp/FancyBadge.xaml. For an unpackaged host that URI is
-        // resolved from loose .xbf files under the process base directory. The user
-        // assembly was loaded from a different folder, so stage its loose XAML tree next
-        // to Surface.exe before any custom type is activated from runtime markup.
-        StageLooseXamlResources(userAssemblyPath);
 
         return providerType.FullName!;
     }
@@ -1137,7 +1143,11 @@ public partial class App : Application, IXamlMetadataProvider
 
     private static void StageLooseXamlResources(string userAssemblyPath)
     {
-        var dllDir = Path.GetDirectoryName(userAssemblyPath)!;
+        var dllDir = Path.GetDirectoryName(userAssemblyPath);
+        if (string.IsNullOrEmpty(dllDir) || !Directory.Exists(dllDir))
+        {
+            return;
+        }
         var asmName = Path.GetFileNameWithoutExtension(userAssemblyPath);
         SweepForeignStagedFiles(AppContext.BaseDirectory, userAssemblyPath);
         try
@@ -1522,9 +1532,73 @@ public partial class App : Application, IXamlMetadataProvider
         catch (Exception ex)
         {
             Log($"WARNING: full App.xaml resource load failed: {ex.Message}. Falling back to per-Source merge.");
-            return MergeAppMergedDictionarySources(resProp);
+            bool mergedSources = MergeAppMergedDictionarySources(resProp);
+            bool mergedInline = MergeInlineAppResourcesFallback(dictElem);
+            return mergedSources || mergedInline;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Companion to <see cref="MergeAppMergedDictionarySources"/>: recovers inline keyed resources and
+    /// <c>ThemeDictionaries</c> declared directly in <c>App.xaml</c> (e.g. primitive constants, brushes,
+    /// framework styles) after stripping <c>MergedDictionaries</c> and custom-xmlns entries. Tries all
+    /// remaining entries together first (preserving cross-references), then falls back to individual
+    /// entries so one unresolvable inline template cannot sink unrelated keys.
+    /// </summary>
+    private bool MergeInlineAppResourcesFallback(XElement dictElem)
+    {
+        var inlineDict = XamlCleaner.BuildInlineAppResourcesFallback(dictElem);
+        if (inlineDict is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (XamlReader.Load(inlineDict.ToString()) is ResourceDictionary rd)
+            {
+                Resources.MergedDictionaries.Add(rd);
+                _userDictionaries.Add(rd);
+                Log($"Merged inline App.xaml resources (fallback): {rd.Count} entry(ies), {rd.ThemeDictionaries.Count} theme dict(s).");
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"WARNING: combined inline App.xaml fallback failed ({ex.Message}); trying individual entries.");
+        }
+
+        // One inline entry (e.g. a DataTemplate with a custom child) failed: try ThemeDictionaries first,
+        // then each remaining top-level entry individually so primitive keys and brushes still merge.
+        int merged = 0;
+        var nsAttrs = inlineDict.Attributes().Where(a => a.IsNamespaceDeclaration).ToList();
+        var ordered = inlineDict.Elements()
+            .OrderBy(e => e.Name == PresentationNs + "ResourceDictionary.ThemeDictionaries" ? 0 : 1);
+        foreach (var child in ordered)
+        {
+            var single = new XElement(PresentationNs + "ResourceDictionary",
+                nsAttrs.Select(a => new XAttribute(a.Name, a.Value)),
+                new XElement(child));
+            try
+            {
+                if (XamlReader.Load(single.ToString()) is ResourceDictionary rd)
+                {
+                    Resources.MergedDictionaries.Add(rd);
+                    _userDictionaries.Add(rd);
+                    merged++;
+                }
+            }
+            catch
+            {
+                // skip individual unloadable inline resource
+            }
+        }
+        if (merged > 0)
+        {
+            Log($"Merged {merged} individual inline App.xaml resource entry(ies) (fallback).");
+        }
+        return merged > 0;
     }
 
     /// <summary>
