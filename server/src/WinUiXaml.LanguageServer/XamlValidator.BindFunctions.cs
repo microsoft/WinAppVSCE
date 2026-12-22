@@ -553,6 +553,10 @@ internal static partial class XamlValidator
         }
 
         var arg = path.Substring(s, e - s);
+        if (arg is "true" or "false")
+        {
+            return; // a Boolean literal, not a member path.
+        }
 
         // Only a plain member path is validatable. Skip literals (numbers/strings), prefixed names (x:Null / x:Static), nested markup ('{'), nested calls ('('), and anything with a ':' or quote.
         if (!(char.IsLetter(arg[0]) || arg[0] == '_'))
@@ -616,9 +620,10 @@ internal static partial class XamlValidator
             if (member is null &&
                 atRoot &&
                 typeSystem.GetBindableStaticMembers(current, accessWithin)
-                    .Any(m => string.Equals(m.Name, baseName, System.StringComparison.Ordinal)))
+                    .Any(m => string.Equals(m.Name, baseName, System.StringComparison.Ordinal) &&
+                              m is IPropertySymbol or IFieldSymbol))
             {
-                // A static member of the bind root resolves here too, like a root path ({x:Bind StaticTitle}).
+                // A static property or field of the bind root resolves here too, like a root path ({x:Bind StaticTitle})., like a root path ({x:Bind StaticTitle}).
                 if (CompletionProvider.ResolveStaticBindSegmentType(
                         typeSystem, current, seg, accessWithin) is not { } staticNext)
                 {

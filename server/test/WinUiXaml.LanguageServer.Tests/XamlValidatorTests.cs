@@ -35,6 +35,7 @@ public class XamlValidatorTests
                 public string Text { get; set; } = "";
                 public static string StaticTitle { get; } = "";
                 public static string StaticFormat(string value) => value;
+                public static bool StaticNegate(bool value) => !value;
                 public ushort Code { get; set; }
                 private string SecretText { get; } = "";
                 private char Letter { get; } = 'A';
@@ -2960,6 +2961,8 @@ public class XamlValidatorTests
     [InlineData("""Text="{x:Bind Child.MemberwiseClone()}" """, XamlValidator.InvalidBindFunctionCode)]
     [InlineData("""Text="{x:Bind Format(Child, Child)}" """, XamlValidator.InvalidBindFunctionCode)]
     [InlineData("""Text="{x:Bind local:BindStatics.Nope(Child)}" """, XamlValidator.InvalidBindFunctionCode)]
+    [InlineData("""Text="{x:Bind Format(StaticFormat)}" """, XamlValidator.UnknownBindMemberCode)]
+    [InlineData("""Text="{x:Bind Format(StaticTitle.Length)}" """, XamlValidator.InvalidBindFunctionCode)]
     public void UnknownMembers_AreErrorsThatSurviveErrorsOnly(string attribute, string code)
     {
         AssertErrorSurvivesErrorsOnly(Validate(Page(attribute)), code);
@@ -2976,6 +2979,8 @@ public class XamlValidatorTests
     [InlineData("""Text="{x:Bind local:BindStatics.ReferenceEquals(Child, Child)}" """)]
     [InlineData("""Text="{x:Bind Format(&quot;Hi!&quot;)}" """)]
     [InlineData("""Text="{x:Bind Format(&apos;Hi!&apos;)}" """)]
+    [InlineData("""IsEnabled="{x:Bind StaticNegate(true)}" """)]
+    [InlineData("""Text="{x:Bind StaticFormat(StaticTitle)}" """)]
     public void ValidFunctionCalls_AreNotReported(string attribute)
     {
         Assert.DoesNotContain(Validate(Page(attribute)), d => d.Code is
@@ -2995,7 +3000,6 @@ public class XamlValidatorTests
     [InlineData("""Text="{x:Bind StaticTitle.Contains(Text)}" """, false)]
     [InlineData("""Text="{x:Bind StaticFormat(StaticTitle)}" """, false)]
     [InlineData("""Text="{x:Bind Format(StaticTitle)}" """, false)]
-    [InlineData("""Text="{x:Bind Format(StaticTitle.Length)}" """, false)]
     [InlineData("""Text="{x:Bind Format(StaticTitle.Nope)}" """, true)]
     [InlineData("""Text="{x:Bind StaticTitle.Nope}" """, true)]
     [InlineData("""Text="{x:Bind StaticTitle.Nope.ToString()}" """, true)]
