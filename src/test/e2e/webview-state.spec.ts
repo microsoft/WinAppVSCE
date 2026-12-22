@@ -115,6 +115,15 @@ test('external updates preserve the active tab, app sub-tab and scroll position'
     expect(await panel.evaluate(el => el.scrollTop)).toBe(scrollBefore);
 });
 
+test('package type labels use the MSIX names, with Main as the default (issue #262)', async ({ page }) => {
+    await loadEditor(page);
+    await postUpdate(page, manifestData);
+    await page.click('.tab-btn[data-tab="properties"]');
+    await expect(page.locator('#pkg-type-select-trigger')).toHaveText('Main (default)');
+    await expect(page.locator('#pkg-type-select-options .custom-select-option'))
+        .toHaveText(['Main (default)', 'Framework', 'Resource', 'Modification']);
+});
+
 test('Regenerate Assets is hidden until the workspace is trusted', async ({ page }) => {
     await loadEditor(page);
     await postUpdate(page, manifestData);
