@@ -479,17 +479,30 @@ export const TREE_FRAGMENT = `    // ──────────────�
         for (const ancestor of ancestorPath(handle)) { state.expanded.add(ancestor.handle); }
 
         rebuildRows();
-        const index = indexOfHandle(handle);
-        if (index !== -1) {
-            // Grow the tree before scrolling: the browser clamps scrollTop to the height left by a filter.
-            el.treeSizer.style.height = (state.rows.length * ROW_HEIGHT) + 'px';
-            const target = el.treeSizer.offsetTop + index * ROW_HEIGHT;
-            const viewTop = el.treeViewport.scrollTop;
-            const viewBottom = viewTop + el.treeViewport.clientHeight;
-            if (target < viewTop || target + ROW_HEIGHT > viewBottom) {
-                el.treeViewport.scrollTop = Math.max(0, target - el.treeViewport.clientHeight / 2);
-            }
+        scrollRowIntoView(indexOfHandle(handle));
+        scheduleRender();
+    }
+
+    function scrollRowIntoView(index) {
+        if (index === -1) { return; }
+        // Grow the tree before scrolling: the browser clamps scrollTop to the height left by a filter.
+        el.treeSizer.style.height = (state.rows.length * ROW_HEIGHT) + 'px';
+        const target = el.treeSizer.offsetTop + index * ROW_HEIGHT;
+        const viewTop = el.treeViewport.scrollTop;
+        const viewBottom = viewTop + el.treeViewport.clientHeight;
+        if (target < viewTop || target + ROW_HEIGHT > viewBottom) {
+            el.treeViewport.scrollTop = Math.max(0, target - el.treeViewport.clientHeight / 2);
         }
+    }
+
+    /** A deep match sits below its ancestors, so a new filter scrolls to the first one, once it is loaded. */
+    function seekFirstFilterMatch() {
+        const needle = state.filter.trim().toLowerCase();
+        if (!state.seekFilterMatch || !needle) { return; }
+        const index = state.rows.findIndex(function (row) { return nodeMatches(row.node, needle); });
+        if (index === -1) { return; }
+        state.seekFilterMatch = false;
+        scrollRowIntoView(index);
         scheduleRender();
     }
 

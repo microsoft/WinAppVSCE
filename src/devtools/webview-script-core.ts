@@ -95,6 +95,8 @@ export const CORE_FRAGMENT = `
         treeHeight: undefined,
         /** Tree width side by side, once the user drags the sash. */
         treeWidth: undefined,
+        /** A new filter's first match has yet to be scrolled to. */
+        seekFilterMatch: false,
         /** Free-text filter over property name, value and authored markup. */
         propFilter: '',
         /** Handle the breadcrumb expansion belongs to, and whether it is open. */

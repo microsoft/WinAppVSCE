@@ -164,6 +164,27 @@ test('a passing notice does not clear an error that replaced it', async t => {
     assert.equal(h.doc.getElementById('status')!.textContent?.includes('Could not read the tree.'), true);
 });
 
+test('a filter scrolls its first match into view, also when the match only arrives with the deeper levels', async t => {
+    const node = (handle: string, children: unknown[] = []) => ({ handle, type: 'Grid', name: handle, childCount: children.length, children });
+    let deep = node('DeepTarget');
+    for (let i = 30; i > 0; i--) { deep = node('n' + i, [deep]); }
+    const h = loadPanel();
+    t.after(() => h.dom.window.close());
+    const viewport = h.doc.getElementById('tree-viewport')!;
+    Object.defineProperty(viewport, 'clientHeight', { value: 200 });
+    // The first read stops short of the match, as a deep app's tree does at its depth limit.
+    await h.sendAndFlush({ type: 'tree', tree: { nodes: [node('n1', [])], authored: false } } as unknown as ExtensionToWebviewMessage);
+    const filter = h.doc.getElementById('filter') as HTMLInputElement;
+    filter.value = 'DeepTarget';
+    filter.dispatchEvent(new h.dom.window.Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 250));
+    assert.equal(viewport.scrollTop, 0, 'nothing to scroll to yet');
+    await h.sendAndFlush({ type: 'tree', tree: { nodes: [deep], authored: false } } as unknown as ExtensionToWebviewMessage);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.ok(viewport.scrollTop > 0, `scrolled down to the match (scrollTop ${viewport.scrollTop})`);
+    assert.ok(h.doc.querySelector('.tree-row[data-handle="DeepTarget"]'), 'the matching row is rendered');
+});
+
 test('a property with nothing to edit or explain gets no chevron, and clicking it opens no empty card', async t => {
     const h = loadPanel();
     t.after(() => h.dom.window.close());

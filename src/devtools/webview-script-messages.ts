@@ -123,6 +123,8 @@ export const MESSAGES_FRAGMENT = `
                 }
                 rebuildRows();
                 if (modeChanged && state.selected) { revealHandle(state.selected); }
+                // The levels a filter asked for may hold the match it is waiting to show.
+                seekFirstFilterMatch();
                 requestFullTreeIfFiltering();
                 for (const handle of state.expanded) {
                     const node = nodeForHandle(handle);

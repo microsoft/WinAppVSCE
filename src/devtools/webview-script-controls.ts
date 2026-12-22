@@ -153,12 +153,14 @@ export const CONTROLS_FRAGMENT = `
         clearTimeout(filterTimer);
         filterTimer = setTimeout(function () {
             state.filter = el.filter.value;
+            state.seekFilterMatch = !!state.filter.trim();
             persist();
             requestFullTreeIfFiltering();
             rebuildRows();
             el.treeViewport.scrollTop = 0;
             // A cleared filter puts the selection back under collapsed ancestors; open them, as the window does.
             if (!state.filter.trim() && state.selected && nodeForHandle(state.selected)) { revealHandle(state.selected); }
+            seekFirstFilterMatch();
             scheduleRender();
             // Off-screen rows have stale or no captions, and a filter must see current text.
             refreshLiveCaptions();
