@@ -194,28 +194,35 @@ export function isProcessRunning(processId: number): boolean {
 
 /**
  * Drives the fixture app, including its DevTools toolbar, through UI Automation as a user clicking would.
- * Tries every app window, brought to the front as a user would see it, retrying while the toolbar is rebuilt.
+ * Tries every app window, and opens the toolbar when it is collapsed, as it is on a machine that never pinned it.
  */
 export async function invokeInApp(automationId: string, action?: string, timeoutMs = 30_000): Promise<void> {
     const ui = (...args: string[]) => spawnSync(cliPath(), ['ui', ...args], { encoding: 'utf-8', timeout: 60_000 });
+    const toolbarControl = automationId.startsWith('DevTools') && automationId !== 'DevToolsToolbarExpand';
     const deadline = Date.now() + timeoutMs;
     let last = '';
-    let windows: { hwnd: number; width?: number; height?: number }[] = [];
+    let windows: { hwnd: number }[] = [];
     let attempt = 0;
     do {
         try { windows = JSON.parse(ui('list-windows', '-a', 'SmokeFixture', '--json').stdout || '[]'); } catch { windows = []; }
         for (const { hwnd } of windows) {
             if (attempt > 0) { ui('focus', '-w', String(hwnd)); }
-            const result = ui('invoke', automationId, '-w', String(hwnd), ...(action ? ['--action', action] : []));
+            const invoke = () => ui('invoke', automationId, '-w', String(hwnd), ...(action ? ['--action', action] : []));
+            let result = invoke();
+            // Opened through UI Automation, the toolbar stays open for the commands after it (winappCli#1477).
+            if (result.status !== 0 && toolbarControl && ui('invoke', 'DevToolsToolbarExpand', '-w', String(hwnd)).status === 0) {
+                result = invoke();
+            }
             if (result.status === 0) { return; }
             last = (result.stdout ?? '') + (result.stderr ?? '');
         }
         attempt++;
         await new Promise(resolve => setTimeout(resolve, 1_000));
     } while (Date.now() < deadline);
-    const trees = windows.map(({ hwnd }) => ui('inspect', '-w', String(hwnd)).stdout.split('\n').slice(0, 60).join('\n'));
+    // A plain inspect leaves the DevTools toolbar out on purpose; DevToolsOverlay lists it.
+    const toolbars = windows.map(({ hwnd }) => ui('inspect', 'DevToolsOverlay', '-w', String(hwnd), '-i').stdout.trim());
     throw new Error(`ui invoke ${automationId} failed in every SmokeFixture window: ${last}\nOverlay state: ${JSON.stringify(readOverlayState())}`
-        + `\nWindows: ${JSON.stringify(windows)}\n${trees.join('\n---\n')}`);
+        + `\nWindows: ${JSON.stringify(windows)}\n${toolbars.join('\n---\n')}`);
 }
 
 /** Removes the fixture's development registration, which a run with unregister-on-exit off leaves behind. */

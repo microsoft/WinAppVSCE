@@ -1,10 +1,11 @@
 /**
  * E2E: a `devTools: "headless"` launch draws nothing in the app and opens no panel, as in the CLI.
- * Opened by hand, the panel explains what headless turns off until the toolbar is shown.
+ * VS Code is still the app's inspector, so the toolbar (once shown) opens the panel, which explains headless.
  */
 
 import { test, expect } from '@playwright/test';
 import { spawnSync } from 'child_process';
+import * as path from 'path';
 import {
     launchVSCode,
     getWebviewFrameWaitingFor,
@@ -18,6 +19,7 @@ import {
     createDevToolsWorkspace,
     cliSupportsDevTools,
     readOverlayState,
+    invokeInApp,
 } from './devtools-fixture';
 import { RUN_EXIT_GRACE_MS } from '../../process-tree';
 
@@ -66,4 +68,18 @@ test('a headless launch opens no panel; opened, it explains what is off until th
     await expect.poll(() => readOverlayState()?.toolbarVisible, { timeout: 30_000 }).toBe(true);
     await expect(notice).toBeHidden({ timeout: 30_000 });
     await expect(frame.locator('#btn-pick')).toBeEnabled();
+});
+
+test('after a headless launch, the toolbar\'s Open DevTools opens the panel in VS Code @winui-app', async () => {
+    test.setTimeout(120_000);
+    if (launchFailure) { test.skip(true, `DevTools E2E skipped: ${launchFailure}`); }
+    const tab = ctx!.page.locator('.tabs-container .tab', { hasText: 'WinUI DevTools' });
+    await tab.hover();
+    await tab.locator('.tab-actions .action-label').first().click();
+    await expect(tab).toHaveCount(0, { timeout: 30_000 });
+    await invokeInApp('DevToolsToolbarOpenWindow');
+    await expect(tab).toHaveCount(1, { timeout: 60_000 });
+    const result = spawnSync(path.resolve(__dirname, '..', '..', '..', 'bin', process.arch === 'arm64' ? 'win-arm64' : 'win-x64', 'winapp.exe'),
+        ['devtools', 'call', 'Window.getState', '-a', 'SmokeFixture', '--json'], { encoding: 'utf-8', timeout: 60_000 });
+    expect(JSON.parse(result.stdout).result?.open ?? JSON.parse(result.stdout).open).toBe(false);
 });
