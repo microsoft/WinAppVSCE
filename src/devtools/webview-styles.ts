@@ -247,8 +247,8 @@ body { display: flex; flex-direction: column; }
 }
 
 /* The tree pane is a fixed column that may shrink to its floor but never below, or type names
-   truncate. The props pane may reach zero, which keeps the flex row from overflowing the panel
-   and clipping its own content. */
+   truncate. Properties keeps room for its values; in a panel too narrow for both, it takes what the
+   tree's floor leaves, so the row never overflows and clips its own content. */
 #tree-pane {
     flex: 0 1 var(--tree-width);
     min-width: var(--tree-width-min);
@@ -256,7 +256,7 @@ body { display: flex; flex-direction: column; }
 
 #props-pane {
     flex: 1 1 0;
-    min-width: 0;
+    min-width: min(360px, calc(100% - var(--tree-width-min) - 4px));
     border: 1px solid var(--vscode-panel-border);
     border-right: none;
     border-bottom: none;
@@ -296,6 +296,7 @@ body { display: flex; flex-direction: column; }
     }
     #props-pane {
         flex: 1 1 auto;
+        min-width: 0;
         min-height: 160px;
         border-right: 1px solid var(--vscode-panel-border);
         border-radius: 8px 8px 0 0;

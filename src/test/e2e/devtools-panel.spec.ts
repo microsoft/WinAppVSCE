@@ -934,6 +934,20 @@ test('the tree header counts the whole tree, and a filter Just my XAML empties s
     await frame.locator('#filter').fill('');
 });
 
+test('a tree width saved in a wider panel never squeezes the properties out @winui-app', async () => {
+    test.setTimeout(120_000);
+    const frame = await devToolsFrame();
+    const { props, width } = await frame.locator('body').evaluate(() => {
+        const split = document.querySelector('.split') as HTMLElement;
+        split.style.setProperty('--tree-width', '2000px');
+        const result = { props: (document.getElementById('props-pane') as HTMLElement).getBoundingClientRect().width, width: split.clientWidth };
+        split.style.removeProperty('--tree-width');
+        return result;
+    });
+    // 360px for values, unless the panel is too narrow for that beside the tree's 300px floor and the divider.
+    expect(props).toBeGreaterThanOrEqual(Math.min(360, width - 304) - 1);
+});
+
 test('a narrow tree keeps element names readable before file locations @winui-app', async () => {
     test.setTimeout(120_000);
     const frame = await devToolsFrame();
