@@ -5,7 +5,8 @@
 export function getCapabilitiesScript(): string {
     return `
         // ─── Capability toggles ─────────────────────────────
-        document.querySelectorAll('.cap-item input[type="checkbox"]').forEach(cb => {
+        document.querySelectorAll('input[data-capability]').forEach(cb => {
+            wireCapabilityDescription(cb);
             cb.addEventListener('change', () => {
                 const cap = cb.getAttribute('data-capability');
                 if (cb.checked) {
@@ -17,87 +18,89 @@ export function getCapabilitiesScript(): string {
         });
 
         // Custom capability
+        const customCapInput = document.getElementById('custom-cap-input');
+        const customCapGroup = customCapInput.closest('.custom-cap-add');
+        // Validate format: company.capabilityname_publisherId (13-char base32)
+        const customCapRegex = /^[a-zA-Z0-9]+(\\.[a-zA-Z0-9]+)+_[a-z0-9]{13}$/;
         document.getElementById('add-custom-cap').addEventListener('click', () => {
-            const input = document.getElementById('custom-cap-input');
-            const errorEl = document.getElementById('custom-cap-error');
-            const cap = input.value.trim();
-            if (!cap) {
-                errorEl.textContent = 'Custom capability name is required.';
-                errorEl.style.display = 'block';
-                return;
-            }
-            // Validate format: company.capabilityname_publisherId (13-char base32)
-            const customCapRegex = /^[a-zA-Z0-9]+(\\.[a-zA-Z0-9]+)+_[a-z0-9]{13}$/;
+            const cap = customCapInput.value.trim();
             if (!customCapRegex.test(cap)) {
-                errorEl.textContent = 'Custom capability must follow the format company.capabilityname_publisherId (e.g. Contoso.Devices.SerialCommunication_0wer1ey63g7b4).';
-                errorEl.style.display = 'block';
+                setGroupValidation(customCapGroup, 'error', cap
+                    ? 'Custom capability must follow the format company.capabilityname_publisherId (e.g. Contoso.Devices.SerialCommunication_0wer1ey63g7b4).'
+                    : 'Custom capability name is required.');
+                customCapInput.focus();
                 return;
             }
-            errorEl.style.display = 'none';
+            setGroupValidation(customCapGroup);
             vscode.postMessage({ type: 'addCapability', capability: cap });
-            input.value = '';
+            customCapInput.value = '';
         });
-        document.getElementById('custom-cap-input').addEventListener('keydown', (e) => {
+        customCapInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
                 document.getElementById('add-custom-cap').click();
             }
         });
-        document.getElementById('custom-cap-input').addEventListener('input', () => {
-            document.getElementById('custom-cap-error').style.display = 'none';
-        });
+        customCapInput.addEventListener('input', () => setGroupValidation(customCapGroup));
 
-        // ─── Capability hover descriptions ──────────────────
-        document.querySelectorAll('.cap-item').forEach(item => {
-            item.addEventListener('mouseenter', () => {
-                const cap = item.getAttribute('data-cap') || '';
-                const rawName = cap.replace(/^(rescap:|device:)/, '');
-                const desc = capabilityDescriptions[rawName] || 'No description available.';
-                const nameEl = document.getElementById('cap-description-name');
-                const textEl = document.getElementById('cap-description-text');
-                if (nameEl) nameEl.textContent = item.querySelector('span')?.textContent || rawName;
-                if (textEl) textEl.textContent = desc;
+        // Each checkbox has its own description so hovering one never changes another's accessible text.
+        function wireCapabilityDescription(checkbox, customName) {
+            const label = checkbox.closest('.cap-item');
+            const option = label.parentElement;
+            const knownName = checkbox.dataset.capability?.split(':').pop();
+            const description = document.createElement('div');
+            description.id = 'capability-description-' + (knownName ? checkbox.dataset.capability : 'custom-' + customName);
+            description.className = 'cap-inline-description';
+            description.textContent = knownName && Object.hasOwn(capabilityDescriptions, knownName)
+                ? capabilityDescriptions[knownName]
+                : 'No description available.';
+            label.after(description);
+            checkbox.setAttribute('aria-describedby', description.id);
+
+            function showDescription() {
+                document.getElementById('cap-description-name').textContent = label.querySelector('span').textContent;
+                document.getElementById('cap-description-text').textContent = description.textContent;
+            }
+            option.addEventListener('mouseenter', showDescription);
+            checkbox.addEventListener('focus', () => {
+                showDescription();
+                const panel = option.closest('.tab-content');
+                if (description.offsetHeight && option.offsetHeight <= panel.clientHeight) {
+                    option.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }
             });
-        });
+        }
 
         function updateCapabilityCheckboxes(capabilities) {
             const capContainer = document.getElementById('tab-capabilities');
-            // Uncheck all first (scoped to capabilities tab only)
-            capContainer.querySelectorAll('.cap-item input[type="checkbox"]').forEach(cb => {
-                cb.checked = false;
-            });
-
             // Check matching known capabilities
             const knownCapNames = new Set();
-            capContainer.querySelectorAll('.cap-item input[type="checkbox"]').forEach(cb => {
+            capContainer.querySelectorAll('input[data-capability]').forEach(cb => {
                 const cap = cb.getAttribute('data-capability');
                 knownCapNames.add(cap);
-                if (capabilities.includes(cap)) {
-                    cb.checked = true;
-                }
+                cb.checked = capabilities.includes(cap);
             });
 
             // Render custom capabilities (not in known list)
             const customCaps = capabilities.filter(c => !knownCapNames.has(c));
             const customList = document.getElementById('custom-caps-list');
             customList.innerHTML = '';
-            const customCapRegex = /^[a-zA-Z0-9]+(\\.[a-zA-Z0-9]+)+_[a-z0-9]{13}$/;
-            customCaps.forEach(cap => {
+            customCaps.forEach((cap, index) => {
                 const wrapper = document.createElement('div');
-                wrapper.className = 'custom-cap-entry';
+                wrapper.className = 'custom-cap-entry cap-option';
                 const label = document.createElement('label');
                 label.className = 'cap-item';
                 label.innerHTML = \`<input type="checkbox" checked data-custom-cap="\${escapeHtml(cap)}" /><span>\${escapeHtml(cap)}</span>\`;
                 wrapper.appendChild(label);
+                customList.appendChild(wrapper);
+                const checkbox = label.querySelector('input');
+                wireCapabilityDescription(checkbox, index);
                 if (!customCapRegex.test(cap)) {
                     const errSpan = document.createElement('span');
-                    errSpan.className = 'validation-msg error';
-                    errSpan.textContent = 'Invalid format. Expected: company.capabilityname_publisherId (e.g. Contoso.Devices.SerialCommunication_0wer1ey63g7b4)';
-                    errSpan.style.display = 'block';
-                    errSpan.style.marginLeft = '24px';
+                    errSpan.className = 'validation-msg';
                     wrapper.appendChild(errSpan);
+                    setGroupValidation(wrapper, 'error', 'Invalid format. Expected: company.capabilityname_publisherId (e.g. Contoso.Devices.SerialCommunication_0wer1ey63g7b4)');
                 }
-                customList.appendChild(wrapper);
-                label.querySelector('input').addEventListener('change', (e) => {
+                checkbox.addEventListener('change', (e) => {
                     if (!e.target.checked) {
                         vscode.postMessage({ type: 'removeCapability', capability: cap });
                     }

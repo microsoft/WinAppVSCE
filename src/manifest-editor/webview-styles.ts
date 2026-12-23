@@ -20,12 +20,21 @@ export function getEditorStyles(nonce: string): string {
         /* ─── Tab bar ──────────────────────────────────────── */
         .tab-bar {
             display: flex;
+            flex-wrap: wrap;
+            justify-content: flex-end;
             border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-editorGroup-border));
             background: var(--vscode-editor-background);
             flex-shrink: 0;
             z-index: 10;
         }
-        .tab-bar-spacer { flex: 1; }
+        .tab-list {
+            display: flex;
+            flex: 1 0 min(100%, 12em);
+            min-width: 0;
+            overflow-x: auto;
+            scrollbar-width: thin;
+            scrollbar-color: var(--vscode-scrollbarSlider-background, var(--vscode-descriptionForeground)) transparent;
+        }
         .view-xml-btn {
             padding: 6px 12px;
             border: none;
@@ -40,6 +49,8 @@ export function getEditorStyles(nonce: string): string {
             align-items: center;
             gap: 4px;
             margin-right: 8px;
+            flex-shrink: 0;
+            white-space: nowrap;
         }
         .view-xml-btn:hover { opacity: 1; }
         .view-xml-btn:focus-visible {
@@ -48,6 +59,12 @@ export function getEditorStyles(nonce: string): string {
         }
         .view-xml-icon {
             font-size: 14px;
+        }
+        /* Below 18em, reserve the toolbar width for the tab strip and compact action. */
+        @media (max-width: 18em) {
+            .tab-list { flex-basis: 0; }
+            .view-xml-btn { padding-inline: 8px; }
+            .view-xml-label { display: none; }
         }
         .tab-btn, .app-sub-tab {
             border: none;
@@ -60,7 +77,7 @@ export function getEditorStyles(nonce: string): string {
             opacity: 0.7;
             transition: opacity 0.1s;
         }
-        .tab-btn { padding: 8px 16px; }
+        .tab-btn { flex-shrink: 0; padding: 8px 16px; }
         .app-sub-tab { padding: 6px 14px; }
         .tab-btn:hover, .app-sub-tab:hover { opacity: 1; }
         .tab-btn.active, .app-sub-tab.active {
@@ -74,7 +91,7 @@ export function getEditorStyles(nonce: string): string {
         }
 
         /* ─── Tab content ──────────────────────────────────── */
-        .tab-content { display: none; padding: 20px 24px 120px; max-width: 720px; flex: 1; overflow-y: auto; }
+        .tab-content { display: none; padding: 20px 24px; max-width: 720px; flex: 1; min-height: 0; overflow-y: auto; }
         .tab-content.active { display: block; }
 
         /* ─── Section header ───────────────────────────────── */
@@ -118,24 +135,20 @@ export function getEditorStyles(nonce: string): string {
             text-decoration: underline;
         }
 
-        /* ─── Info banner (toast-style, bottom-right) ─────── */
+        /* ─── Info banner ─────────────────────────────────── */
         .info-banner {
-            position: fixed;
-            bottom: 16px;
-            right: 16px;
-            z-index: 100;
+            margin-top: 24px;
+            overflow-wrap: anywhere;
             display: flex;
             align-items: flex-start;
             gap: 8px;
             padding: 10px 14px;
-            max-width: 340px;
             font-size: 12px;
             line-height: 1.5;
             color: var(--vscode-editorInfo-foreground, var(--vscode-foreground));
             background: var(--vscode-editorWidget-background, var(--vscode-input-background));
             border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border, transparent));
             border-radius: 4px;
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
         }
         .info-banner-icon {
             flex-shrink: 0;
@@ -149,6 +162,18 @@ export function getEditorStyles(nonce: string): string {
         .info-banner-link:hover {
             color: var(--vscode-textLink-activeForeground, #3794ff);
         }
+        button.info-banner-link {
+            background: none;
+            border: 0;
+            font: inherit;
+            text-align: start;
+        }
+        .info-banner-link:focus-visible,
+        .btn-remove-field:focus-visible,
+        .btn-remove-section:focus-visible {
+            outline: 1px solid var(--vscode-focusBorder, #007acc);
+            outline-offset: 2px;
+        }
 
         /* ─── Utility classes (avoid inline styles blocked by CSP) ─── */
         .hidden { display: none; }
@@ -159,7 +184,7 @@ export function getEditorStyles(nonce: string): string {
         .ext-field-readonly { opacity: 0.8; }
         .ext-field-computed { opacity: 0.6; font-style: italic; }
         .browse-row { display: flex; gap: 8px; align-items: stretch; }
-        .browse-row input[type="text"] { flex: 1; }
+        .browse-row input[type="text"] { flex: 1; min-width: 0; }
         .browse-row .btn { align-self: stretch; }
         .browse-file-btn, .browse-image-btn { white-space: nowrap; }
 
@@ -237,6 +262,7 @@ export function getEditorStyles(nonce: string): string {
 
         /* ─── Inline validation ────────────────────────────── */
         .validation-msg {
+            overflow-wrap: anywhere;
             font-size: 12px;
             margin-top: 2px;
             display: none;
@@ -473,6 +499,7 @@ export function getEditorStyles(nonce: string): string {
         }
         .custom-cap-row input {
             flex: 1;
+            min-width: 0;
             width: auto;
         }
 
@@ -526,8 +553,8 @@ export function getEditorStyles(nonce: string): string {
 
         .logo-preview { width:64px; height:64px; object-fit:contain; border-radius:4px; display:none; }
         .logo-preview.loaded { display:block; border:1px solid var(--vscode-panel-border); }
-        .logo-side-by-side { display:flex; gap:16px; align-items:flex-start; }
-        .logo-input-col { flex:1; }
+        .logo-side-by-side { display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start; }
+        .logo-input-col { flex:1 1 12em; min-width:0; }
         .logo-preview-col { flex-shrink:0; width:140px; display:flex; flex-direction:column; align-items:center; }
         .logo-caption { font-size:11px; font-style:italic; color:var(--vscode-descriptionForeground); margin-top:4px; text-align:center; width:140px; }
 
@@ -540,6 +567,20 @@ export function getEditorStyles(nonce: string): string {
         .capabilities-right { width:260px; flex-shrink:0; }
         .cap-description-panel { padding:12px; border-radius:4px; background:var(--vscode-textBlockQuote-background,transparent); border-left:3px solid var(--vscode-focusBorder,#007acc); font-size:13px; color:var(--vscode-descriptionForeground); min-height:40px; position:sticky; top:60px; }
         .cap-description-name { font-weight:600; margin-bottom:4px; color:var(--vscode-foreground); }
+        .cap-inline-description { display: none; }
+        .custom-cap-entry .validation-msg { margin-inline-start: 24px; }
+        @media (max-width: 36em) {
+            .capabilities-columns { display: block; overflow-wrap: anywhere; }
+            .capabilities-right { display: none; }
+            .cap-option:hover .cap-inline-description,
+            .cap-option:focus-within .cap-inline-description {
+                display: block;
+                margin-inline-start: 24px;
+                padding: 4px 8px;
+                border-inline-start: 3px solid var(--vscode-focusBorder, #007acc);
+                color: var(--vscode-descriptionForeground);
+            }
+        }
 
         .custom-dropdown { position:relative; display:inline-block; }
         .custom-dropdown-btn { padding:4px 12px; }

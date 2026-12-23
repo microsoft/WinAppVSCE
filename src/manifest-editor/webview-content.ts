@@ -15,9 +15,11 @@ function buildCapabilityCheckboxList(
     return capabilities.map(c => {
         const ns = c.namespace || prefix;
         const capKey = ns ? `${ns}:${c.name}` : c.name;
-        return `<label class="cap-item" data-cap="${capKey}">
-            <input type="checkbox" data-capability="${capKey}" /><span>${c.label}</span>
-        </label>`;
+        return `<div class="cap-option">
+            <label class="cap-item" data-cap="${capKey}">
+                <input type="checkbox" data-capability="${capKey}" /><span>${c.label}</span>
+            </label>
+        </div>`;
     }).join('');
 }
 
@@ -35,6 +37,12 @@ export function getWebviewContent(webview: vscode.Webview, nonce: string, manife
     const restrictedCaps = buildCapabilityCheckboxList([...KNOWN_CAPABILITIES.restricted], 'rescap');
     const deviceCaps = buildCapabilityCheckboxList([...KNOWN_CAPABILITIES.device], 'device');
 
+    const infoBanner = /*html*/`
+        <aside class="info-banner">
+            <span class="info-banner-icon" aria-hidden="true">ℹ</span>
+            <span>This editor does not support all appxmanifest customizations. For advanced scenarios, <button type="button" class="info-banner-link open-xml-link">open the XML source</button>. Missing a feature? <a class="info-banner-link" href="https://github.com/microsoft/WinAppVSCE/issues">File feedback</a>.</span>
+        </aside>`;
+
     return /*html*/`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -45,6 +53,7 @@ export function getWebviewContent(webview: vscode.Webview, nonce: string, manife
 ${getEditorStyles(nonce)}
 </head>
 <body>
+    <div id="validation-live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
     <div id="parse-error-live" class="visually-hidden" aria-live="assertive" aria-atomic="true"></div>
     <div class="parse-error-overlay" id="parse-error-overlay" hidden>
         <div class="parse-error-box" role="alertdialog" aria-modal="true" aria-labelledby="parse-error-title" aria-describedby="parse-error-message parse-error-detail" tabindex="-1" id="parse-error-box">
@@ -59,15 +68,19 @@ ${getEditorStyles(nonce)}
             </div>
         </div>
     </div>
-    <div class="tab-bar" role="tablist">
-        <button class="tab-btn active" role="tab" data-tab="identity" aria-selected="true" tabindex="0">Identity</button>
-        <button class="tab-btn" role="tab" data-tab="properties" aria-selected="false" tabindex="-1">Properties</button>
-        <button class="tab-btn" role="tab" data-tab="dependencies" aria-selected="false" tabindex="-1">Dependencies</button>
-        <button class="tab-btn" role="tab" data-tab="resources" aria-selected="false" tabindex="-1">Resources</button>
-        <button class="tab-btn" role="tab" data-tab="applications" aria-selected="false" tabindex="-1">Applications</button>
-        <button class="tab-btn" role="tab" data-tab="capabilities" aria-selected="false" tabindex="-1">Capabilities</button>
-        <div class="tab-bar-spacer"></div>
-        <button class="view-xml-btn" id="view-xml-btn" title="Open in text editor"><span class="view-xml-icon">{ }</span> View XML</button>
+    <div class="tab-bar">
+        <div class="tab-list" role="tablist" aria-label="Manifest sections">
+            <button class="tab-btn active" role="tab" data-tab="identity" aria-selected="true" tabindex="0">Identity</button>
+            <button class="tab-btn" role="tab" data-tab="properties" aria-selected="false" tabindex="-1">Properties</button>
+            <button class="tab-btn" role="tab" data-tab="dependencies" aria-selected="false" tabindex="-1">Dependencies</button>
+            <button class="tab-btn" role="tab" data-tab="resources" aria-selected="false" tabindex="-1">Resources</button>
+            <button class="tab-btn" role="tab" data-tab="applications" aria-selected="false" tabindex="-1">Applications</button>
+            <button class="tab-btn" role="tab" data-tab="capabilities" aria-selected="false" tabindex="-1">Capabilities</button>
+        </div>
+        <button type="button" class="view-xml-btn" id="view-xml-btn" aria-label="View XML" title="View XML">
+            <span class="view-xml-icon" aria-hidden="true">{ }</span>
+            <span class="view-xml-label">View XML</span>
+        </button>
     </div>
 
     <!-- ───── Identity ───── -->
@@ -107,7 +120,7 @@ ${getEditorStyles(nonce)}
             <label for="identity-resourceid">Resource ID:</label>
             <div class="optional-field-content">
                 <input type="text" id="identity-resourceid" data-section="identity" data-field-name="resourceId" placeholder="e.g. SplitConfig" />
-                <button class="btn-remove-field" type="button" data-target="identity-resourceid-group" data-section="identity" data-field-name="resourceId" title="Remove Resource ID">✕</button>
+                <button class="btn-remove-field" type="button" data-target="identity-resourceid-group" data-section="identity" data-field-name="resourceId" aria-label="Remove Resource ID" title="Remove Resource ID">✕</button>
             </div>
             <div class="description">Optional string used to differentiate packages that are part of a resource bundle or bundle optional packages (max 30 chars, alphanumeric/period/dash only)</div>
             <div class="validation-msg"></div>
@@ -115,7 +128,7 @@ ${getEditorStyles(nonce)}
         <button class="btn-add-field" type="button" id="add-identity-resourceid" data-target="identity-resourceid-group" data-section="identity" data-field-name="resourceId" data-default="" title="Add Resource ID attribute">+ Add Resource ID</button>
         <button class="btn-add-field" type="button" id="add-phone-identity-btn" title="Add Phone Identity element">+ Phone Identity</button>
         <div id="phone-identity-section" class="section-header-spaced" style="display:none;">
-            <div class="section-header">Phone Identity <button class="btn-remove-section" type="button" id="remove-phone-identity-btn" title="Remove Phone Identity element">✕</button></div>
+            <div class="section-header">Phone Identity <button class="btn-remove-section" type="button" id="remove-phone-identity-btn" aria-label="Remove Phone Identity" title="Remove Phone Identity element">✕</button></div>
             <p class="page-description">Use this section to configure legacy phone identity fields. These are commonly included in WinUI 3 app manifests for backward compatibility.</p>
             <div class="form-group" data-field="phoneIdentity.phoneProductId">
                 <label for="phone-product-id">Phone Product ID:</label>
@@ -127,13 +140,14 @@ ${getEditorStyles(nonce)}
                 <label for="phone-publisher-id">Phone Publisher ID:</label>
                 <div class="optional-field-content">
                     <input type="text" id="phone-publisher-id" data-section="phoneIdentity" data-field-name="phonePublisherId" placeholder="00000000-0000-0000-0000-000000000000" />
-                    <button class="btn-remove-field" type="button" data-target="phone-publisherid-group" data-section="phoneIdentity" data-field-name="phonePublisherId" title="Remove Phone Publisher ID">✕</button>
+                    <button class="btn-remove-field" type="button" data-target="phone-publisherid-group" data-section="phoneIdentity" data-field-name="phonePublisherId" aria-label="Remove Phone Publisher ID" title="Remove Phone Publisher ID">✕</button>
                 </div>
                 <div class="description">GUID that identifies the publisher, typically all zeros for desktop apps</div>
                 <div class="validation-msg"></div>
             </div>
             <button class="btn-add-field" type="button" id="add-phone-publisherid" data-target="phone-publisherid-group" data-section="phoneIdentity" data-field-name="phonePublisherId" data-default="00000000-0000-0000-0000-000000000000" title="Add Phone Publisher ID attribute">+ Phone Publisher ID</button>
         </div>
+        ${infoBanner}
     </div>
 
     <!-- ───── Properties ───── -->
@@ -273,7 +287,7 @@ ${getEditorStyles(nonce)}
             <label>Auto Update App Installer File:</label>
             <div class="optional-field-content">
                 <input type="text" id="props-autoUpdateUri" data-section="properties" data-field-name="autoUpdateUri" placeholder="MyApp.appinstaller" />
-                <button class="btn-remove-field" type="button" data-target="props-autoupdate-group" data-section="properties" data-field-name="autoUpdateUri" title="Remove Auto Update App Installer File">✕</button>
+                <button class="btn-remove-field" type="button" data-target="props-autoupdate-group" data-section="properties" data-field-name="autoUpdateUri" aria-label="Remove Auto Update App Installer File" title="Remove Auto Update App Installer File">✕</button>
             </div>
             <div class="description">Package-relative path to an .appinstaller file that enables automatic updates and repair</div>
             <div class="validation-msg"></div>
@@ -291,7 +305,7 @@ ${getEditorStyles(nonce)}
                         ])}
                     </div>
                 </div>
-                <button class="btn-remove-field" type="button" data-target="props-pkgintegrity-group" data-section="properties" data-field-name="packageIntegrityEnforcement" title="Remove Package Integrity Content Enforcement">✕</button>
+                <button class="btn-remove-field" type="button" data-target="props-pkgintegrity-group" data-section="properties" data-field-name="packageIntegrityEnforcement" aria-label="Remove Package Integrity Content Enforcement" title="Remove Package Integrity Content Enforcement">✕</button>
             </div>
             <div class="description">Controls whether Windows enforces content integrity checks for the package — "on", "off", or "default"</div>
             <div class="validation-msg"></div>
@@ -308,7 +322,7 @@ ${getEditorStyles(nonce)}
                         ])}
                     </div>
                 </div>
-                <button class="btn-remove-field" type="button" data-target="props-updatewhileinuse-group" data-section="properties" data-field-name="updateWhileInUse" title="Remove Update While In Use">✕</button>
+                <button class="btn-remove-field" type="button" data-target="props-updatewhileinuse-group" data-section="properties" data-field-name="updateWhileInUse" aria-label="Remove Update While In Use" title="Remove Update While In Use">✕</button>
             </div>
             <div class="description">Whether the package can be updated while it is running — "allow" applies updates immediately, "defer" waits until the app closes</div>
             <div class="validation-msg"></div>
@@ -319,6 +333,7 @@ ${getEditorStyles(nonce)}
             <button class="btn-add-field" type="button" id="add-props-updatewhileinuse" data-target="props-updatewhileinuse-group" data-section="properties" data-field-name="updateWhileInUse" data-default="defer" title="Add Update While In Use">+ Add Update While In Use</button>
         </div>
         </div>
+        ${infoBanner}
     </div>
 
     <!-- ───── Dependencies ───── -->
@@ -362,6 +377,7 @@ ${getEditorStyles(nonce)}
         <p class="page-description">Use this section to declare a dependency on an external Win32 component. <a href="https://learn.microsoft.com/uwp/schemas/appxpackage/uapmanifestschema/element-win32dependencies-externaldependency">Learn more</a></p>
         <div id="external-dependencies" class="list-container"></div>
         <button class="btn" id="add-external-dep">+ Add External Dependency</button>
+        ${infoBanner}
     </div>
 
     <!-- ───── Resources ───── -->
@@ -370,6 +386,7 @@ ${getEditorStyles(nonce)}
         <p class="page-description">Use this section to declare the language resources your package supports. <a href="https://learn.microsoft.com/uwp/schemas/appxpackage/uapmanifestschema/element-resources">Learn more</a></p>
         <div id="resources-list" class="list-container"></div>
         <button class="btn" id="add-resource-btn">+ Add Resource</button>
+        ${infoBanner}
     </div>
 
     <!-- ───── Applications ───── -->
@@ -378,6 +395,7 @@ ${getEditorStyles(nonce)}
         <p class="page-description">Use this section to configure the entry points and visual presentation of your applications. Each Application element represents a separate executable that can be launched from the package. <a href="https://learn.microsoft.com/uwp/schemas/appxpackage/uapmanifestschema/element-application">Learn more</a></p>
         <div id="applications-list"></div>
         <button class="btn mt-12" id="add-application-btn">+ Add Application</button>
+        ${infoBanner}
     </div>
 
     <!-- ───── Capabilities ───── -->
@@ -401,26 +419,24 @@ ${getEditorStyles(nonce)}
                 <div class="cap-category">
                     <div class="cap-category-title">Custom Capability</div>
                     <p class="field-description">Custom capabilities must follow the format <code>company.capabilityname_publisherId</code> where publisherId is a 13-character base32 identifier. <a href="https://learn.microsoft.com/uwp/schemas/appxpackage/uapmanifestschema/element-uap4-customcapability">Learn more</a></p>
-                    <div class="custom-cap-row">
-                        <input type="text" id="custom-cap-input" placeholder="e.g. Contoso.Devices.SerialCommunication_0wer1ey63g7b4" />
-                        <button class="btn" id="add-custom-cap">Add</button>
+                    <div class="custom-cap-add">
+                        <div class="custom-cap-row">
+                            <input type="text" id="custom-cap-input" aria-label="Custom capability name" placeholder="e.g. Contoso.Devices.SerialCommunication_0wer1ey63g7b4" />
+                            <button class="btn" id="add-custom-cap">Add</button>
+                        </div>
+                        <div id="custom-cap-error" class="validation-msg"></div>
                     </div>
-                    <div id="custom-cap-error" class="validation-msg error" style="display:none;"></div>
                     <div id="custom-caps-list" class="cap-list mt-8"></div>
                 </div>
             </div>
             <div class="capabilities-right">
                 <div class="cap-description-panel" id="cap-description-panel">
                     <div class="cap-description-name" id="cap-description-name"></div>
-                    <div class="cap-description-text" id="cap-description-text">Hover over a capability to see its description.</div>
+                    <div class="cap-description-text" id="cap-description-text">Focus or hover over a capability to see its description.</div>
                 </div>
             </div>
         </div>
-    </div>
-
-    <div class="info-banner">
-        <span class="info-banner-icon">ℹ</span>
-        <span>This editor does not support all appxmanifest customizations. For advanced scenarios, <a class="info-banner-link" id="open-xml-link">open the XML source</a>. Missing a feature? <a class="info-banner-link" href="https://github.com/microsoft/WinAppVSCE/issues">File feedback</a>.</span>
+        ${infoBanner}
     </div>
 
 

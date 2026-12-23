@@ -70,6 +70,7 @@ export function getIdentityScript(): string {
                 const group = document.getElementById(targetId);
                 if (group) {
                     group.classList.add('hidden-optional');
+                    setGroupValidation(group);
                     userOpenedOptionalFields.delete(targetId);
                     saveUiState();
                     // Find the corresponding add button
