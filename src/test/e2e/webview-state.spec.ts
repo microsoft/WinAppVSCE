@@ -597,11 +597,21 @@ for (const { width, fontSize } of [
         await page.addStyleTag({ content: `:root { --vscode-font-size: ${fontSize}px; }` });
 
         const xml = page.getByRole('button', { name: 'View XML' });
+        await expect(xml).toHaveAccessibleName('View XML');
+        await expect(xml).toHaveAttribute('title', 'View XML');
+        await expect(xml.locator('.view-xml-icon')).toBeVisible();
+        await expect(xml.locator('.view-xml-icon')).toHaveText('{ }');
         const rect = (await xml.boundingBox())!;
         expect(rect.x + rect.width).toBeLessThanOrEqual(width);
         expect(rect.y + rect.height).toBeLessThan(225);
 
-        const tabs = page.getByRole('tablist').getByRole('tab');
+        const tabList = page.getByRole('tablist');
+        if (width === 215) {
+            const stripRect = (await tabList.boundingBox())!;
+            expect(rect.y).toBe(stripRect.y);
+            expect(await tabList.evaluate(el => el.scrollWidth)).toBeGreaterThan(stripRect.width);
+        }
+        const tabs = tabList.getByRole('tab');
         const names = ['Identity', 'Properties', 'Dependencies', 'Resources', 'Applications', 'Capabilities'];
         await expect(tabs).toHaveText(names);
         await tabs.first().focus();
@@ -632,7 +642,6 @@ for (const { width, fontSize } of [
         await expect(tabs.last()).toBeFocused();
         await expect(page.locator('#tab-capabilities')).toBeVisible();
 
-        const tabList = page.getByRole('tablist');
         if (width === 215) {
             await tabList.hover();
             await page.mouse.wheel(-1000, 0);
@@ -646,6 +655,44 @@ for (const { width, fontSize } of [
         expect(await tabList.evaluate(el => el.ownerDocument.body.scrollWidth)).toBe(width);
     });
 }
+
+test('View XML switches between an icon and a visible label as the editor resizes', async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 225 });
+    await loadEditor(page);
+    await postUpdate(page, manifestData);
+    await page.addStyleTag({ content: ':root { --vscode-focusBorder: #007acc; }' });
+
+    const xml = page.getByRole('button', { name: 'View XML', exact: true });
+    const icon = xml.locator('.view-xml-icon');
+    await expect(xml).toHaveText('{ } View XML', { useInnerText: true });
+    await expect(icon).toBeVisible();
+
+    // A media-query em is 16 CSS px in this browser, so 18em is 288px.
+    for (const [width, labelVisible] of [[289, true], [287, false], [215, false], [768, true]] as const) {
+        await page.setViewportSize({ width, height: 225 });
+        await expect(xml).toBeVisible();
+        await expect(icon).toBeVisible();
+        await expect(xml).toHaveText(labelVisible ? '{ } View XML' : '{ }', { useInnerText: true });
+    }
+
+    await page.setViewportSize({ width: 215, height: 225 });
+    const tabs = page.getByRole('tablist').getByRole('tab');
+    await tabs.first().focus();
+    await page.keyboard.press('Tab');
+    await expect(xml).toBeFocused();
+    await expect(xml).toHaveCSS('outline-style', 'solid');
+    await expect(xml).toHaveCSS('outline-width', '1px');
+
+    const xmlMessageCount = async () => (await postedMessages(page))
+        .filter(message => (message as { type: string }).type === 'openAsText').length;
+    const initialCount = await xmlMessageCount();
+    await page.keyboard.press('Enter');
+    await expect.poll(xmlMessageCount).toBe(initialCount + 1);
+    await page.keyboard.press('Space');
+    await expect.poll(xmlMessageCount).toBe(initialCount + 2);
+    await xml.click();
+    await expect.poll(xmlMessageCount).toBe(initialCount + 3);
+});
 
 for (const width of [215, 1024]) {
     test(`the info banner follows fields and validation at ${width}px`, async ({ page }) => {

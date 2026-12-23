@@ -75,8 +75,9 @@ test('can switch back to Identity tab', async () => {
 // ─── View XML ───────────────────────────────────────────
 
 test('View XML button is visible', async () => {
-    await expect(frame.locator('#view-xml-btn')).toBeVisible();
-    await expect(frame.locator('#view-xml-btn')).toContainText('View XML');
+    const xml = frame.getByRole('button', { name: 'View XML', exact: true });
+    await expect(xml).toBeVisible();
+    await expect(xml).toHaveAttribute('title', 'View XML');
 });
 
 // ─── Info banner ────────────────────────────────────────

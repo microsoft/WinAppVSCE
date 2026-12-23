@@ -77,7 +77,10 @@ ${getEditorStyles(nonce)}
             <button class="tab-btn" role="tab" data-tab="applications" aria-selected="false" tabindex="-1">Applications</button>
             <button class="tab-btn" role="tab" data-tab="capabilities" aria-selected="false" tabindex="-1">Capabilities</button>
         </div>
-        <button class="view-xml-btn" id="view-xml-btn" title="Open in text editor"><span class="view-xml-icon" aria-hidden="true">{ }</span> View XML</button>
+        <button type="button" class="view-xml-btn" id="view-xml-btn" aria-label="View XML" title="View XML">
+            <span class="view-xml-icon" aria-hidden="true">{ }</span>
+            <span class="view-xml-label">View XML</span>
+        </button>
     </div>
 
     <!-- ───── Identity ───── -->

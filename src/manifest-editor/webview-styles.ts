@@ -60,6 +60,12 @@ export function getEditorStyles(nonce: string): string {
         .view-xml-icon {
             font-size: 14px;
         }
+        /* Below 18em, reserve the toolbar width for the tab strip and compact action. */
+        @media (max-width: 18em) {
+            .tab-list { flex-basis: 0; }
+            .view-xml-btn { padding-inline: 8px; }
+            .view-xml-label { display: none; }
+        }
         .tab-btn, .app-sub-tab {
             border: none;
             background: transparent;
